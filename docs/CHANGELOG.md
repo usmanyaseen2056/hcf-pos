@@ -1,5 +1,29 @@
 # Changelog
 
+## Phase 01 — Money rules package (2026-11-25)
+
+- `packages/core`: every money and stock rule from `docs/calculations.md`, one module per section:
+  `money` (round2/round4/ceilCents, `$1,776.71` en-CA), `lines`, `billDiscount`, `totals` (GST once
+  per document, effective-dated rate), `cash` (nickel rounding, change), `sets` (removed pieces,
+  allocation), `returns` (credit notes, last-return rule, exchange), `profit` (margin, lowest price,
+  `ok | needsPin | blocked`), `cost` (weighted average), `stock`, `balance`, `profitReport`.
+- All money is `decimal.js` through a private `Decimal.clone()` with ROUND_HALF_UP (the global Decimal is
+  never changed); money inputs are typed as strings or Decimals, never JavaScript numbers.
+- Tests: every vector 1.1 … 14.1 with the exact numbers (12.1 / 12.2 are todos for Phase 02, where the
+  database counter is built); fast-check property tests (set allocation, bill-discount shares, totals,
+  returns reconcile); edge cases. **100% coverage enforced** (statements, branches, functions, lines) —
+  `pnpm test` and CI fail below it.
+- **Fix to vector 7.3** (`docs/calculations.md`): the old 7.3 (second credit note GST 68.90) assumed the
+  delivery charge is refunded, which conflicted with SRS open item #11. Split into **7.3a** (delivery
+  not refunded — the default: second note GST 64.95, 82.95 stays on the invoice) and **7.3b** (delivery
+  refunded: GST 68.90, invoice nets to 0.00). `creditNote()` takes `refundDelivery` (default false).
+- Owner decisions recorded: tax-exempt lines are refused for now (open item #7); net profit "sales"
+  = invoice subtotal incl. delivery; discount limit and profit floor both use the line's net price
+  (own discount + share of the bill discount).
+- `docs/calculations.md`: new vector 14.1; notes on the rounding-rest rule for shares (§2/§6) and on the
+  last units of a piece refunding the unrefunded rest (§7 — awaiting owner confirmation).
+- `docs/prompts/phase-02.md`: reminder to turn the 12.1 / 12.2 todos into database tests.
+
 ## Phase 00-B — Windows readiness (2026-11-24)
 
 - `.gitattributes`: LF for source files, CRLF for `.ps1` / `.bat` / `.cmd`, binaries marked.

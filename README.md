@@ -66,6 +66,19 @@ Stop the app with **Ctrl + C**. Stop the database with `pnpm db:down` (your data
 | `pnpm lint`       | Check code style                                                    |
 | `pnpm typecheck`  | Check TypeScript types                                              |
 
+## Money rules (`packages/core`)
+
+Every price, discount, GST, cash-rounding, set, return, profit, cost and stock calculation lives in
+`packages/core` and nowhere else. It follows [docs/calculations.md](docs/calculations.md) exactly:
+each numbered example there is a test with the same numbers, and the package must keep **100% test
+coverage**.
+
+```bash
+pnpm --filter core test     # lists every vector (1.1 … 14.1) and prints the coverage table
+```
+
+The full coverage report is also saved as a web page: `packages/core/coverage/index.html`.
+
 ## Checking that it works
 
 - Open http://localhost:5173 — the **System health** box on the Dashboard should say

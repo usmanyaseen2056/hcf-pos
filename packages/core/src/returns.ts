@@ -1,0 +1,148 @@
+import type { Decimal } from 'decimal.js';
+import { CalculationError, check, checkQuantity } from './errors.js';
+import { money, percentOf, round2, sum, type MoneyInput } from './money.js';
+
+/** One sold piece (InvoiceLineComponent) on the invoice. */
+export interface ReturnComponent {
+  /** allocatedAmount saved on the invoice. */
+  allocatedAmount: MoneyInput;
+  /** Total units of this piece on the line. */
+  quantity: number;
+  /** Units already returned on earlier credit notes. */
+  returnedQuantity: number;
+  /** Money already refunded for this piece on earlier credit notes. */
+  refundedAmount: MoneyInput;
+  /** Units returned on this credit note (0 if not part of it). */
+  returnQuantity: number;
+}
+
+export interface CreditNoteInput {
+  invoice: {
+    /** Snapshot of the invoice's GST rate in percent. */
+    taxRatePct: MoneyInput;
+    /** The invoice's taxTotal. */
+    taxTotal: MoneyInput;
+    deliveryCharge: MoneyInput;
+  };
+  /** EVERY piece on the invoice, including those not being returned now. */
+  components: readonly ReturnComponent[];
+  /** GST already given back on earlier credit notes for this invoice. */
+  taxAlreadyCredited: MoneyInput;
+  /** Whether an earlier credit note already refunded the delivery charge. */
+  deliveryAlreadyRefunded: boolean;
+  /** Refund the delivery charge on this note too (default false — shop policy). */
+  refundDelivery?: boolean;
+}
+
+export interface CreditNoteResult {
+  /** Refund per component, same order as the input (0 for pieces not returned). */
+  componentAmounts: Decimal[];
+  /** Delivery charge refunded on this note (0 unless refundDelivery). */
+  deliveryRefund: Decimal;
+  /** Amount before GST. */
+  subtotal: Decimal;
+  taxTotal: Decimal;
+  total: Decimal;
+  /** True when this note returns every piece still open (the last-return rule applied). */
+  isLastReturn: boolean;
+}
+
+/**
+ * calculations.md §7 — a credit note for returned pieces.
+ *
+ *   refund amount = round2(allocatedAmount × qtyReturned / componentQty)
+ *   refund GST    = round2(note amount × invoice.taxRatePct / 100)   — once per note
+ *
+ * When the last units of a piece come back, its refund is whatever of its allocatedAmount
+ * is still unrefunded, so each piece's refunds add up exactly to its allocatedAmount.
+ *
+ * Last-return rule: when this note returns every piece still open on the invoice, its GST is
+ * the invoice's remaining GST (taxTotal − GST already credited), so the totals reconcile.
+ * If the delivery charge is not refunded (the default), the delivery's own GST,
+ * round2(delivery × rate), stays on the invoice:
+ *   note GST = taxTotal − GST already credited − round2(delivery × rate)
+ */
+export function creditNote(input: CreditNoteInput): CreditNoteResult {
+  const ratePct = money(input.invoice.taxRatePct);
+  const deliveryCharge = round2(input.invoice.deliveryCharge);
+  const refundDelivery = input.refundDelivery ?? false;
+  check(input.components.length > 0, 'The invoice has no pieces.');
+  check(!deliveryCharge.isNegative(), 'The delivery charge must not be negative.');
+
+  const componentAmounts = input.components.map((c) => {
+    checkQuantity(c.quantity, 'Piece quantity', 1);
+    checkQuantity(c.returnedQuantity, 'Returned quantity');
+    checkQuantity(c.returnQuantity, 'Return quantity');
+    if (c.returnedQuantity + c.returnQuantity > c.quantity) {
+      throw new CalculationError(
+        'RETURN_EXCEEDS_SOLD',
+        'Cannot return more pieces than were sold.',
+      );
+    }
+    if (c.returnQuantity === 0) return round2('0');
+    const allocated = money(c.allocatedAmount);
+    if (c.returnedQuantity + c.returnQuantity === c.quantity) {
+      return round2(allocated.minus(c.refundedAmount));
+    }
+    return round2(allocated.times(c.returnQuantity).dividedBy(c.quantity));
+  });
+
+  if (refundDelivery && input.deliveryAlreadyRefunded) {
+    throw new CalculationError(
+      'DELIVERY_ALREADY_REFUNDED',
+      'The delivery charge was already refunded.',
+    );
+  }
+  const deliveryRefund = refundDelivery ? deliveryCharge : round2('0');
+  const returnsSomething =
+    input.components.some((c) => c.returnQuantity > 0) || deliveryRefund.greaterThan(0);
+  if (!returnsSomething)
+    throw new CalculationError('NOTHING_TO_RETURN', 'Choose something to return.');
+
+  const subtotal = sum(componentAmounts).plus(deliveryRefund);
+  const isLastReturn = input.components.every(
+    (c) => c.returnedQuantity + c.returnQuantity === c.quantity,
+  );
+
+  let taxTotal: Decimal;
+  if (isLastReturn) {
+    const deliveryStillOpen =
+      deliveryCharge.greaterThan(0) && !input.deliveryAlreadyRefunded && !refundDelivery;
+    const deliveryTax = deliveryStillOpen ? percentOf(deliveryCharge, ratePct) : round2('0');
+    taxTotal = round2(
+      money(input.invoice.taxTotal).minus(input.taxAlreadyCredited).minus(deliveryTax),
+    );
+  } else {
+    taxTotal = percentOf(subtotal, ratePct);
+  }
+  return {
+    componentAmounts,
+    deliveryRefund,
+    subtotal,
+    taxTotal,
+    total: subtotal.plus(taxTotal),
+    isLastReturn,
+  };
+}
+
+export interface ExchangeResult {
+  /** The customer pays this (0 if the credit is larger). */
+  customerPays: Decimal;
+  /** Refund or store credit owed to the customer (0 if they pay). */
+  refundDue: Decimal;
+}
+
+/**
+ * calculations.md §8 — customer pays = new items total (incl. GST) − credit note total.
+ * A negative difference is refunded or given as store credit.
+ */
+export function exchangeDifference(
+  newItemsTotal: MoneyInput,
+  creditNoteTotal: MoneyInput,
+): ExchangeResult {
+  const difference = round2(money(newItemsTotal).minus(creditNoteTotal));
+  const zero = round2('0');
+  return difference.isNegative()
+    ? { customerPays: zero, refundDue: difference.negated() }
+    : { customerPays: difference, refundDue: zero };
+}

@@ -29,6 +29,11 @@ A bill discount is spread over product lines (not delivery) in proportion to the
 |---|---|---|
 | 2.1 | lines 1,299.00 and 349.00, bill discount $100.00 | 78.82 and 21.18 |
 
+*Added in Phase 01:* a share never goes below 0.00 or above its own line. In the rare case where the
+rounding difference would push the largest line past that (e.g. a 2¢ bill discount over four equal
+lines), the rest moves cent by cent to the next largest line. Every share is still `round2` and they add
+up exactly to the bill discount. The same applies to §6 (rest to the next most expensive piece).
+
 ## 3. Invoice totals and GST
 
 ```
@@ -45,6 +50,9 @@ total          = subtotal + taxTotal
 | 3.2 | subtotal 343.99, GST 5% | GST 17.20, total 361.19 |
 | 3.3 | subtotal 2,762.00 (estimate) | GST 138.10, total 2,900.10 |
 | 3.4 | rate changes to 6% from 2027-01-01; invoice dated 2026-12-31 | uses 5% |
+
+*Phase 01:* tax-exempt lines are not supported yet (SRS open item #7): every line is taxable, and an
+exempt line is refused with a clear error until the accountant decides how exempt sales are handled.
 
 ## 4. Cash rounding (Canada, no pennies)
 
@@ -106,16 +114,32 @@ the **most expensive** piece. Σ shares must equal lineTotal exactly. Saved in
 
 ```
 refund amount = allocatedAmount × qtyReturned / componentQty      (round2)
-refund GST    = round2(refund amount × invoice.taxRatePct / 100)
+refund GST    = round2(credit-note amount × invoice.taxRatePct / 100)   -- once per credit note
 ```
-**Last-return rule:** if this credit note returns everything still open on the invoice, the credit-note
-GST is the invoice's remaining GST (invoice taxTotal − GST already credited), so totals reconcile to 0.00.
+**Delivery charge:** not refunded by default (SRS open item #11). `refundDelivery` (default **false**)
+adds the invoice's delivery charge to the credit note; later phases take the default from a setting and the
+return screen can tick "refund delivery too".
+
+**Last-return rule:** if this credit note returns every piece still open on the invoice, the credit-note
+GST is the invoice's remaining GST (invoice taxTotal − GST already credited):
+- delivery refunded (now or on an earlier note) → note GST = taxTotal − GST already credited; the invoice nets to 0.00;
+- delivery **not** refunded → note GST = taxTotal − GST already credited − `round2(delivery × rate)`, so the
+  GST that stays on the invoice is exactly the delivery's GST.
+
+*Added in Phase 01 — please confirm:* when the **last units of a piece** come back, its refund amount is
+whatever of its `allocatedAmount` has not been refunded yet (instead of the formula), so a piece sold as
+3 units with allocatedAmount 100.00 refunds 33.33 + 33.33 + **33.34** = 100.00. Without this, partial
+returns could leave 1¢ unrefunded.
 
 | # | Case | Expected |
 |---|---|---|
 | 7.1 | return Chair from full set (6.1) | amount 757.89, GST 37.89, total 795.78 |
 | 7.2 | return Oslo Coffee Table from 3.1 | amount 314.10, GST 15.71, total 329.81 |
-| 7.3 | return everything from 3.1 in two credit notes (Oslo first, then the rest) | second note GST = 84.61 − 15.71 = 68.90 |
+| 7.3a | full return of 3.1 in two notes (Oslo first, then the rest), delivery **NOT** refunded | second note: amount 1,299.00, GST 84.61 − 15.71 − 3.95 = **64.95**, total 1,363.95; delivery 79.00 + GST 3.95 = **82.95 stays on the invoice** |
+| 7.3b | same, delivery refunded | second note: amount 1,378.00, GST 84.61 − 15.71 = **68.90**, total 1,446.90; invoice nets to **0.00** |
+
+*Changed in Phase 01:* 7.3 was split into 7.3a / 7.3b. The old single 7.3 (GST 68.90) only holds when
+the delivery charge is refunded, which conflicted with open item #11.
 
 ## 8. Exchange
 
@@ -193,3 +217,10 @@ grossProfit = Σ sales before GST − Σ (unitCost × qty sold)   (credit notes 
 netProfit   = grossProfit − Σ non-void expenses (amountTotal − gstAmount)
 ```
 GST is never profit. Expenses count net of the GST the shop can claim back.
+"Sales before GST" = invoice subtotals (products + delivery, after discounts, before GST). Credit notes
+subtract their amount before GST from sales and their returned items' `unitCost × qty` from cost.
+Totals are rounded to cents at the end.
+
+| # | Case | Expected |
+|---|---|---|
+| 14.1 *(added in Phase 01)* | invoice 3.1 (subtotal 1,692.10; Milano cost 720.00, Oslo cost 190.00), Oslo returned (credit note 314.10, cost 190.00); expenses: delivery payment 60.00 (GST 0.00), fuel 52.50 incl. GST 2.50, one **voided** expense 100.00 | sales 1,692.10 − 314.10 = **1,378.00**; cost 910.00 − 190.00 = **720.00**; gross profit **658.00**; expenses 60.00 + (52.50 − 2.50) = **110.00** (void ignored); net profit **548.00** |
