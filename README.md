@@ -61,6 +61,7 @@ Stop the app with **Ctrl + C**. Stop the database with `pnpm db:down` (your data
 | `pnpm dev`        | Start the API (port 3000) and the screens (http://localhost:5173)   |
 | `pnpm build`      | Build everything for production                                     |
 | `pnpm test`       | All unit and API tests (the database must be running)               |
+| `pnpm test:unit`  | Only the tests that need no database                                |
 | `pnpm test:e2e`   | Browser tests (first time: `pnpm exec playwright install chromium`) |
 | `pnpm lint`       | Check code style                                                    |
 | `pnpm typecheck`  | Check TypeScript types                                              |
@@ -79,7 +80,31 @@ rounding; GST once per invoice at the end; issued invoices never change; financi
 are never deleted; permissions are checked on the server; times are stored in UTC and shown in
 Calgary time.
 
+## Windows notes
+
+Development happens on a Mac; the shop runs on **Windows**.
+
+- **Shop server:** a dedicated Windows 10 or 11 mini PC on a UPS. PostgreSQL 16 is installed
+  natively as a Windows service. The API — which also serves the built screens — runs as a Windows
+  service that starts when the PC boots. **No Docker in production.** Installation steps come in
+  Phase 11.
+- **Shop PCs:** the three Windows PCs just open the app in Chrome or Edge on the shop network.
+  Nothing is installed on them and no data is stored on them.
+- **Docker** (`docker-compose.yml`) is only for the development Mac.
+- **Rules for code and scripts** (CLAUDE.md rule 16):
+  - `package.json` scripts must run in both the Mac terminal and Windows: no `rm -rf`, `export`,
+    `VAR=value cmd` or single-quoted arguments. Use a Node script or a cross-platform package
+    instead. Plain `&&` chains are fine.
+  - Build file paths with `path.join` / `new URL(..., import.meta.url)`, never with `/` strings.
+  - File names: never rely on upper/lower case (Windows ignores it).
+  - Line endings are fixed by [.gitattributes](.gitattributes): LF for source, CRLF for `.ps1`,
+    `.bat` and `.cmd`.
+  - Time zone and locale come from the shop's settings, never from the computer's settings.
+
 ## GitHub
 
-Every push runs the checks in [.github/workflows/ci.yml](.github/workflows/ci.yml): Prisma validate
-and generate, lint, typecheck, database migrations and all unit/API tests.
+Every push runs the checks in [.github/workflows/ci.yml](.github/workflows/ci.yml):
+
+- **Checks (ubuntu-latest)** and **Checks (windows-latest)**: Prisma validate and generate, lint,
+  typecheck, unit tests and a production build.
+- **Database tests (ubuntu-latest)**: PostgreSQL 16, migrations, then all unit and API tests.

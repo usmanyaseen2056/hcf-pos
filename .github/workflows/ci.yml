@@ -5,8 +5,49 @@ on:
   pull_request:
 
 jobs:
-  check:
-    name: Lint, typecheck, Prisma and unit tests
+  # Lint, typecheck, unit tests and build on both systems we use:
+  # macOS/Linux for development, Windows for the shop server and PCs.
+  checks:
+    name: Checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Prisma validate (schema errors fail the build)
+        run: pnpm --filter @hcf/api prisma:validate
+
+      - name: Prisma generate
+        run: pnpm --filter @hcf/api prisma:generate
+
+      - run: pnpm lint
+
+      - run: pnpm typecheck
+
+      - name: Unit tests (no database needed)
+        run: pnpm test:unit
+
+      - name: Production build
+        run: pnpm build
+
+  # API and database tests need PostgreSQL. GitHub's service containers only run on
+  # Linux, so these run on Ubuntu. (Production uses PostgreSQL installed natively on Windows.)
+  database-tests:
+    name: Database tests (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -32,7 +73,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+      - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v5
         with:
@@ -41,17 +82,8 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Prisma validate (schema errors fail the build)
-        run: pnpm --filter @hcf/api prisma:validate
-
-      - name: Prisma generate
-        run: pnpm --filter @hcf/api prisma:generate
-
-      - run: pnpm lint
-
-      - run: pnpm typecheck
-
       - name: Apply migrations to the CI database
         run: pnpm --filter @hcf/api exec prisma migrate deploy
 
-      - run: pnpm test
+      - name: All tests (unit + API + database)
+        run: pnpm test

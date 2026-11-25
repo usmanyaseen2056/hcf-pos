@@ -714,7 +714,7 @@ PART 2 — SYSTEM DESIGN
 | Screens         | React + TypeScript (Vite), served by the server                             | Black & gold design from the screen designs canvas.                               |
 | Shared rules    | One TypeScript package for GST, discounts, set pricing/allocation, rounding | Used by screens for display; the server always recalculates.                      |
 | Documents       | HTML templates → PDF (headless Chromium)                                    | Invoices, estimates, quotations, credit notes, delivery notes, receipts, reports. |
-| Server OS       | Ubuntu Server LTS with Docker Compose                                       | Simple updates and restore.                                                       |
+| Server OS       | Windows 10/11 mini PC; PostgreSQL and the app as Windows services (no Docker in production) | Starts automatically; familiar to the shop. |
 | Cloud           | Managed PostgreSQL (read replica) + object storage, Canadian region         | Remote reports and backup. \[Pending: provider\]                                  |
 | Auth            | Argon2 password hashing, hashed PINs, secure sessions                       |                                                                                   |
 

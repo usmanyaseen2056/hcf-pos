@@ -18,6 +18,7 @@
     "dev": "pnpm --filter @hcf/core build && concurrently -k -n api,web -c yellow,cyan \"pnpm --filter @hcf/api dev\" \"pnpm --filter @hcf/web dev\"",
     "build": "pnpm -r --workspace-concurrency=1 build",
     "test": "pnpm --filter @hcf/core build && pnpm -r --workspace-concurrency=1 test",
+    "test:unit": "pnpm --filter @hcf/core build && pnpm -r --workspace-concurrency=1 test:unit",
     "test:e2e": "playwright test",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",

@@ -29,7 +29,8 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 - Tests: Vitest (unit, core + api services), Supertest (API), Playwright (main flows in the browser).
 - PDFs: HTML templates rendered by headless Chromium (Playwright) on the server. US Letter.
 - Local dev: Docker Desktop (PostgreSQL in `docker-compose.yml`). The developer machine is a **Mac**.
-- Production: Ubuntu Server LTS mini PC with Docker Compose; three Windows PCs open the app in Chrome/Edge on the shop network.
+- Production: a dedicated **Windows mini PC** (Windows 10 or 11 — support both) on a UPS is the shop server. PostgreSQL 16 is installed natively as a Windows service; the API (which also serves the built web app) runs as a Windows service that starts at boot. **No Docker in production.** Three Windows PCs open the app in Chrome/Edge on the shop network.
+- Docker is only for local development on the Mac.
 
 ## Non-negotiable rules
 
@@ -48,6 +49,7 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 13. **The shop must work without internet.** Only cloud copy, cloud backup, email and address suggestions may need it; they must queue and retry, never block a sale.
 14. Every rule in `docs/calculations.md` has a unit test with the exact numbers given there.
 15. No secrets in git. Use `.env` (git-ignored) and commit `.env.example`.
+16. **Cross-platform (macOS for development, Windows for production).** Every script and file must work on both: no bash-only commands in `package.json` scripts (use Node scripts or cross-platform packages), build paths with `path.join`, keep a `.gitattributes` (LF for source, CRLF for `.ps1`/`.bat`/`.cmd`), never rely on case-sensitive file names, and take time zone and locale from settings, not from the operating system. GitHub Actions runs lint, typecheck and unit tests on **both `ubuntu-latest` and `windows-latest`**.
 
 ## How to work in each phase
 

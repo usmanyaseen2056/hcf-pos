@@ -1,5 +1,14 @@
 # Changelog
 
+## Phase 00-B — Windows readiness (2026-11-24)
+
+- `.gitattributes`: LF for source files, CRLF for `.ps1` / `.bat` / `.cmd`, binaries marked.
+- All `package.json` scripts checked for Windows: none use bash-only syntax; no changes needed.
+- New `pnpm test:unit` (tests that need no database). `pnpm test` still runs everything.
+- GitHub Actions: lint, typecheck, unit tests and build on **ubuntu-latest and windows-latest**;
+  database/API tests on Ubuntu with a PostgreSQL 16 service.
+- README: "Windows notes" (Windows services in production, Docker for development only, rule 16).
+
 ## Phase 00 — Project foundation (2026-11-24)
 
 - pnpm monorepo: `apps/api` (NestJS 12), `apps/web` (React 19 + Vite 8), `packages/core` (pure
@@ -23,3 +32,5 @@
 ## Handoff
 
 - Project handoff package (spec Draft 1.2, schema, calculations, design, prompts).
+- Production target changed to a Windows mini PC (native services, no Docker in production); rule 16 cross-platform; Phase 00-B added.
+- docs/PLAN.md added (day-by-day plan and testing).
