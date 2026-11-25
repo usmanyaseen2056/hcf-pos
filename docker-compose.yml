@@ -1,0 +1,25 @@
+# Local development database. Start with "pnpm db:up", stop with "pnpm db:down".
+services:
+  db:
+    image: postgres:16
+    container_name: hcf-pos-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hcf}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hcf_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-hcf_pos}
+      TZ: UTC
+    ports:
+      # Mac port 5433 -> PostgreSQL 5432 inside Docker. 5433 avoids clashing with a
+      # PostgreSQL that may already be installed on the Mac. Change POSTGRES_PORT in .env.
+      - '${POSTGRES_PORT:-5433}:5432'
+    volumes:
+      - hcf_pos_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  hcf_pos_db:

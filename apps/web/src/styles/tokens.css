@@ -1,0 +1,31 @@
+/* Design tokens from docs/design.md (black & gold). */
+:root {
+  --bg: #faf7f0;
+  --surface: #ffffff;
+  --line: #e6dfcf;
+  --ink: #141414;
+  --muted: #5e5a52;
+  --sidebar: #0f0f0f;
+  --sidebar-text: #ece6d8;
+  --gold: #c9a55c;
+  --accent: #8a6a28;
+  --accent-dark: #6e5420;
+  --accent-soft: #f3ebd9;
+  --ok: #1d6b36;
+  --ok-soft: #dff1e5;
+  --warn: #9a4a08;
+  --warn-soft: #fcebd9;
+  --danger: #a8211a;
+  --danger-soft: #fbe4e2;
+  --info: #1d4ed8;
+  --info-soft: #e3eafb;
+  --table-head: #faf9f6;
+
+  --font-serif: 'Libre Baskerville', Georgia, serif;
+  --font-sans: Inter, system-ui, sans-serif;
+
+  --radius-card: 12px;
+  --radius-control: 10px;
+  --control-height: 44px;
+  --control-height-main: 52px;
+}

@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    name: Lint, typecheck, Prisma and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hcf
+          POSTGRES_PASSWORD: hcf_ci_password
+          POSTGRES_DB: hcf_pos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hcf -d hcf_pos"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+
+    env:
+      DATABASE_URL: postgresql://hcf:hcf_ci_password@localhost:5432/hcf_pos?schema=public
+      NODE_ENV: test
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Prisma validate (schema errors fail the build)
+        run: pnpm --filter @hcf/api prisma:validate
+
+      - name: Prisma generate
+        run: pnpm --filter @hcf/api prisma:generate
+
+      - run: pnpm lint
+
+      - run: pnpm typecheck
+
+      - name: Apply migrations to the CI database
+        run: pnpm --filter @hcf/api exec prisma migrate deploy
+
+      - run: pnpm test

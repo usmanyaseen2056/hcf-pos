@@ -1,0 +1,46 @@
+# Database rules Prisma cannot express
+
+Put these in a raw SQL migration named `..._constraints_and_triggers` right after the first Prisma
+migration. Each rule needs an integration test that proves the database refuses bad data even when
+the API is bypassed (run SQL directly in the test).
+
+## CHECK constraints
+
+| Table | Rule |
+|---|---|
+| StockLevel | `"onHand" >= 0 AND "damaged" >= 0` |
+| SetSizeComponent | `quantity > 0` |
+| Sku | `price >= 0 AND "avgCost" >= 0 AND "lowStockLevel" >= 0` |
+| InvoiceLine | `quantity > 0`, `"discountAmount" >= 0`, `"lineTotal" >= 0`, `"lineTotal" = round(quantity * "unitPrice", 2) - "discountAmount"` |
+| InvoiceLineComponent | `quantity > 0`, `"deliveredQty" BETWEEN 0 AND quantity`, `"returnedQty" BETWEEN 0 AND quantity` (a delivered piece can later be returned, so the two are not added together) |
+| Invoice | `subtotal = "itemsTotal" - "discountTotal" + "deliveryCharge"`, `total = subtotal + "taxTotal"`, `"amountPaid" >= 0`, `"amountCredited" >= 0`, `"amountPaid" + "amountCredited" <= total` (overpayment goes to store credit, never onto the invoice) |
+| CreditNote | `total = subtotal + "taxTotal"`, `total > 0` |
+| Payment | `amount > 0`; `"cashRounding" = 0 OR method = 'CASH'`; `abs("cashRounding") <= 0.02` |
+| PaymentAllocation, SupplierPaymentAllocation | `amount > 0` |
+| Expense | `"amountTotal" > 0`, `"gstAmount" >= 0 AND "gstAmount" <= "amountTotal"` |
+| Delivery | `"driverPay" IS NULL OR "driverPay" >= 0`; `status <> 'DONE' OR "doneAt" IS NOT NULL` |
+| User | `"discountLimitPct" BETWEEN 0 AND 100` |
+| BusinessSettings | `id = 1`, `"minProfitPct" BETWEEN 0 AND 100`, `"returnWindowDays" >= 0` |
+| DocumentCounter | `"nextNumber" >= 1` |
+| StockTransfer | `"fromLocationId" <> "toLocationId"` |
+
+## Triggers
+
+1. **Append-only tables** — `ActivityLog`, `StockMovement`: `BEFORE UPDATE OR DELETE` → raise exception.
+2. **No deletes on money/stock documents** — `Invoice`, `InvoiceLine`, `InvoiceLineComponent`, `CreditNote`, `CreditNoteLine`, `Payment`, `PaymentAllocation`, `Refund`, `StoreCreditTransaction`, `Expense`, `GoodsReceipt`, `GoodsReceiptLine`, `SupplierBill`, `SupplierPayment`: `BEFORE DELETE` → raise exception.
+3. **Issued invoices are frozen** — `BEFORE UPDATE` on `Invoice`: only `status`, `amountPaid`, `amountCredited`, `notes` may change. Same idea for `InvoiceLine` (nothing may change) and `InvoiceLineComponent` (only `deliveredQty`, `returnedQty`).
+4. **Allocation limits** — after insert on `PaymentAllocation`: Σ allocations of the payment ≤ payment.amount; Σ allocations of the invoice ≤ invoice.total − invoice.amountCredited.
+5. **Store credit never negative** — after insert on `StoreCreditTransaction`: Σ amount for the customer ≥ 0.
+6. **Set availability is never stored** — no trigger needed; document only.
+
+## Indexes beyond the schema
+
+- `CREATE INDEX ON "Customer" (lower(email))`, and a trigram index on `"Customer"` name + phone and on `"Product".name` / `"Sku".code` for fast POS search (`pg_trgm`).
+- Partial index: `"StockReservation" ("skuId") WHERE status = 'ACTIVE'`.
+- Partial index: `"OutboxEvent" (id) WHERE "sentAt" IS NULL`.
+
+## Transactions (application rule)
+
+Use `SERIALIZABLE` or explicit `SELECT … FOR UPDATE` on `StockLevel` rows and the `DocumentCounter` row
+for: creating invoices, deliveries, goods receipts, transfers, adjustments, returns. Retry the whole
+transaction up to 3 times on serialization failure.

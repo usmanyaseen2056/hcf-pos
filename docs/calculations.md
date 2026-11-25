@@ -1,0 +1,195 @@
+# Calculations — exact rules and test vectors
+
+All money uses `decimal.js`. `round2(x)` = round **half-up** to 2 decimals. `round4(x)` = half-up to 4 decimals.
+Every numbered vector below must exist as a unit test in `packages/core` with these exact numbers.
+
+---
+
+## 1. Line amounts
+
+```
+lineGross      = round2(quantity × unitPrice)
+discountAmount = PERCENT: round2(lineGross × pct / 100)     AMOUNT: the amount (≤ lineGross)
+lineTotal      = lineGross − discountAmount                 (before GST)
+```
+
+| # | Input | Expected |
+|---|---|---|
+| 1.1 | qty 1 × 349.00, 10% | discount 34.90, lineTotal 314.10 |
+| 1.2 | qty 2 × 149.00, no discount | lineTotal 298.00 |
+| 1.3 | qty 1 × 1,299.00, $50.00 | lineTotal 1,249.00 |
+| 1.4 | discount $400 on a $349.00 line | **error** (discount > line) |
+
+## 2. Bill (order-level) discount
+
+A bill discount is spread over product lines (not delivery) in proportion to their lineTotal, each share
+`round2`, the rounding difference added to the **largest** line. Stored per line in `discountAmount`.
+
+| # | Input | Expected |
+|---|---|---|
+| 2.1 | lines 1,299.00 and 349.00, bill discount $100.00 | 78.82 and 21.18 |
+
+## 3. Invoice totals and GST
+
+```
+itemsTotal     = Σ lineGross of product lines
+discountTotal  = Σ discountAmount
+subtotal       = itemsTotal − discountTotal + deliveryCharge   (taxable base; exempt lines excluded)
+taxTotal       = round2(subtotal × ratePct / 100)              -- once per invoice
+total          = subtotal + taxTotal
+```
+
+| # | Input | Expected |
+|---|---|---|
+| 3.1 | Milano Sofa 1,299.00; Oslo 349.00 at 10%; delivery 79.00; GST 5% | items 1,648.00; discount 34.90; subtotal 1,692.10; GST 84.61; total 1,776.71 |
+| 3.2 | subtotal 343.99, GST 5% | GST 17.20, total 361.19 |
+| 3.3 | subtotal 2,762.00 (estimate) | GST 138.10, total 2,900.10 |
+| 3.4 | rate changes to 6% from 2027-01-01; invoice dated 2026-12-31 | uses 5% |
+
+## 4. Cash rounding (Canada, no pennies)
+
+Applies **only** when the payment method is CASH **and** the cash payment settles the whole remaining
+balance. Round the balance to the nearest 0.05 (half-up on the 0.025 boundary is not possible with
+cents, so: 1–2¢ down, 3–4¢ up, 6–7¢ down, 8–9¢ up). The invoice and GST never change; the difference is
+stored in `Payment.cashRounding` (+ or −) and reported.
+
+`cashDue = round(balance × 20) / 20` (half-up)
+
+| # | Balance | Cash due | cashRounding |
+|---|---|---|---|
+| 4.1 | 10.01 | 10.00 | −0.01 |
+| 4.2 | 10.02 | 10.00 | −0.02 |
+| 4.3 | 10.03 | 10.05 | +0.02 |
+| 4.4 | 10.04 | 10.05 | +0.01 |
+| 4.5 | 10.06 | 10.05 | −0.01 |
+| 4.6 | 10.07 | 10.05 | −0.02 |
+| 4.7 | 10.08 | 10.10 | +0.02 |
+| 4.8 | 10.09 | 10.10 | +0.01 |
+| 4.9 | 361.19, tendered 380.00 | 361.20 | +0.01, change 18.80 |
+| 4.10 | 361.19 by CARD | 361.19 | 0.00 |
+| 4.11 | partial cash 100.00 on a 361.19 balance | 100.00 | 0.00 (no rounding on partial) |
+
+## 5. Sets — price when pieces are removed
+
+Let `S` = set price, `F` = Σ individual prices of all pieces in the set size (× quantities),
+`T` = Σ individual prices of the pieces the customer **takes**.
+
+```
+all pieces taken            → price = S
+rule KEEP_SET_DISCOUNT      → price = round2(T × S / F)
+rule INDIVIDUAL_PRICES      → price = T
+```
+
+Modern Sofa Set (Grey): Sofa 1,699.99 · Loveseat 1,299.99 · Chair 799.99 → F = 3,799.97; S = 3,599.99.
+
+| # | Pieces taken | Rule | Price |
+|---|---|---|---|
+| 5.1 | all three | any | 3,599.99 |
+| 5.2 | Loveseat + Chair | KEEP_SET_DISCOUNT | 1,989.46 |
+| 5.3 | Loveseat + Chair | INDIVIDUAL_PRICES | 2,099.98 |
+| 5.4 | Chair only | KEEP_SET_DISCOUNT | 757.89 |
+| 5.5 | none | — | **error** |
+
+## 6. Sets — allocation of the line price to pieces
+
+Each piece's share = `round2(lineTotal × individualPrice_i × qty_i / T)`; the rounding difference goes to
+the **most expensive** piece. Σ shares must equal lineTotal exactly. Saved in
+`InvoiceLineComponent.allocatedAmount`. A line-level discount is applied **before** allocation.
+
+| # | Line | Expected allocation |
+|---|---|---|
+| 6.1 | full set 3,599.99 | Sofa 1,610.52 · Loveseat 1,231.58 · Chair 757.89 |
+| 6.2 | Loveseat + Chair 1,989.46 | Loveseat 1,231.57 · Chair 757.89 |
+| 6.3 | single item 314.10 | the one component 314.10 |
+
+## 7. Returns, credit notes and GST
+
+```
+refund amount = allocatedAmount × qtyReturned / componentQty      (round2)
+refund GST    = round2(refund amount × invoice.taxRatePct / 100)
+```
+**Last-return rule:** if this credit note returns everything still open on the invoice, the credit-note
+GST is the invoice's remaining GST (invoice taxTotal − GST already credited), so totals reconcile to 0.00.
+
+| # | Case | Expected |
+|---|---|---|
+| 7.1 | return Chair from full set (6.1) | amount 757.89, GST 37.89, total 795.78 |
+| 7.2 | return Oslo Coffee Table from 3.1 | amount 314.10, GST 15.71, total 329.81 |
+| 7.3 | return everything from 3.1 in two credit notes (Oslo first, then the rest) | second note GST = 84.61 − 15.71 = 68.90 |
+
+## 8. Exchange
+
+`customer pays = (new items total incl. GST) − (credit note total)`; if negative → refund or store credit.
+
+| # | Case | Expected |
+|---|---|---|
+| 8.1 | return Oslo Walnut (credit 329.81), take Oslo Oak 379.00 + GST 18.95 = 397.95 | customer pays 68.14 |
+
+## 9. Profit floor and lowest allowed price
+
+```
+margin%            = (price − cost) / price × 100
+lowestAllowedPrice = ceil_to_cent( cost / (1 − minProfitPct/100) )
+```
+Set cost = Σ piece avgCost × qty taken. Below the floor → BLOCK or REQUIRE_PIN (setting).
+
+| # | Case | Expected |
+|---|---|---|
+| 9.1 | Chair cost 350.00, min 15% | lowest 411.77 |
+| 9.2 | Milano 1,299.00, cost 720.00 | margin 44.57% → allowed |
+| 9.3 | full Modern Sofa Set 3,599.99, cost 1,900.00 | margin 47.22% |
+| 9.4 | Oslo 349.00 at 20% off = 279.20, cost 190.00 | margin 31.95% → allowed (but above a 10% personal limit → needs PIN) |
+
+## 10. Weighted average cost
+
+On goods receipt of `q` units at `c`: `newAvg = round4((onHandAll × oldAvg + q × c) / (onHandAll + q))`,
+where `onHandAll` = sellable on-hand across all locations before the receipt.
+
+| # | Case | Expected |
+|---|---|---|
+| 10.1 | 4 on hand @ 720.0000, receive 4 @ 760.00 | 740.0000 |
+| 10.2 | 0 on hand, receive 3 @ 95.00 | 95.0000 |
+
+## 11. Availability
+
+```
+available(sku)      = Σ onHand over locations − Σ ACTIVE reservations
+setAvailable(size)  = min over components of floor(available(piece sku) / component qty)
+```
+
+| # | Case | Expected |
+|---|---|---|
+| 11.1 | Showroom 2, Warehouse 3, reserved 1 | 4 |
+| 11.2 | Sofa 5, Loveseat 5, Chair 5 (qty 1 each) | 5 sets |
+| 11.3 | Ria: tables 3, chairs 16; "table + 4 chairs" | 3 |
+| 11.4 | same stock, "table + 6 chairs" | 2 |
+| 11.5 | sell 1 Chair separately from 11.2 | 4 sets |
+
+## 12. Document numbers
+
+`next = UPDATE "DocumentCounter" SET "nextNumber" = "nextNumber" + 1 WHERE key = $1 RETURNING "nextNumber" - 1`
+inside the document's transaction.
+
+| # | Case | Expected |
+|---|---|---|
+| 12.1 | counter at 184, two invoices created at the same time from two connections | 184 and 185, no duplicate, no gap |
+| 12.2 | invoice transaction fails after taking a number | number is not used (rolled back) — next invoice still gets it |
+
+## 13. Customer balance
+
+`balance(invoice) = total − amountCredited − Σ confirmed allocations`; PENDING_VERIFICATION payments are
+shown but not counted until confirmed. Overpayment becomes store credit.
+
+| # | Case | Expected |
+|---|---|---|
+| 13.1 | invoice 1,776.71, card advance 500.00 | balance 1,276.71 |
+| 13.2 | then e-Transfer 1,300.00 pending | balance still 1,276.71 (pending shown separately) |
+| 13.3 | confirm it | balance 0.00, store credit +23.29 |
+
+## 14. Net profit
+
+```
+grossProfit = Σ sales before GST − Σ (unitCost × qty sold)   (credit notes reduce both)
+netProfit   = grossProfit − Σ non-void expenses (amountTotal − gstAmount)
+```
+GST is never profit. Expenses count net of the GST the shop can claim back.

@@ -1,0 +1,78 @@
+# Home Comfort Furniture POS — instructions for Claude Code
+
+You are building a production point-of-sale and business system for **Home Comfort Furniture**,
+a furniture showroom in Calgary, Alberta, Canada. The owner of this project is **not a developer**:
+he tests the app by using it. You write all the code, all the tests and all the setup steps.
+Explain anything he must do himself in short, numbered, plain-English steps.
+
+## Source of truth (read before every phase)
+
+| File | What it is |
+|---|---|
+| `docs/srs.md` | Requirements & system design, Draft 1.2. **The spec wins** over anything else. |
+| `docs/schema.prisma` | Approved database design (66 tables). Copy into `apps/api/prisma/schema.prisma`. Change it only when a phase needs it, and say why in the commit message. |
+| `docs/calculations.md` | Every money / stock formula with test vectors. Implement exactly; all vectors must be unit tests. |
+| `docs/database-rules.md` | Constraints and triggers that Prisma cannot express — must exist as raw SQL migrations. |
+| `docs/design.md` | Black & gold design tokens and UI rules. |
+| `docs/screens/*.dc.html` | Approved screen mock-ups (HTML). Match layout, wording and flow. Ignore the `<x-dc>`, `<helmet>`, `<sc-if>`, `<sc-for>` wrapper tags and the `DCLogic` script; they belong to the design tool. |
+| `docs/prompts/phase-XX.md` | The task for each phase. Do one phase per session. |
+
+If the spec is unclear or two documents disagree: **stop and ask** — write the question in plain
+English, give a recommended answer, and wait. Never guess on money, tax, stock or numbering.
+
+## Stack (fixed — do not change without asking)
+
+- TypeScript everywhere, Node.js 22 LTS, **pnpm** workspaces.
+- `apps/api`: NestJS, Prisma 7 (`prisma.config.ts`, `prisma-client` generator), PostgreSQL 16, pg-boss for jobs.
+- `apps/web`: React + TypeScript + Vite, served by the API in production. TanStack Query, React Router, React Hook Form + Zod.
+- `packages/core`: pure TypeScript money/stock rules (no I/O). Used by `api` and `web`. Uses `decimal.js` — **never JavaScript numbers for money**.
+- Tests: Vitest (unit, core + api services), Supertest (API), Playwright (main flows in the browser).
+- PDFs: HTML templates rendered by headless Chromium (Playwright) on the server. US Letter.
+- Local dev: Docker Desktop (PostgreSQL in `docker-compose.yml`). The developer machine is a **Mac**.
+- Production: Ubuntu Server LTS mini PC with Docker Compose; three Windows PCs open the app in Chrome/Edge on the shop network.
+
+## Non-negotiable rules
+
+1. **Money**: `Decimal(12,2)` in the DB, `decimal.js` in code, rounding **half-up** to cents. Average cost uses 4 decimals.
+2. **GST**: 5% of the taxable subtotal *after discounts, including delivery*, calculated **once per invoice**, rounded to the cent, shown at the end (Subtotal → GST → Total). Rate is effective-dated and snapshotted on every document.
+3. **Cash rounding** to the nearest $0.05 only for cash, only when cash settles the remaining balance; record the rounding amount separately. Card / e-Transfer / store credit are never rounded.
+4. **Payment methods**: CARD, ETRANSFER, CASH, STORE_CREDIT. No bank transfer. No cash-drawer sessions.
+5. **Invoice numbers** are one plain sequence (…184, 185, 186) from the `DocumentCounter` row, taken with a row lock **inside the same transaction** that creates the invoice. Never reuse, never skip.
+6. **Issued invoices are immutable.** Corrections, returns and cancellations are credit notes.
+7. **Never delete financial or stock records.** Reverse, void or credit instead. Master data is deactivated, not deleted.
+8. **Stock** lives per SKU per location (Showroom, Warehouse). Every change writes a `StockMovement` and updates `StockLevel` in the same transaction. Stock may never go negative.
+9. **Sets** have no stock of their own; availability is computed from pieces. A sold set stores each piece's allocated share (`InvoiceLineComponent.allocatedAmount`). Returns refund the allocated share + GST.
+10. **Permissions are enforced on the server.** Hiding a button is never enough. Purchase cost and profit are visible only with `SEE_COST_PROFIT`.
+11. **Every write that matters** (sale, payment, refund, discount approval, stock change, settings change, sign-in) writes an `ActivityLog` row.
+12. **Times** stored in UTC, displayed in `America/Edmonton`. Paper: US Letter.
+13. **The shop must work without internet.** Only cloud copy, cloud backup, email and address suggestions may need it; they must queue and retry, never block a sale.
+14. Every rule in `docs/calculations.md` has a unit test with the exact numbers given there.
+15. No secrets in git. Use `.env` (git-ignored) and commit `.env.example`.
+
+## How to work in each phase
+
+1. Read the phase prompt and the docs it lists. Make a short plan (bullet list) and show it.
+2. Build in small steps; run `pnpm lint`, `pnpm typecheck` and `pnpm test` before you say a step is done.
+3. Add or update seed data so the owner can test with realistic sample data (Modern Sofa Set, Ria Dining Collection, Gold Pedestal Side Table, Milano Sofa, Oslo Coffee Table, sample customers Sarah Thompson etc. — see the screens).
+4. At the end: update `README.md` and `docs/CHANGELOG.md`, commit with a clear message, push to GitHub.
+5. Finish with a **"How to test this phase"** section in plain English: exact commands to start the app, the login to use, and 5–10 numbered things to click and the expected result.
+
+## Commands the owner will use (keep these working)
+
+```
+pnpm install          # once
+pnpm db:up            # start PostgreSQL in Docker
+pnpm db:migrate       # apply migrations
+pnpm db:seed          # load sample data
+pnpm dev              # start api + web; open http://localhost:5173
+pnpm test             # all tests
+```
+
+## Repository layout
+
+```
+apps/api        NestJS API, Prisma, jobs, PDF templates
+apps/web        React app (screens from docs/screens)
+packages/core   money, tax, set pricing, stock rules (pure, fully tested)
+docs/           spec, schema, calculations, design, prompts
+```

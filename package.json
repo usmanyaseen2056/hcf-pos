@@ -1,0 +1,38 @@
+{
+  "name": "hcf-pos",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Home Comfort Furniture point-of-sale and business system",
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=22.12 <23",
+    "pnpm": "12.23.0"
+  },
+  "scripts": {
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:migrate": "pnpm --filter @hcf/api db:migrate",
+    "db:seed": "pnpm --filter @hcf/api db:seed",
+    "db:reset": "pnpm --filter @hcf/api db:reset",
+    "dev": "pnpm --filter @hcf/core build && concurrently -k -n api,web -c yellow,cyan \"pnpm --filter @hcf/api dev\" \"pnpm --filter @hcf/web dev\"",
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "test": "pnpm --filter @hcf/core build && pnpm -r --workspace-concurrency=1 test",
+    "test:e2e": "playwright test",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "pnpm --filter @hcf/core build && tsc -p tsconfig.json && pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.20.5",
+    "concurrently": "^10.0.7",
+    "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}

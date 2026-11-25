@@ -1,0 +1,26 @@
+{
+  "name": "@hcf/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Pure money, tax, set-pricing and stock rules shared by the API and the web app (no I/O).",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "decimal.js": "^10.6.0"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.1"
+  }
+}

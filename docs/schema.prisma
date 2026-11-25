@@ -1,0 +1,1325 @@
+// Home Comfort Furniture POS — database schema (PostgreSQL 16)
+// Source of truth for the database. Matches SRS & System Design Draft 1.2.
+//
+// Conventions
+// - Primary keys: UUID. Human document numbers (invoice 184, Q-41 …) are separate unique columns.
+// - Money: Decimal(12,2). Average unit cost: Decimal(12,4). Rates: Decimal(6,4) (5% = 5.0000).
+// - Times in UTC (timestamptz). Dates without time use @db.Date.
+// - Financial documents, stock movements and the activity log are append-only:
+//   they are never updated after posting (except status fields) and never deleted.
+// - Master data (users, products, customers …) uses isActive instead of delete.
+// - Extra CHECK constraints and triggers that Prisma cannot express live in
+//   prisma/migrations/*_constraints.sql (see "Raw SQL" notes on each model).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+// Connection URL lives in prisma.config.ts (Prisma 7).
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── ENUMS ─────────────────────────────
+
+enum PieceRemovalRule {
+  KEEP_SET_DISCOUNT
+  INDIVIDUAL_PRICES
+}
+
+enum SellAs {
+  SINGLE
+  SET
+}
+
+enum AttributeType {
+  TEXT
+  NUMBER
+  SELECT
+}
+
+enum CustomerType {
+  WALK_IN
+  REGULAR
+  CREDIT
+}
+
+enum StockStatus {
+  SELLABLE
+  DAMAGED
+}
+
+enum StockReason {
+  OPENING
+  GOODS_RECEIPT
+  DELIVERY
+  PICKUP
+  RETURN
+  TRANSFER_OUT
+  TRANSFER_IN
+  ADJUSTMENT
+  COUNT
+  DAMAGE
+  UNDAMAGE
+  SUPPLIER_RETURN
+}
+
+enum ReservationStatus {
+  ACTIVE
+  FULFILLED
+  RELEASED
+}
+
+enum DocStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+enum InvoiceStatus {
+  ISSUED
+  PARTIALLY_FULFILLED
+  COMPLETED
+  CANCELLED
+}
+
+enum LineType {
+  ITEM
+  SET
+  DELIVERY_CHARGE
+}
+
+enum DiscountType {
+  PERCENT
+  AMOUNT
+}
+
+enum FulfilmentType {
+  DELIVERY
+  PICKUP
+}
+
+enum CreditReason {
+  RETURN
+  EXCHANGE
+  CANCELLATION
+  CORRECTION
+}
+
+enum PaymentMethod {
+  CARD
+  ETRANSFER
+  CASH
+  STORE_CREDIT
+}
+
+enum PaymentStatus {
+  CONFIRMED
+  PENDING_VERIFICATION
+  VOID
+}
+
+enum StoreCreditSource {
+  CREDIT_NOTE
+  OVERPAYMENT
+  USED_IN_PAYMENT
+  ADJUSTMENT
+}
+
+enum DeliveryStatus {
+  SCHEDULED
+  OUT_FOR_DELIVERY
+  DONE
+  FAILED
+  CANCELLED
+}
+
+enum DeliveryPersonKind {
+  IN_HOUSE
+  COMPANY
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  SENT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CLOSED
+  CANCELLED
+}
+
+enum BillStatus {
+  OPEN
+  PARTIALLY_PAID
+  PAID
+  VOID
+}
+
+enum SupplierPayMethod {
+  ETRANSFER
+  CARD
+  CASH
+  CHEQUE
+}
+
+enum ExpensePaidWith {
+  CARD
+  ETRANSFER
+  CASH
+}
+
+enum CountStatus {
+  DRAFT
+  APPROVED
+  CANCELLED
+}
+
+enum TaskStatus {
+  OPEN
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum CounterKey {
+  INVOICE
+  ESTIMATE
+  QUOTATION
+  CREDIT_NOTE
+  RECEIPT
+  DELIVERY_NOTE
+  PURCHASE_ORDER
+  GOODS_RECEIPT
+  SUPPLIER_RETURN
+  STOCK_TRANSFER
+}
+
+enum BelowFloorAction {
+  BLOCK
+  REQUIRE_PIN
+}
+
+enum BackupTarget {
+  LOCAL_DRIVE
+  CLOUD
+}
+
+enum JobStatus {
+  RUNNING
+  OK
+  FAILED
+}
+
+// ─────────────────────── USERS & SECURITY ───────────────────────
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  name        String           @unique // Owner, Manager, Cashier
+  permissions RolePermission[]
+  users       User[]
+}
+
+model Permission {
+  code        String           @id // e.g. SALE_CREATE, SEE_COST_PROFIT, APPROVE_DISCOUNT
+  description String
+  roles       RolePermission[]
+  users       UserPermission[]
+}
+
+model RolePermission {
+  roleId         String     @db.Uuid
+  permissionCode String
+  role           Role       @relation(fields: [roleId], references: [id])
+  permission     Permission @relation(fields: [permissionCode], references: [code])
+
+  @@id([roleId, permissionCode])
+}
+
+/// Per-person override of the role template (granted = true adds, false removes).
+model UserPermission {
+  userId         String     @db.Uuid
+  permissionCode String
+  granted        Boolean
+  user           User       @relation(fields: [userId], references: [id])
+  permission     Permission @relation(fields: [permissionCode], references: [code])
+
+  @@id([userId, permissionCode])
+}
+
+model User {
+  id                 String    @id @default(uuid()) @db.Uuid
+  fullName           String
+  username           String    @unique
+  email              String?
+  passwordHash       String // Argon2id
+  pinHash            String? // Argon2id; managers/owner approval PIN
+  roleId             String    @db.Uuid
+  discountLimitPct   Decimal   @default(0) @db.Decimal(5, 2)
+  canAccessRemote    Boolean   @default(false) // Owner remote reports
+  isActive           Boolean   @default(true)
+  failedLoginCount   Int       @default(0)
+  lockedUntil        DateTime? @db.Timestamptz(3)
+  mustChangePassword Boolean   @default(true)
+  lastLoginAt        DateTime? @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
+
+  role        Role             @relation(fields: [roleId], references: [id])
+  permissions UserPermission[]
+  invoices    Invoice[]        @relation("InvoiceCreatedBy")
+  payments    Payment[]        @relation("PaymentReceivedBy")
+  activity    ActivityLog[]
+  tasksGiven  Task[]           @relation("TaskCreatedBy")
+  tasksOwned  Task[]           @relation("TaskAssignee")
+  taskComments TaskComment[] @relation("TaskComment_userId")
+  stockMovements StockMovement[] @relation("StockMovement_userId")
+  stockTransfers StockTransfer[] @relation("StockTransfer_userId")
+  adjustmentsCreated StockAdjustment[] @relation("StockAdjustment_createdById")
+  adjustmentsApproved StockAdjustment[] @relation("StockAdjustment_approvedById")
+  countsCreated StockCount[] @relation("StockCount_createdById")
+  countsApproved StockCount[] @relation("StockCount_approvedById")
+  estimates Estimate[] @relation("Estimate_createdById")
+  quotations Quotation[] @relation("Quotation_createdById")
+  approvedLines InvoiceLine[] @relation("InvoiceLine_approvedById")
+  creditNotesCreated CreditNote[] @relation("CreditNote_createdById")
+  creditNotesApproved CreditNote[] @relation("CreditNote_approvedById")
+  refunds Refund[] @relation("Refund_processedById")
+  deliveryUpdates DeliveryStatusHistory[] @relation("DeliveryStatusHistory_userId")
+  purchaseOrders PurchaseOrder[] @relation("PurchaseOrder_createdById")
+  goodsReceipts GoodsReceipt[] @relation("GoodsReceipt_receivedById")
+  supplierPayments SupplierPayment[] @relation("SupplierPayment_createdById")
+  supplierReturns SupplierReturn[] @relation("SupplierReturn_createdById")
+  expenses Expense[] @relation("Expense_createdById")
+}
+
+model Workstation {
+  id         String    @id @default(uuid()) @db.Uuid
+  name       String    @unique // PC-1, PC-2, PC-3
+  lastSeenAt DateTime? @db.Timestamptz(3)
+  invoices   Invoice[]
+  activity ActivityLog[] @relation("ActivityLog_workstationId")
+  payments Payment[] @relation("Payment_workstationId")
+}
+
+/// Append-only. Raw SQL: trigger blocks UPDATE and DELETE.
+model ActivityLog {
+  id            BigInt   @id @default(autoincrement())
+  at            DateTime @default(now()) @db.Timestamptz(3)
+  userId        String?  @db.Uuid
+  workstationId String?  @db.Uuid
+  action        String // SIGN_IN, SIGN_IN_FAILED, DISCOUNT_APPROVED, SETTINGS_CHANGED …
+  entityType    String?
+  entityId      String?
+  details       Json?
+  user          User?    @relation(fields: [userId], references: [id])
+
+  @@index([at])
+  @@index([entityType, entityId])
+  @@index([userId, at])
+  workstation Workstation? @relation("ActivityLog_workstationId", fields: [workstationId], references: [id])
+}
+
+model Task {
+  id           String        @id @default(uuid()) @db.Uuid
+  title        String
+  details      String?
+  status       TaskStatus    @default(OPEN)
+  dueDate      DateTime?     @db.Date
+  createdById  String        @db.Uuid
+  assigneeId   String        @db.Uuid
+  invoiceId    String?       @db.Uuid
+  customerId   String?       @db.Uuid
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  completedAt  DateTime?     @db.Timestamptz(3)
+  createdBy    User          @relation("TaskCreatedBy", fields: [createdById], references: [id])
+  assignee     User          @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  invoice      Invoice?      @relation(fields: [invoiceId], references: [id])
+  customer     Customer?     @relation(fields: [customerId], references: [id])
+  comments     TaskComment[]
+
+  @@index([assigneeId, status])
+}
+
+model TaskComment {
+  id       String   @id @default(uuid()) @db.Uuid
+  taskId   String   @db.Uuid
+  userId   String   @db.Uuid
+  body     String
+  at       DateTime @default(now()) @db.Timestamptz(3)
+  task     Task     @relation(fields: [taskId], references: [id])
+  user User @relation("TaskComment_userId", fields: [userId], references: [id])
+}
+
+// ───────────────────────────── SETTINGS ─────────────────────────────
+
+/// Single row (id = 1).
+model BusinessSettings {
+  id                  Int              @id @default(1)
+  businessName        String
+  addressLine         String
+  city                String
+  province            String           @default("AB")
+  postalCode          String
+  phone               String?
+  email               String?
+  gstNumber           String? // printed on every document
+  logoAssetId         String?          @db.Uuid
+  returnPolicyText    String
+  thankYouText        String?
+  returnWindowDays    Int              @default(2)
+  minProfitPct        Decimal          @default(15) @db.Decimal(5, 2)
+  belowFloorAction    BelowFloorAction @default(REQUIRE_PIN)
+  cashRoundingEnabled Boolean          @default(true)
+  timeZone            String           @default("America/Edmonton")
+  updatedAt           DateTime         @updatedAt @db.Timestamptz(3)
+  logo Asset? @relation("BusinessSettings_logoAssetId", fields: [logoAssetId], references: [id])
+}
+
+/// Effective-dated tax rates. Old documents keep the rate they used (snapshot on the document).
+model TaxRate {
+  id            String    @id @default(uuid()) @db.Uuid
+  code          String // GST
+  ratePct       Decimal   @db.Decimal(6, 4)
+  effectiveFrom DateTime  @db.Date
+  effectiveTo   DateTime? @db.Date
+
+  @@unique([code, effectiveFrom])
+}
+
+model TaxCategory {
+  id        String    @id @default(uuid()) @db.Uuid
+  name      String    @unique // "Taxable (GST)", "Exempt"
+  isTaxable Boolean   @default(true)
+  products  Product[]
+}
+
+/// Gap-free numbering. Raw SQL: numbers are taken with
+/// UPDATE document_counter SET next_number = next_number + 1 WHERE key = $1 RETURNING next_number - 1
+/// inside the same transaction that creates the document (row lock ⇒ no duplicates, no gaps).
+model DocumentCounter {
+  key        CounterKey @id
+  prefix     String // "" for invoices, "Q-", "E-", "CN-", "R-", "DN-", "PO-", "GR-", "SR-", "TR-"
+  nextNumber Int
+}
+
+model Asset {
+  id          String   @id @default(uuid()) @db.Uuid
+  fileName    String
+  mimeType    String
+  sizeBytes   Int
+  sha256      String
+  storagePath String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  businessLogos BusinessSettings[] @relation("BusinessSettings_logoAssetId")
+  productImages Product[] @relation("Product_mainImageId")
+  expenseReceipts Expense[] @relation("Expense_receiptAssetId")
+}
+
+// ───────────────────────────── CATALOG ─────────────────────────────
+
+model Category {
+  id         String              @id @default(uuid()) @db.Uuid
+  name       String              @unique
+  isActive   Boolean             @default(true)
+  attributes CategoryAttribute[]
+  products   Product[]
+}
+
+/// Category-specific fields (e.g. Side Tables: Shape, Tabletop material, Diameter).
+model CategoryAttribute {
+  id         String        @id @default(uuid()) @db.Uuid
+  categoryId String        @db.Uuid
+  name       String
+  type       AttributeType
+  unit       String? // "in"
+  options    String[] // for SELECT
+  sortOrder  Int           @default(0)
+  category   Category      @relation(fields: [categoryId], references: [id])
+
+  @@unique([categoryId, name])
+}
+
+model Supplier {
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String          @unique
+  contactName    String?
+  phone          String?
+  email          String?
+  address        String?
+  gstNumber      String?
+  notes          String?
+  isActive       Boolean         @default(true)
+  products       Product[]
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+  bills          SupplierBill[]
+  payments       SupplierPayment[]
+  returns        SupplierReturn[]
+}
+
+/// A product is either a single item or a set (sellAs).
+/// attributes = values for the category's CategoryAttributes, e.g. {"Shape":"Round","Diameter (in)":18}.
+model Product {
+  id                String           @id @default(uuid()) @db.Uuid
+  name              String
+  categoryId        String           @db.Uuid
+  supplierId        String?          @db.Uuid
+  taxCategoryId     String           @db.Uuid
+  description       String?
+  sellAs            SellAs
+  attributes        Json             @default("{}")
+  mainImageId       String?          @db.Uuid
+  allowPieceRemoval Boolean          @default(false) // sets only
+  pieceRemovalRule  PieceRemovalRule @default(KEEP_SET_DISCOUNT)
+  isActive          Boolean          @default(true)
+  createdAt         DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime         @updatedAt @db.Timestamptz(3)
+
+  category    Category    @relation(fields: [categoryId], references: [id])
+  supplier    Supplier?   @relation(fields: [supplierId], references: [id])
+  taxCategory TaxCategory @relation(fields: [taxCategoryId], references: [id])
+  variants    Variant[]
+  pieces      Piece[]
+  setSizes    SetSize[]
+  skus        Sku[]
+
+  @@index([categoryId])
+  @@index([name])
+  mainImage Asset? @relation("Product_mainImageId", fields: [mainImageId], references: [id])
+  estimateLines EstimateLine[] @relation("EstimateLine_productId")
+}
+
+/// Colour / finish, e.g. "Grey", "White marble / Gold".
+model Variant {
+  id        String  @id @default(uuid()) @db.Uuid
+  productId String  @db.Uuid
+  name      String
+  colorHex  String?
+  isActive  Boolean @default(true)
+  product   Product @relation(fields: [productId], references: [id])
+  skus      Sku[]
+
+  @@unique([productId, name])
+  quotationLines QuotationLine[] @relation("QuotationLine_variantId")
+  invoiceLines InvoiceLine[] @relation("InvoiceLine_variantId")
+}
+
+/// A part of a set (Sofa, Loveseat, Chair). Single items have exactly one piece named after the product.
+model Piece {
+  id             String             @id @default(uuid()) @db.Uuid
+  productId      String             @db.Uuid
+  name           String
+  dimensions     String? // "88 × 35 × 31 in"
+  sellSeparately Boolean            @default(true)
+  sortOrder      Int                @default(0)
+  product        Product            @relation(fields: [productId], references: [id])
+  skus           Sku[]
+  inSetSizes     SetSizeComponent[]
+
+  @@unique([productId, name])
+}
+
+/// The stock-keeping unit = one piece in one colour. All stock, cost and individual price live here.
+model Sku {
+  id            String  @id @default(uuid()) @db.Uuid
+  code          String  @unique // MOD-SOF-GRY
+  productId     String  @db.Uuid
+  variantId     String  @db.Uuid
+  pieceId       String  @db.Uuid
+  price         Decimal @db.Decimal(12, 2) // individual selling price before GST
+  avgCost       Decimal @default(0) @db.Decimal(12, 4) // weighted average purchase cost
+  lowStockLevel Int     @default(0)
+  isActive      Boolean @default(true)
+
+  product      Product                @relation(fields: [productId], references: [id])
+  variant      Variant                @relation(fields: [variantId], references: [id])
+  piece        Piece                  @relation(fields: [pieceId], references: [id])
+  stockLevels  StockLevel[]
+  movements    StockMovement[]
+  reservations StockReservation[]
+  invoiceComps InvoiceLineComponent[]
+  poLines      PurchaseOrderLine[]
+  grLines      GoodsReceiptLine[]
+
+  @@unique([variantId, pieceId])
+  @@index([productId])
+  transferLines StockTransferLine[] @relation("StockTransferLine_skuId")
+  adjustmentLines StockAdjustmentLine[] @relation("StockAdjustmentLine_skuId")
+  countLines StockCountLine[] @relation("StockCountLine_skuId")
+  quotationLines QuotationLine[] @relation("QuotationLine_skuId")
+  supplierReturnLines SupplierReturnLine[] @relation("SupplierReturnLine_skuId")
+}
+
+/// A sellable set configuration with its own price, e.g. "Full set" $3,599.99,
+/// "Table + 4 chairs" $1,299.00, "Table + 6 chairs" $1,499.00.
+model SetSize {
+  id         String             @id @default(uuid()) @db.Uuid
+  productId  String             @db.Uuid
+  name       String
+  price      Decimal            @db.Decimal(12, 2)
+  isActive   Boolean            @default(true)
+  sortOrder  Int                @default(0)
+  product    Product            @relation(fields: [productId], references: [id])
+  components SetSizeComponent[]
+
+  @@unique([productId, name])
+  quotationLines QuotationLine[] @relation("QuotationLine_setSizeId")
+  invoiceLines InvoiceLine[] @relation("InvoiceLine_setSizeId")
+}
+
+model SetSizeComponent {
+  setSizeId String  @db.Uuid
+  pieceId   String  @db.Uuid
+  quantity  Int // Raw SQL: CHECK (quantity > 0)
+  setSize   SetSize @relation(fields: [setSizeId], references: [id])
+  piece     Piece   @relation(fields: [pieceId], references: [id])
+
+  @@id([setSizeId, pieceId])
+}
+
+// ───────────────────────────── INVENTORY ─────────────────────────────
+
+model Location {
+  id          String          @id @default(uuid()) @db.Uuid
+  name        String          @unique // Showroom, Warehouse
+  isActive    Boolean         @default(true)
+  stockLevels StockLevel[]
+  movements   StockMovement[]
+  transfersOut StockTransfer[] @relation("StockTransfer_fromLocationId")
+  transfersIn StockTransfer[] @relation("StockTransfer_toLocationId")
+  adjustmentLines StockAdjustmentLine[] @relation("StockAdjustmentLine_locationId")
+  stockCounts StockCount[] @relation("StockCount_locationId")
+  returnLines CreditNoteLine[] @relation("CreditNoteLine_returnLocationId")
+  deliveries Delivery[] @relation("Delivery_fromLocationId")
+  goodsReceipts GoodsReceipt[] @relation("GoodsReceipt_locationId")
+  supplierReturnLines SupplierReturnLine[] @relation("SupplierReturnLine_locationId")
+}
+
+/// Current quantity per SKU per location, kept in step with StockMovement in the same transaction.
+/// Raw SQL: CHECK (on_hand >= 0 AND damaged >= 0).
+model StockLevel {
+  skuId      String   @db.Uuid
+  locationId String   @db.Uuid
+  onHand     Int      @default(0) // sellable
+  damaged    Int      @default(0)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+  sku        Sku      @relation(fields: [skuId], references: [id])
+  location   Location @relation(fields: [locationId], references: [id])
+
+  @@id([skuId, locationId])
+}
+
+/// Append-only ledger of every stock change. Raw SQL: trigger blocks UPDATE/DELETE.
+model StockMovement {
+  id          BigInt      @id @default(autoincrement())
+  at          DateTime    @default(now()) @db.Timestamptz(3)
+  skuId       String      @db.Uuid
+  locationId  String      @db.Uuid
+  status      StockStatus @default(SELLABLE)
+  qtyChange   Int // + in, − out
+  reason      StockReason
+  unitCost    Decimal     @db.Decimal(12, 4)
+  sourceType  String // INVOICE, DELIVERY, GOODS_RECEIPT, CREDIT_NOTE, TRANSFER, ADJUSTMENT, COUNT, SUPPLIER_RETURN
+  sourceId    String      @db.Uuid
+  userId      String      @db.Uuid
+  note        String?
+  sku         Sku         @relation(fields: [skuId], references: [id])
+  location    Location    @relation(fields: [locationId], references: [id])
+
+  @@index([skuId, at])
+  @@index([sourceType, sourceId])
+  user User @relation("StockMovement_userId", fields: [userId], references: [id])
+}
+
+/// Stock promised to a confirmed invoice but not yet delivered/picked up.
+/// Available = Σ onHand (all locations) − Σ ACTIVE reservations.
+model StockReservation {
+  id          String               @id @default(uuid()) @db.Uuid
+  componentId String               @db.Uuid
+  skuId       String               @db.Uuid
+  quantity    Int
+  status      ReservationStatus    @default(ACTIVE)
+  createdAt   DateTime             @default(now()) @db.Timestamptz(3)
+  closedAt    DateTime?            @db.Timestamptz(3)
+  component   InvoiceLineComponent @relation(fields: [componentId], references: [id])
+  sku         Sku                  @relation(fields: [skuId], references: [id])
+
+  @@index([skuId, status])
+}
+
+model StockTransfer {
+  id             String              @id @default(uuid()) @db.Uuid
+  number         Int                 @unique
+  fromLocationId String              @db.Uuid
+  toLocationId   String              @db.Uuid
+  at             DateTime            @default(now()) @db.Timestamptz(3)
+  userId         String              @db.Uuid
+  note           String?
+  lines          StockTransferLine[]
+  fromLocation Location @relation("StockTransfer_fromLocationId", fields: [fromLocationId], references: [id])
+  toLocation Location @relation("StockTransfer_toLocationId", fields: [toLocationId], references: [id])
+  user User @relation("StockTransfer_userId", fields: [userId], references: [id])
+}
+
+model StockTransferLine {
+  id         String        @id @default(uuid()) @db.Uuid
+  transferId String        @db.Uuid
+  skuId      String        @db.Uuid
+  quantity   Int
+  transfer   StockTransfer @relation(fields: [transferId], references: [id])
+  sku Sku @relation("StockTransferLine_skuId", fields: [skuId], references: [id])
+}
+
+model StockAdjustment {
+  id           String                @id @default(uuid()) @db.Uuid
+  at           DateTime              @default(now()) @db.Timestamptz(3)
+  reason       String // Damaged, Count correction, Lost / stolen, Owner decision: write off …
+  note         String?
+  createdById  String                @db.Uuid
+  approvedById String?               @db.Uuid
+  lines        StockAdjustmentLine[]
+  createdBy User @relation("StockAdjustment_createdById", fields: [createdById], references: [id])
+  approvedBy User? @relation("StockAdjustment_approvedById", fields: [approvedById], references: [id])
+}
+
+model StockAdjustmentLine {
+  id           String          @id @default(uuid()) @db.Uuid
+  adjustmentId String          @db.Uuid
+  skuId        String          @db.Uuid
+  locationId   String          @db.Uuid
+  fromStatus   StockStatus
+  toStatus     StockStatus
+  qtyChange    Int
+  adjustment   StockAdjustment @relation(fields: [adjustmentId], references: [id])
+  sku Sku @relation("StockAdjustmentLine_skuId", fields: [skuId], references: [id])
+  location Location @relation("StockAdjustmentLine_locationId", fields: [locationId], references: [id])
+}
+
+model StockCount {
+  id           String           @id @default(uuid()) @db.Uuid
+  locationId   String           @db.Uuid
+  status       CountStatus      @default(DRAFT)
+  createdById  String           @db.Uuid
+  approvedById String?          @db.Uuid
+  createdAt    DateTime         @default(now()) @db.Timestamptz(3)
+  approvedAt   DateTime?        @db.Timestamptz(3)
+  lines        StockCountLine[]
+  location Location @relation("StockCount_locationId", fields: [locationId], references: [id])
+  createdBy User @relation("StockCount_createdById", fields: [createdById], references: [id])
+  approvedBy User? @relation("StockCount_approvedById", fields: [approvedById], references: [id])
+}
+
+model StockCountLine {
+  id         String     @id @default(uuid()) @db.Uuid
+  countId    String     @db.Uuid
+  skuId      String     @db.Uuid
+  systemQty  Int
+  countedQty Int
+  count      StockCount @relation(fields: [countId], references: [id])
+
+  @@unique([countId, skuId])
+  sku Sku @relation("StockCountLine_skuId", fields: [skuId], references: [id])
+}
+
+// ───────────────────────────── CUSTOMERS ─────────────────────────────
+
+model Customer {
+  id               String       @id @default(uuid()) @db.Uuid
+  firstName        String
+  lastName         String?
+  phone            String?
+  email            String?
+  type             CustomerType @default(REGULAR)
+  creditLimit      Decimal?     @db.Decimal(12, 2)
+  marketingConsent Boolean      @default(false)
+  consentAt        DateTime?    @db.Timestamptz(3)
+  notes            String?
+  isActive         Boolean      @default(true)
+  mergedIntoId     String?      @db.Uuid
+  createdAt        DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(3)
+
+  addresses     CustomerAddress[]
+  estimates     Estimate[]
+  quotations    Quotation[]
+  invoices      Invoice[]
+  payments      Payment[]
+  refunds       Refund[]
+  storeCredits  StoreCreditTransaction[]
+  tasks         Task[]
+
+  @@index([phone])
+  @@index([email])
+  @@index([lastName, firstName])
+  mergedInto Customer? @relation("Customer_mergedIntoId", fields: [mergedIntoId], references: [id])
+  mergedFrom Customer[] @relation("Customer_mergedIntoId")
+}
+
+model CustomerAddress {
+  id         String     @id @default(uuid()) @db.Uuid
+  customerId String     @db.Uuid
+  label      String     @default("Home")
+  line1      String
+  line2      String?
+  city       String
+  province   String     @default("AB")
+  postalCode String // A1A 1A1 (validated in app)
+  isDefault  Boolean    @default(false)
+  customer   Customer   @relation(fields: [customerId], references: [id])
+  deliveries Delivery[]
+}
+
+// ───────────────────────── ESTIMATES & QUOTATIONS ─────────────────────────
+
+/// Approximate price — not binding.
+model Estimate {
+  id                String         @id @default(uuid()) @db.Uuid
+  number            Int            @unique // E-17
+  customerId        String?        @db.Uuid
+  status            DocStatus      @default(DRAFT)
+  issuedAt          DateTime       @default(now()) @db.Timestamptz(3)
+  notes             String?
+  estSubtotal       Decimal        @db.Decimal(12, 2)
+  estTaxTotal       Decimal        @db.Decimal(12, 2)
+  estTotal          Decimal        @db.Decimal(12, 2)
+  createdById       String         @db.Uuid
+  quotationId       String?        @unique @db.Uuid
+  invoiceId         String?        @unique @db.Uuid
+  customer          Customer?      @relation(fields: [customerId], references: [id])
+  lines             EstimateLine[]
+  createdBy User @relation("Estimate_createdById", fields: [createdById], references: [id])
+  quotation Quotation? @relation("Estimate_quotationId", fields: [quotationId], references: [id])
+  invoice Invoice? @relation("Estimate_invoiceId", fields: [invoiceId], references: [id])
+}
+
+model EstimateLine {
+  id          String   @id @default(uuid()) @db.Uuid
+  estimateId  String   @db.Uuid
+  lineNo      Int
+  description String
+  productId   String?  @db.Uuid
+  quantity    Int
+  estUnitPrice Decimal @db.Decimal(12, 2)
+  estAmount   Decimal  @db.Decimal(12, 2)
+  estimate    Estimate @relation(fields: [estimateId], references: [id])
+
+  @@unique([estimateId, lineNo])
+  product Product? @relation("EstimateLine_productId", fields: [productId], references: [id])
+}
+
+/// Fixed price until validUntil. Lines use the same shape as invoice lines.
+model Quotation {
+  id            String          @id @default(uuid()) @db.Uuid
+  number        Int             @unique // Q-41
+  customerId    String          @db.Uuid
+  status        DocStatus       @default(DRAFT)
+  issuedAt      DateTime        @default(now()) @db.Timestamptz(3)
+  validUntil    DateTime        @db.Date
+  itemsTotal    Decimal         @db.Decimal(12, 2)
+  discountTotal Decimal         @db.Decimal(12, 2)
+  deliveryCharge Decimal        @db.Decimal(12, 2)
+  subtotal      Decimal         @db.Decimal(12, 2)
+  taxRatePct    Decimal         @db.Decimal(6, 4)
+  taxTotal      Decimal         @db.Decimal(12, 2)
+  total         Decimal         @db.Decimal(12, 2)
+  createdById   String          @db.Uuid
+  customer      Customer        @relation(fields: [customerId], references: [id])
+  lines         QuotationLine[]
+  fromEstimate Estimate? @relation("Estimate_quotationId")
+  createdBy User @relation("Quotation_createdById", fields: [createdById], references: [id])
+  invoice Invoice? @relation("Invoice_quotationId")
+}
+
+model QuotationLine {
+  id             String       @id @default(uuid()) @db.Uuid
+  quotationId    String       @db.Uuid
+  lineNo         Int
+  lineType       LineType
+  description    String
+  skuId          String?      @db.Uuid // ITEM
+  setSizeId      String?      @db.Uuid // SET
+  variantId      String?      @db.Uuid // SET colour
+  removedPieceIds String[]    @db.Uuid // SET pieces removed by customer
+  quantity       Int
+  unitPrice      Decimal      @db.Decimal(12, 2)
+  discountType   DiscountType?
+  discountValue  Decimal?     @db.Decimal(12, 2)
+  discountAmount Decimal      @default(0) @db.Decimal(12, 2)
+  lineTotal      Decimal      @db.Decimal(12, 2)
+  quotation      Quotation    @relation(fields: [quotationId], references: [id])
+
+  @@unique([quotationId, lineNo])
+  sku Sku? @relation("QuotationLine_skuId", fields: [skuId], references: [id])
+  setSize SetSize? @relation("QuotationLine_setSizeId", fields: [setSizeId], references: [id])
+  variant Variant? @relation("QuotationLine_variantId", fields: [variantId], references: [id])
+}
+
+// ───────────────────────────── INVOICES ─────────────────────────────
+
+/// The tax document. number = 1, 2, 3 … from DocumentCounter(INVOICE). Never edited after issue
+/// except status and the cached paid/credited amounts (kept in step in the same transaction).
+/// Raw SQL: CHECK (total = subtotal + tax_total), CHECK (amount_paid + amount_credited <= total + 0.00).
+model Invoice {
+  id             String        @id @default(uuid()) @db.Uuid
+  number         Int           @unique
+  issuedAt       DateTime      @default(now()) @db.Timestamptz(3)
+  customerId     String        @db.Uuid
+  status         InvoiceStatus @default(ISSUED)
+  createdById    String        @db.Uuid
+  workstationId  String?       @db.Uuid
+  itemsTotal     Decimal       @db.Decimal(12, 2) // before discounts
+  discountTotal  Decimal       @db.Decimal(12, 2)
+  deliveryCharge Decimal       @db.Decimal(12, 2)
+  subtotal       Decimal       @db.Decimal(12, 2) // items − discounts + delivery (taxable base)
+  taxRatePct     Decimal       @db.Decimal(6, 4) // snapshot, e.g. 5.0000
+  taxTotal       Decimal       @db.Decimal(12, 2) // round(subtotal × rate) once
+  total          Decimal       @db.Decimal(12, 2)
+  amountPaid     Decimal       @default(0) @db.Decimal(12, 2)
+  amountCredited Decimal       @default(0) @db.Decimal(12, 2)
+  notes          String?
+  quotationId    String?       @unique @db.Uuid
+
+  customer    Customer      @relation(fields: [customerId], references: [id])
+  createdBy   User          @relation("InvoiceCreatedBy", fields: [createdById], references: [id])
+  workstation Workstation?  @relation(fields: [workstationId], references: [id])
+  lines       InvoiceLine[]
+  allocations PaymentAllocation[]
+  creditNotes CreditNote[]
+  deliveries  Delivery[]
+  expenses    Expense[]
+  tasks       Task[]
+
+  @@index([customerId, issuedAt])
+  @@index([issuedAt])
+  @@index([status])
+  fromEstimate Estimate? @relation("Estimate_invoiceId")
+  quotation Quotation? @relation("Invoice_quotationId", fields: [quotationId], references: [id])
+  exchangesInto Exchange[] @relation("Exchange_newInvoiceId")
+}
+
+/// ITEM = one SKU; SET = a set size in one colour (pieces in components); DELIVERY_CHARGE = taxable delivery fee.
+model InvoiceLine {
+  id             String         @id @default(uuid()) @db.Uuid
+  invoiceId      String         @db.Uuid
+  lineNo         Int
+  lineType       LineType
+  description    String // "Modern Sofa Set — Grey"
+  setSizeId      String?        @db.Uuid
+  variantId      String?        @db.Uuid
+  priceRule      PieceRemovalRule? // SET with removed pieces
+  quantity       Int
+  unitPrice      Decimal        @db.Decimal(12, 2) // price per unit before discount
+  discountType   DiscountType?
+  discountValue  Decimal?       @db.Decimal(12, 2)
+  discountAmount Decimal        @default(0) @db.Decimal(12, 2)
+  lineTotal      Decimal        @db.Decimal(12, 2) // quantity × unitPrice − discountAmount
+  fulfilment     FulfilmentType?
+  approvedById   String?        @db.Uuid // PIN approval (discount above limit / below floor)
+  invoice        Invoice        @relation(fields: [invoiceId], references: [id])
+  components     InvoiceLineComponent[]
+
+  @@unique([invoiceId, lineNo])
+  setSize SetSize? @relation("InvoiceLine_setSizeId", fields: [setSizeId], references: [id])
+  variant Variant? @relation("InvoiceLine_variantId", fields: [variantId], references: [id])
+  approvedBy User? @relation("InvoiceLine_approvedById", fields: [approvedById], references: [id])
+}
+
+/// The pieces actually sold on a line. For ITEM lines there is exactly one component.
+/// allocatedAmount = this piece's share of lineTotal (proportional to individual prices;
+/// rounding difference on the most expensive piece). Σ allocatedAmount = lineTotal.
+/// Used for returns (refund = allocatedAmount × qty returned / qty + GST), profit and reports.
+model InvoiceLineComponent {
+  id              String      @id @default(uuid()) @db.Uuid
+  lineId          String      @db.Uuid
+  skuId           String      @db.Uuid
+  pieceName       String
+  quantity        Int // total units of this SKU on the line
+  individualPrice Decimal     @db.Decimal(12, 2) // snapshot
+  allocatedAmount Decimal     @db.Decimal(12, 2)
+  unitCost        Decimal     @db.Decimal(12, 4) // snapshot of avgCost at sale
+  deliveredQty    Int         @default(0)
+  returnedQty     Int         @default(0)
+  line            InvoiceLine @relation(fields: [lineId], references: [id])
+  sku             Sku         @relation(fields: [skuId], references: [id])
+  reservations    StockReservation[]
+  deliveryItems   DeliveryItem[]
+  creditLines     CreditNoteLine[]
+  specialOrderLines PurchaseOrderLine[] @relation("PurchaseOrderLine_forComponentId")
+}
+
+/// Reverses all or part of an invoice. Returns, exchanges, cancellations, corrections.
+model CreditNote {
+  id           String           @id @default(uuid()) @db.Uuid
+  number       Int              @unique // CN-12
+  invoiceId    String           @db.Uuid
+  issuedAt     DateTime         @default(now()) @db.Timestamptz(3)
+  reason       CreditReason
+  note         String?
+  subtotal     Decimal          @db.Decimal(12, 2)
+  taxTotal     Decimal          @db.Decimal(12, 2)
+  total        Decimal          @db.Decimal(12, 2)
+  createdById  String           @db.Uuid
+  approvedById String?          @db.Uuid
+  invoice      Invoice          @relation(fields: [invoiceId], references: [id])
+  lines        CreditNoteLine[]
+  refunds      Refund[]
+  exchange     Exchange?
+  createdBy User @relation("CreditNote_createdById", fields: [createdById], references: [id])
+  approvedBy User? @relation("CreditNote_approvedById", fields: [approvedById], references: [id])
+}
+
+model CreditNoteLine {
+  id               String                @id @default(uuid()) @db.Uuid
+  creditNoteId     String                @db.Uuid
+  componentId      String?               @db.Uuid // returned piece
+  description      String
+  quantity         Int
+  amount           Decimal               @db.Decimal(12, 2)
+  taxAmount        Decimal               @db.Decimal(12, 2)
+  returnedToStatus StockStatus? // SELLABLE or DAMAGED
+  returnLocationId String?               @db.Uuid
+  creditNote       CreditNote            @relation(fields: [creditNoteId], references: [id])
+  component        InvoiceLineComponent? @relation(fields: [componentId], references: [id])
+  returnLocation Location? @relation("CreditNoteLine_returnLocationId", fields: [returnLocationId], references: [id])
+}
+
+model Exchange {
+  id           String     @id @default(uuid()) @db.Uuid
+  creditNoteId String     @unique @db.Uuid
+  newInvoiceId String     @db.Uuid
+  creditNote   CreditNote @relation(fields: [creditNoteId], references: [id])
+  newInvoice Invoice @relation("Exchange_newInvoiceId", fields: [newInvoiceId], references: [id])
+}
+
+// ───────────────────────────── PAYMENTS ─────────────────────────────
+
+/// Customer payment (receipt R-312). amount = value applied to invoices.
+/// cashRounding = tendered rounding for CASH only (e.g. +0.01); 0 for other methods.
+model Payment {
+  id            String              @id @default(uuid()) @db.Uuid
+  number        Int                 @unique
+  receivedAt    DateTime            @default(now()) @db.Timestamptz(3)
+  customerId    String              @db.Uuid
+  method        PaymentMethod
+  amount        Decimal             @db.Decimal(12, 2)
+  cashRounding  Decimal             @default(0) @db.Decimal(4, 2)
+  tendered      Decimal?            @db.Decimal(12, 2)
+  changeGiven   Decimal?            @db.Decimal(12, 2)
+  reference     String? // card auth / e-Transfer ref
+  status        PaymentStatus       @default(CONFIRMED)
+  receivedById  String              @db.Uuid
+  workstationId String?             @db.Uuid
+  customer      Customer            @relation(fields: [customerId], references: [id])
+  receivedBy    User                @relation("PaymentReceivedBy", fields: [receivedById], references: [id])
+  allocations   PaymentAllocation[]
+
+  @@index([receivedAt])
+  @@index([customerId])
+  workstation Workstation? @relation("Payment_workstationId", fields: [workstationId], references: [id])
+}
+
+/// Raw SQL trigger: Σ allocations per payment ≤ payment.amount; Σ per invoice ≤ invoice.total − amountCredited.
+model PaymentAllocation {
+  paymentId String  @db.Uuid
+  invoiceId String  @db.Uuid
+  amount    Decimal @db.Decimal(12, 2)
+  payment   Payment @relation(fields: [paymentId], references: [id])
+  invoice   Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@id([paymentId, invoiceId])
+}
+
+model Refund {
+  id           String        @id @default(uuid()) @db.Uuid
+  at           DateTime      @default(now()) @db.Timestamptz(3)
+  customerId   String        @db.Uuid
+  creditNoteId String?       @db.Uuid
+  method       PaymentMethod // CARD / ETRANSFER / CASH / STORE_CREDIT
+  amount       Decimal       @db.Decimal(12, 2)
+  reference    String?
+  processedById String       @db.Uuid
+  customer     Customer      @relation(fields: [customerId], references: [id])
+  creditNote   CreditNote?   @relation(fields: [creditNoteId], references: [id])
+  processedBy User @relation("Refund_processedById", fields: [processedById], references: [id])
+}
+
+/// Ledger: balance = Σ amount (+ issued, − used). Raw SQL: balance may never go below 0.
+model StoreCreditTransaction {
+  id         String            @id @default(uuid()) @db.Uuid
+  at         DateTime          @default(now()) @db.Timestamptz(3)
+  customerId String            @db.Uuid
+  amount     Decimal           @db.Decimal(12, 2)
+  source     StoreCreditSource
+  sourceId   String?           @db.Uuid
+  note       String?
+  customer   Customer          @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, at])
+}
+
+// ───────────────────────────── DELIVERIES ─────────────────────────────
+
+model DeliveryPerson {
+  id         String             @id @default(uuid()) @db.Uuid
+  name       String
+  phone      String?
+  kind       DeliveryPersonKind
+  defaultPay Decimal?           @db.Decimal(12, 2)
+  isActive   Boolean            @default(true)
+  deliveries Delivery[]
+}
+
+/// One trip (or one customer pickup). Delivery note DN-71.
+/// When status becomes DONE: stock movements out of fromLocation, reservations FULFILLED,
+/// and (if driverPay > 0) an Expense of category "Delivery payment" is created and linked.
+model Delivery {
+  id               String           @id @default(uuid()) @db.Uuid
+  number           Int              @unique
+  invoiceId        String           @db.Uuid
+  type             FulfilmentType
+  status           DeliveryStatus   @default(SCHEDULED)
+  scheduledDate    DateTime?        @db.Date
+  windowStart      String? // "10:00"
+  windowEnd        String? // "14:00"
+  addressId        String?          @db.Uuid
+  addressText      String? // snapshot printed on the note
+  instructions     String?
+  fromLocationId   String           @db.Uuid
+  deliveryPersonId String?          @db.Uuid
+  driverPay        Decimal?         @db.Decimal(12, 2)
+  doneAt           DateTime?        @db.Timestamptz(3)
+  receivedByName   String?
+  expenseId        String?          @unique @db.Uuid
+  invoice          Invoice          @relation(fields: [invoiceId], references: [id])
+  address          CustomerAddress? @relation(fields: [addressId], references: [id])
+  deliveryPerson   DeliveryPerson?  @relation(fields: [deliveryPersonId], references: [id])
+  expense          Expense?         @relation(fields: [expenseId], references: [id])
+  items            DeliveryItem[]
+  history          DeliveryStatusHistory[]
+
+  @@index([scheduledDate, status])
+  fromLocation Location @relation("Delivery_fromLocationId", fields: [fromLocationId], references: [id])
+}
+
+model DeliveryItem {
+  deliveryId  String               @db.Uuid
+  componentId String               @db.Uuid
+  quantity    Int
+  delivery    Delivery             @relation(fields: [deliveryId], references: [id])
+  component   InvoiceLineComponent @relation(fields: [componentId], references: [id])
+
+  @@id([deliveryId, componentId])
+}
+
+model DeliveryStatusHistory {
+  id         String         @id @default(uuid()) @db.Uuid
+  deliveryId String         @db.Uuid
+  at         DateTime       @default(now()) @db.Timestamptz(3)
+  status     DeliveryStatus
+  userId     String         @db.Uuid
+  note       String?
+  delivery   Delivery       @relation(fields: [deliveryId], references: [id])
+  user User @relation("DeliveryStatusHistory_userId", fields: [userId], references: [id])
+}
+
+// ───────────────────────────── PURCHASING ─────────────────────────────
+
+model PurchaseOrder {
+  id          String              @id @default(uuid()) @db.Uuid
+  number      Int                 @unique // PO-31
+  supplierId  String              @db.Uuid
+  status      PurchaseOrderStatus @default(DRAFT)
+  orderedAt   DateTime?           @db.Date
+  expectedAt  DateTime?           @db.Date
+  notes       String?
+  createdById String              @db.Uuid
+  supplier    Supplier            @relation(fields: [supplierId], references: [id])
+  lines       PurchaseOrderLine[]
+  receipts    GoodsReceipt[]
+  createdBy User @relation("PurchaseOrder_createdById", fields: [createdById], references: [id])
+}
+
+model PurchaseOrderLine {
+  id                String        @id @default(uuid()) @db.Uuid
+  poId              String        @db.Uuid
+  skuId             String        @db.Uuid
+  quantity          Int
+  unitCost          Decimal       @db.Decimal(12, 2)
+  receivedQty       Int           @default(0)
+  forComponentId    String?       @db.Uuid // special order for a customer invoice
+  po                PurchaseOrder @relation(fields: [poId], references: [id])
+  sku               Sku           @relation(fields: [skuId], references: [id])
+  forComponent InvoiceLineComponent? @relation("PurchaseOrderLine_forComponentId", fields: [forComponentId], references: [id])
+  receiptLines GoodsReceiptLine[] @relation("GoodsReceiptLine_poLineId")
+}
+
+/// Goods in. Adds stock (SELLABLE and DAMAGED) to locationId and updates Sku.avgCost.
+model GoodsReceipt {
+  id           String             @id @default(uuid()) @db.Uuid
+  number       Int                @unique
+  supplierId   String             @db.Uuid
+  poId         String?            @db.Uuid
+  locationId   String             @db.Uuid
+  receivedAt   DateTime           @default(now()) @db.Timestamptz(3)
+  receivedById String             @db.Uuid
+  note         String?
+  supplier     Supplier           @relation(fields: [supplierId], references: [id])
+  po           PurchaseOrder?     @relation(fields: [poId], references: [id])
+  lines        GoodsReceiptLine[]
+  bills        SupplierBill[]
+  location Location @relation("GoodsReceipt_locationId", fields: [locationId], references: [id])
+  receivedBy User @relation("GoodsReceipt_receivedById", fields: [receivedById], references: [id])
+}
+
+model GoodsReceiptLine {
+  id         String       @id @default(uuid()) @db.Uuid
+  receiptId  String       @db.Uuid
+  poLineId   String?      @db.Uuid
+  skuId      String       @db.Uuid
+  quantity   Int // good units
+  damagedQty Int          @default(0)
+  unitCost   Decimal      @db.Decimal(12, 2)
+  receipt    GoodsReceipt @relation(fields: [receiptId], references: [id])
+  sku        Sku          @relation(fields: [skuId], references: [id])
+  poLine PurchaseOrderLine? @relation("GoodsReceiptLine_poLineId", fields: [poLineId], references: [id])
+}
+
+/// Supplier invoice. taxTotal = GST paid (input tax credit).
+model SupplierBill {
+  id              String                    @id @default(uuid()) @db.Uuid
+  supplierId      String                    @db.Uuid
+  supplierBillNo  String
+  goodsReceiptId  String?                   @db.Uuid
+  billDate        DateTime                  @db.Date
+  dueDate         DateTime?                 @db.Date
+  subtotal        Decimal                   @db.Decimal(12, 2)
+  taxTotal        Decimal                   @db.Decimal(12, 2)
+  total           Decimal                   @db.Decimal(12, 2)
+  amountPaid      Decimal                   @default(0) @db.Decimal(12, 2)
+  status          BillStatus                @default(OPEN)
+  supplier        Supplier                  @relation(fields: [supplierId], references: [id])
+  goodsReceipt    GoodsReceipt?             @relation(fields: [goodsReceiptId], references: [id])
+  allocations     SupplierPaymentAllocation[]
+
+  @@unique([supplierId, supplierBillNo])
+}
+
+model SupplierPayment {
+  id          String                      @id @default(uuid()) @db.Uuid
+  supplierId  String                      @db.Uuid
+  paidAt      DateTime                    @db.Date
+  method      SupplierPayMethod
+  amount      Decimal                     @db.Decimal(12, 2)
+  reference   String?
+  createdById String                      @db.Uuid
+  supplier    Supplier                    @relation(fields: [supplierId], references: [id])
+  allocations SupplierPaymentAllocation[]
+  createdBy User @relation("SupplierPayment_createdById", fields: [createdById], references: [id])
+}
+
+model SupplierPaymentAllocation {
+  paymentId String          @db.Uuid
+  billId    String          @db.Uuid
+  amount    Decimal         @db.Decimal(12, 2)
+  payment   SupplierPayment @relation(fields: [paymentId], references: [id])
+  bill      SupplierBill    @relation(fields: [billId], references: [id])
+
+  @@id([paymentId, billId])
+}
+
+model SupplierReturn {
+  id           String               @id @default(uuid()) @db.Uuid
+  number       Int                  @unique
+  supplierId   String               @db.Uuid
+  at           DateTime             @default(now()) @db.Timestamptz(3)
+  creditAmount Decimal              @db.Decimal(12, 2)
+  note         String?
+  createdById  String               @db.Uuid
+  supplier     Supplier             @relation(fields: [supplierId], references: [id])
+  lines        SupplierReturnLine[]
+  createdBy User @relation("SupplierReturn_createdById", fields: [createdById], references: [id])
+}
+
+model SupplierReturnLine {
+  id         String         @id @default(uuid()) @db.Uuid
+  returnId   String         @db.Uuid
+  skuId      String         @db.Uuid
+  locationId String         @db.Uuid
+  fromStatus StockStatus    @default(DAMAGED)
+  quantity   Int
+  unitCost   Decimal        @db.Decimal(12, 2)
+  return     SupplierReturn @relation(fields: [returnId], references: [id])
+  sku Sku @relation("SupplierReturnLine_skuId", fields: [skuId], references: [id])
+  location Location @relation("SupplierReturnLine_locationId", fields: [locationId], references: [id])
+}
+
+// ───────────────────────────── EXPENSES ─────────────────────────────
+
+model ExpenseCategory {
+  id       String    @id @default(uuid()) @db.Uuid
+  name     String    @unique // Store purchase, Delivery payment, Fuel, Repairs & maintenance, Other
+  isSystem Boolean   @default(false) // "Delivery payment" cannot be removed
+  isActive Boolean   @default(true)
+  expenses Expense[]
+}
+
+/// Voided, never deleted.
+model Expense {
+  id             String          @id @default(uuid()) @db.Uuid
+  date           DateTime        @db.Date
+  categoryId     String          @db.Uuid
+  amountTotal    Decimal         @db.Decimal(12, 2) // incl. GST
+  gstAmount      Decimal         @default(0) @db.Decimal(12, 2)
+  paidWith       ExpensePaidWith
+  note           String?
+  receiptAssetId String?         @db.Uuid
+  invoiceId      String?         @db.Uuid
+  createdById    String          @db.Uuid
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  voidedAt       DateTime?       @db.Timestamptz(3)
+  voidReason     String?
+  category       ExpenseCategory @relation(fields: [categoryId], references: [id])
+  invoice        Invoice?        @relation(fields: [invoiceId], references: [id])
+  delivery       Delivery?
+
+  @@index([date])
+  @@index([categoryId, date])
+  createdBy User @relation("Expense_createdById", fields: [createdById], references: [id])
+  receipt Asset? @relation("Expense_receiptAssetId", fields: [receiptAssetId], references: [id])
+}
+
+// ─────────────────────── CLOUD COPY & BACKUP ───────────────────────
+
+/// Every committed change is written here in the same transaction, then pushed one-way to the
+/// read-only cloud copy. Cloud applies by (entity, entityId, version) ⇒ retries never duplicate.
+model OutboxEvent {
+  id        BigInt    @id @default(autoincrement())
+  at        DateTime  @default(now()) @db.Timestamptz(3)
+  entity    String
+  entityId  String
+  operation String // UPSERT
+  payload   Json
+  sentAt    DateTime? @db.Timestamptz(3)
+  attempts  Int       @default(0)
+  lastError String?
+
+  @@index([sentAt, id])
+}
+
+model BackupJob {
+  id         String       @id @default(uuid()) @db.Uuid
+  startedAt  DateTime     @default(now()) @db.Timestamptz(3)
+  finishedAt DateTime?    @db.Timestamptz(3)
+  kind       String // DAILY, MONTHLY_ARCHIVE
+  target     BackupTarget
+  status     JobStatus    @default(RUNNING)
+  sizeBytes  BigInt?
+  sha256     String?
+  error      String?
+
+  @@index([startedAt])
+}
