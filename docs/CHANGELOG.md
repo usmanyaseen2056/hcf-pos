@@ -20,6 +20,9 @@
 - CI fix: on a fresh checkout ESLint ran before `packages/core` was built, so it could not see its
   types and failed `apps/api/test/seed.test.ts`. The root `postinstall` now builds `packages/core`, and
   `pnpm lint` builds it first too.
+- CI fix: GitHub's `ubuntu-latest` moved to Ubuntu 26 ("resolute"), which removed `apt-key`; the
+  PostgreSQL install action v7 still used it, so the Ubuntu database job failed before any test ran.
+  Upgraded to `ikalnytskyi/action-setup-postgres@v9` (same settings, PostgreSQL 16).
 
 ## Phase 02 — Database rules and sample data (2026-11-26)
 

@@ -73,7 +73,7 @@ jobs:
 
       - name: Install PostgreSQL 16 (native, no Docker)
         id: postgres
-        uses: ikalnytskyi/action-setup-postgres@v7
+        uses: ikalnytskyi/action-setup-postgres@v9
         with:
           username: hcf
           password: hcf_ci_password
