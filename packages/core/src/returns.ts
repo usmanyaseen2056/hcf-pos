@@ -56,11 +56,14 @@ export interface CreditNoteResult {
  * When the last units of a piece come back, its refund is whatever of its allocatedAmount
  * is still unrefunded, so each piece's refunds add up exactly to its allocatedAmount.
  *
+ * GST never over-credits: note GST = min(round2(amount × rate), GST not yet credited), so no
+ * note's GST is ever below 0 and the credited GST can never exceed the invoice's GST.
+ *
  * Last-return rule: when this note returns every piece still open on the invoice, its GST is
  * the invoice's remaining GST (taxTotal − GST already credited), so the totals reconcile.
  * If the delivery charge is not refunded (the default), the delivery's own GST,
- * round2(delivery × rate), stays on the invoice:
- *   note GST = taxTotal − GST already credited − round2(delivery × rate)
+ * round2(delivery × rate), stays on the invoice — and is kept back from every earlier note too:
+ *   GST not yet credited = taxTotal − GST already credited − round2(delivery × rate)
  */
 export function creditNote(input: CreditNoteInput): CreditNoteResult {
   const ratePct = money(input.invoice.taxRatePct);
@@ -104,17 +107,19 @@ export function creditNote(input: CreditNoteInput): CreditNoteResult {
     (c) => c.returnedQuantity + c.returnQuantity === c.quantity,
   );
 
-  let taxTotal: Decimal;
-  if (isLastReturn) {
-    const deliveryStillOpen =
-      deliveryCharge.greaterThan(0) && !input.deliveryAlreadyRefunded && !refundDelivery;
-    const deliveryTax = deliveryStillOpen ? percentOf(deliveryCharge, ratePct) : round2('0');
-    taxTotal = round2(
-      money(input.invoice.taxTotal).minus(input.taxAlreadyCredited).minus(deliveryTax),
-    );
-  } else {
-    taxTotal = percentOf(subtotal, ratePct);
-  }
+  // GST still available to credit for the pieces. While the delivery charge stays unrefunded,
+  // its own GST is kept back for it, so a later note can never be pushed below 0.
+  const deliveryStaysOpen =
+    deliveryCharge.greaterThan(0) && !input.deliveryAlreadyRefunded && !refundDelivery;
+  const reservedDeliveryTax = deliveryStaysOpen ? percentOf(deliveryCharge, ratePct) : round2('0');
+  const available = round2(
+    money(input.invoice.taxTotal).minus(input.taxAlreadyCredited).minus(reservedDeliveryTax),
+  );
+  check(!available.isNegative(), 'More GST was already credited than the invoice has.');
+
+  // Last return: all remaining GST. Otherwise round2(amount × rate), never more than is left.
+  const ownTax = percentOf(subtotal, ratePct);
+  const taxTotal = isLastReturn || ownTax.greaterThan(available) ? available : ownTax;
   return {
     componentAmounts,
     deliveryRefund,

@@ -9,6 +9,7 @@ import { takePayment } from './cash.js';
 import { weightedAverageCost } from './cost.js';
 import { CalculationError } from './errors.js';
 import { lineAmounts } from './lines.js';
+import { money } from './money.js';
 import { checkLinePrice, lowestAllowedPrice, marginPct } from './profit.js';
 import { profitReport } from './profitReport.js';
 import { creditNote, exchangeDifference, type ReturnComponent } from './returns.js';
@@ -342,6 +343,32 @@ describe('§7 returns, credit notes and GST', () => {
     expect(c(note.taxTotal)).toBe('68.90');
     expect(c(note.total)).toBe('1446.90');
     expect(c(totals.total.minus('329.81').minus(note.total))).toBe('0.00');
+  });
+
+  it('7.4 four 0.10 units returned one by one → GST 0.01, 0.01, 0.00, 0.00 (never below 0, never above the 0.02 charged)', () => {
+    // Invoice: 4 × 0.10 = 0.40, GST round2(0.02) = 0.02. Each note alone would be round2(0.005) = 0.01.
+    const taxes: string[] = [];
+    let credited = '0.00';
+    for (let returned = 0; returned < 4; returned++) {
+      const note = creditNote({
+        invoice: { taxRatePct: '5', taxTotal: '0.02', deliveryCharge: '0' },
+        components: [
+          {
+            allocatedAmount: '0.40',
+            quantity: 4,
+            returnedQuantity: returned,
+            refundedAmount: c(money('0.10').times(returned)),
+            returnQuantity: 1,
+          },
+        ],
+        taxAlreadyCredited: credited,
+        deliveryAlreadyRefunded: false,
+      });
+      taxes.push(c(note.taxTotal));
+      credited = c(money(credited).plus(note.taxTotal));
+    }
+    expect(taxes).toEqual(['0.01', '0.01', '0.00', '0.00']);
+    expect(credited).toBe('0.02');
   });
 });
 

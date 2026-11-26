@@ -73,7 +73,8 @@ export async function seedBase(prisma: PrismaClient, options: BaseSeedOptions = 
   await prisma.$transaction((tx) => seedBaseInTx(tx, options), { timeout: 60_000 });
 }
 
-async function seedBaseInTx(tx: Tx, options: BaseSeedOptions): Promise<void> {
+/** The base seed inside an existing transaction (used by the installer and tests). */
+export async function seedBaseInTx(tx: Tx, options: BaseSeedOptions = {}): Promise<void> {
   // Permissions and role templates.
   for (const [code, description] of Object.entries(PERMISSIONS)) {
     await tx.permission.upsert({ where: { code }, update: {}, create: { code, description } });

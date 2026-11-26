@@ -18,9 +18,9 @@ Har phase ki poori testing list us ki file mein neeche "Owner's test checklist" 
 | 14–15 | Mon 7 – Tue 8 Dec | Phase 07 — returns, exchanges (`phase-07.md`) | Chair wapsi 795.78; exchange 68.14; window ke baad block |
 | 16–17 | Wed 9 – Thu 10 Dec | Phase 08 — purchases, suppliers (`phase-08.md`) | Average cost 740.00; supplier balance |
 | 18 | Fri 11 Dec | Phase 09 — expenses, dashboards (`phase-09.md`) | Expense add → net profit kam. **Faisla: cloud wala hissa abhi ya baad mein.** |
-| 19 | Sat 12 Dec | Phase 09 — weekly, monthly, GST, net profit reports | Report totals aapas mein milen. **Windows mini PC, UPS, printer dukaan mein.** |
-| 20 | Sun 13 Dec | Phase 10 — backup + restore, cloud agar waqt ho (`phase-10.md`) | "Back up now" → drive par file; restore guide se data wapas |
-| 21–22 | Mon 14 – Tue 15 Dec | Phase 11 — Windows server par install (`phase-11.md`) | PC restart → app khud chale; 3 PCs se aik saath sale; printer |
+| 19 | Sat 12 Dec | Phase 09 — weekly, monthly, GST, net profit reports | Report totals aapas mein milen. **Printer dukaan mein; main PC chun liya.** |
+| 20 | Sun 13 Dec | Phase 10 — backup + restore, cloud agar waqt ho (`phase-10.md`) | "Back up now" → main PC ke backup folder mein file; restore guide se data wapas |
+| 21–22 | Mon 14 – Tue 15 Dec | Phase 11 — main PC (Windows 11) par install (`phase-11.md`) | PC restart → app khud chale; 3 PCs se aik saath sale; printer |
 | 23 | Wed 16 Dec | Asal data import + staff training | Client products/stock check kare |
 | 24 | Thu 17 Dec | Parallel run + fixes | Purane hisaab se farq zero |
 | 25 | Fri 18 Dec | Parallel run + client sign-off | **GO-LIVE** |
@@ -35,7 +35,7 @@ Har phase ki poori testing list us ki file mein neeche "Owner's test checklist" 
 | Thu 3 Dec | Return policy text, store credit, deposit policy, delivery charge refund, set price rule |
 | Sat 5 Dec | Estimate/quotation ki legal wording; delivery people ki list |
 | Wed 9 Dec | Suppliers ki list; purane customer baqaya aur supplier bills |
-| Sat 12 Dec | Windows mini PC, UPS, external drive, Letter printer; cloud provider |
+| Sat 12 Dec | printer + main PC chosen, cloud provider |
 | Mon 14 Dec | Training ke liye staff ka waqt (16 Dec) aur parallel run (17–18 Dec) |
 
 ## Har phase ka tareeqa

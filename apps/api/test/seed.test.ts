@@ -4,7 +4,7 @@ import { verify } from '@node-rs/argon2';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { createPrismaClient } from '../src/prisma/create-prisma-client.js';
-import { PERMISSIONS, ROLE_TEMPLATES, seedBase } from '../src/seed/base.js';
+import { PERMISSIONS, ROLE_TEMPLATES, seedBase, seedBaseInTx } from '../src/seed/base.js';
 import { DemoSeedRefusedError, seedDemo } from '../src/seed/demo.js';
 import { DEMO_COUNTER_STARTS, DEMO_PRODUCTS } from '../src/seed/demo-data.js';
 import { testDatabaseUrl } from './support/test-database.js';
@@ -72,6 +72,25 @@ describe('seed', () => {
       DemoSeedRefusedError,
     );
     expect(await prisma.user.count({ where: { username: 'owner' } })).toBe(0);
+  });
+
+  it('the base seed on its own starts every document counter at 1 (a real installation)', async () => {
+    class Rollback extends Error {}
+    let counters: { key: string; prefix: string; nextNumber: number }[] = [];
+    await prisma
+      .$transaction(async (tx) => {
+        await tx.documentCounter.deleteMany(); // pretend: brand-new database
+        await seedBaseInTx(tx);
+        counters = await tx.documentCounter.findMany({ orderBy: { key: 'asc' } });
+        throw new Rollback(); // leave the test database as it was
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof Rollback)) throw error;
+      });
+    expect(counters).toHaveLength(10);
+    expect(counters.every((c) => c.nextNumber === 1)).toBe(true);
+    expect(counters.find((c) => c.key === 'INVOICE')?.prefix).toBe('');
+    expect(counters.find((c) => c.key === 'QUOTATION')?.prefix).toBe('Q-');
   });
 
   it('base + demo load the sample data; running them again adds nothing', async () => {

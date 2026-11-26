@@ -85,7 +85,9 @@ sign-in; real users created in the app are.
 ## Sample data
 
 - **Base** (every installation): roles and permissions, GST 5% from 2026-01-01, tax categories,
-  expense categories, Showroom and Warehouse, document counters. Running it again never changes
+  expense categories, Showroom and Warehouse, document counters (**all start at 1**; a real
+  installation can set the first invoice number with `pnpm db:seed:base -- --invoice-start=N`).
+  Running it again never changes
   anything that already exists — it never resets a document number.
 - **Demo** (local testing only): business details with `[placeholders]`, PC-1 to PC-3, the users
   above, suppliers `[Supplier A/B/C]`, delivery people, categories, 8 products from the mock-ups

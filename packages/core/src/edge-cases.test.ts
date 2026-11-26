@@ -366,6 +366,29 @@ describe('credit notes', () => {
     expect(c(note.taxTotal)).toBe('16.05');
   });
 
+  it("keeps the delivery's own GST back while the delivery is not refunded", () => {
+    // Pieces 0.40 + delivery 79.00 → GST 3.97, of which 3.95 belongs to the delivery.
+    const note = creditNote({
+      invoice: { taxRatePct: '5', taxTotal: '3.97', deliveryCharge: '79.00' },
+      components: [
+        {
+          allocatedAmount: '0.40',
+          quantity: 4,
+          returnedQuantity: 2,
+          refundedAmount: '0.20',
+          returnQuantity: 1,
+        },
+      ],
+      taxAlreadyCredited: '0.02',
+      deliveryAlreadyRefunded: false,
+    });
+    expect(c(note.taxTotal)).toBe('0.00'); // 0.01 would eat into the delivery's 3.95
+  });
+
+  it('refuses a note when more GST was already credited than the invoice has', () => {
+    invalid(() => creditNote({ ...base, taxAlreadyCredited: '15.01' }));
+  });
+
   it('an exchange for something cheaper gives money back', () => {
     const result = exchangeDifference('300.00', '329.81');
     expect(c(result.customerPays)).toBe('0.00');

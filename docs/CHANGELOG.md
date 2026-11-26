@@ -1,5 +1,23 @@
 # Changelog
 
+## Phase 02 follow-ups (2026-11-26)
+
+- **Return GST rule** (`docs/calculations.md` §7, owner decision): a credit note's GST =
+  min(round2(amount × rate), invoice GST not yet credited); the last-return rule stays. While the
+  delivery charge is not refunded, its own GST is kept back from every note. No note's GST is ever
+  below 0 and credited GST never exceeds the invoice GST. New vector **7.4** (four 0.10 units →
+  GST 0.01, 0.01, 0.00, 0.00) and a property test over random multi-note returns with tiny amounts
+  and every delivery-refund timing (none, first note, last note).
+- Confirmed by the owner: the last units of a piece refund whatever is left (33.33 + 33.33 + 33.34).
+- `docs/srs.md` is now **Draft 1.4**: front-counter main PC, client's Windows accounts unchanged (one
+  administrator prompt at install approved), cloud backup yes, fresh start with products Excel only;
+  delivery refund and data migration moved to "Decided". `CLAUDE.md` and `phase-11.md` match.
+- Base seed: every document counter starts at **1** (tested on an empty counter table); only the demo
+  seed uses 184, E-17 …
+- `docs/PLAN.md`: no mini PC, UPS or external drive; Sat 12 Dec = printer + main PC chosen, cloud
+  provider.
+- Core tests allow 30 s per test (random property tests on a slow machine).
+
 ## Phase 02 — Database rules and sample data (2026-11-26)
 
 - **Client decision — Windows 11, no server:** the shop's existing **Windows 11 (Home or Pro)** PCs,
@@ -8,7 +26,7 @@
   The client's Windows accounts and settings are never changed; the app keeps the main PC awake via the
   Windows API only. Backups to a folder on the main PC + encrypted cloud (USB optional); database
   password and data folder not readable by normal Windows users; Owner alert if PostgreSQL stops or a
-  backup is missed. Updated `CLAUDE.md`, `README.md`, `docs/srs.md` (revision 1.2a),
+  backup is missed. Updated `CLAUDE.md`, `README.md`, `docs/srs.md` (now Draft 1.4),
   `docs/prompts/phase-10.md` and `phase-11.md`. Windows 10 is no longer supported.
 - Migration `constraints_and_triggers`: every CHECK constraint, trigger and index in
   `docs/database-rules.md` — append-only ActivityLog/StockMovement, no deletes (or TRUNCATE) on 14

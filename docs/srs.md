@@ -4,7 +4,7 @@
 
 **& System Design**
 
-**DRAFT 1.2 \| FOR CLIENT REVIEW**
+**DRAFT 1.4 \| FOR CLIENT REVIEW**
 
 | **Project detail** | **Information**                                                                                                              |
 |--------------------|------------------------------------------------------------------------------------------------------------------------------|
@@ -28,7 +28,7 @@ development planning.*
 
 | **Field**      | **Details**                                                                                                                                                                     |
 |----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Version        | 1.2                                                                                                                                                                             |
+| Version        | 1.4                                                                                                                                                                             |
 | Status         | Draft for client review                                                                                                                                                         |
 | Scope          | Single business, one showroom and one warehouse                                                                                                                                 |
 | Screen designs | "Home Comfort Furniture POS — Screen Designs" canvas (53 screens, black & gold). The screens and this document must match; where they differ, this document wins until updated. |
@@ -40,7 +40,7 @@ development planning.*
 |-------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 1.0         | Initial draft.                                                                                                                                                                                                                                                                                                                                                                                 |
 | 1.1         | Technical review: Canadian compliance corrections, stock/invoice lifecycle, sync design, non-functional requirements.                                                                                                                                                                                                                                                                          |
-| 1.2a        | Client decision (Nov 2026): no dedicated server, UPS or external drive. The app runs on the client's existing Windows 11 PCs (1–3); the front-counter "main PC" runs PostgreSQL 16 and the app as Windows services; backups to a folder on the main PC + encrypted cloud. |
+| 1.4         | Client decisions (Nov 2026): no dedicated server, UPS or external drive — the app runs on the client's existing Windows 11 PCs (1–3); the main PC is the front-counter PC and runs PostgreSQL 16 and the app as Windows services; the client's Windows accounts and settings are unchanged (one administrator prompt at install is approved); backups to a folder on the main PC + encrypted cloud backup (yes); fresh start — no data migration except the products Excel. |
 | 1.2         | Client feedback and owner decisions: local-network product with optional cloud for remote reports and backup; TypeScript stack; cash sessions and bank transfer removed; single Card method; simple sequential invoice numbers; Showroom + Warehouse; sets and set pricing; estimates; expenses, delivery people and net profit; GST on subtotal; black & gold theme. Full list in Appendix A. |
 
 ## Conventions
@@ -288,6 +288,9 @@ encrypted off-site backup is kept.
 
 - Initial products, variants, sets and opening stock can be imported
   from an Excel/CSV template with error checking.
+
+- **Fresh start:** no data migration except the products Excel. Customers,
+  balances and past invoices from the old system are not brought over.
 
 ## 3.2 Sets
 
@@ -650,7 +653,8 @@ Bank transfer is not offered (removed at client request).
 - The client's Windows user accounts and settings are not changed: no new
   Windows users, no password or power-setting changes. While the app runs
   during business hours it keeps the main PC from sleeping through the
-  Windows API only.
+  Windows API only. Installing on the main PC needs **one Windows
+  administrator prompt**; this is approved.
 
 - Internet is only needed for remote reports, cloud backup, email and
   address suggestions.
@@ -876,7 +880,7 @@ PART 2 — SYSTEM DESIGN
 | 6         | Purchasing, goods receipt, suppliers, supplier payments and returns                                                |
 | 7         | Expenses, reports (weekly, monthly, GST, net profit, stock, balances)                                              |
 | 8         | Cloud copy for Owner remote reports; cloud backup                                                                  |
-| 9         | Hardening, performance and restore tests, data migration, UAT, training, go-live support                           |
+| 9         | Hardening, performance and restore tests, products Excel import, UAT, training, go-live support                    |
 
 # 24. Testing and acceptance criteria
 
@@ -901,7 +905,7 @@ PART 2 — SYSTEM DESIGN
 
 PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 
-## Decided by the Owner for Draft 1.2
+## Decided by the Owner (Drafts 1.2–1.4)
 
 | **Topic**                     | **Decision**                                                                                                                                                                                                                 |
 |-------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -909,8 +913,11 @@ PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 | Technology                    | TypeScript (Node.js/NestJS, React, PostgreSQL).                                                                                                                                                                              |
 | Return of a piece from a set  | Refund the piece's allocated share of the set price + GST.                                                                                                                                                                   |
 | Set on the invoice            | One line, pieces listed underneath.                                                                                                                                                                                          |
-| Backup                        | Folder on the main PC + encrypted cloud copy (Canada); USB drive optional.                                                                                                                                                   |
+| Backup                        | Folder on the main PC + encrypted cloud backup (yes; Canadian region); USB drive optional.                                                                                                                                   |
 | Server                        | No dedicated server or UPS: the app runs on the client's existing Windows 11 PCs; the front-counter main PC runs the app and database.                                                                                       |
+| Client's Windows              | Accounts and settings unchanged (no new Windows users, no password or power-setting changes). One administrator prompt at install on the main PC is approved.                                                               |
+| Data migration                | Fresh start: no migration except the products Excel import.                                                                                                                                                                  |
+| Delivery charge on returns    | Not refunded by default; staff can choose "refund delivery too" on the return.                                                                                                                                              |
 | Delivery people               | List in Settings; not system users.                                                                                                                                                                                          |
 | Address suggestions and email | Optional; only when internet is available.                                                                                                                                                                                   |
 | Client feedback               | No cash sessions; no bank transfer; single Card option; sequential invoice numbers; Showroom + Warehouse; sets; estimates; expenses incl. store purchases and delivery payments; Owner net profit; GST at end; black & gold. |
@@ -929,15 +936,15 @@ PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 | 8      | Costing method                 | Weighted average?                       | Yes                           | Accountant · Phase 2 |
 | 9      | Record retention               | 7 years?                                | Yes                           | Accountant · Phase 8 |
 | 10     | Set price rule default         | Keep set discount vs individual prices  | Keep set discount             | Owner · Phase 2      |
-| 11     | Delivery charge on returns     | Refundable?                             | No                            | Owner · Phase 5      |
+| 11     | Delivery charge on returns     | **Decided** (see above)                 | Not refunded by default       | —                    |
 | 12     | Receipt printer / cash drawer  | Needed?                                 | Letter only; no drawer        | Owner · Phase 3      |
 | 13     | Cloud provider                 | Which provider (Canadian region)        | Any major provider            | Owner · Phase 8      |
-| 14     | Data migration                 | Existing products/customers/balances?   | Excel import                  | Owner · Phase 2      |
+| 14     | Data migration                 | **Decided** (see above)                 | Products Excel only           | —                    |
 | 15     | Rent & salaries in net profit  | Add as expense categories?              | Optional                      | Owner · Phase 7      |
 
 # Approval and sign-off
 
-This document is Draft 1.2 for client review. It is not authorization to
+This document is Draft 1.4 for client review. It is not authorization to
 begin production development until the client approves the scope,
 workflows, limitations and open points.
 

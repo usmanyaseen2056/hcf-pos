@@ -81,19 +81,24 @@ describe('property: document totals', () => {
 });
 
 describe('property: returns reconcile with the invoice', () => {
+  /** Pieces and delivery of any size — including tiny amounts (a few cents), where rounding bites. */
+  const anyAmount = (maxCents: number) => fc.oneof(amount(50), amount(maxCents));
   const invoice = fc.record({
     components: fc.array(
-      fc.record({ allocatedAmount: amount(500_000), quantity: fc.integer({ min: 1, max: 6 }) }),
+      fc.record({ allocatedAmount: anyAmount(500_000), quantity: fc.integer({ min: 1, max: 6 }) }),
       { minLength: 1, maxLength: 6 },
     ),
-    delivery: amount(20_000),
+    delivery: fc.oneof(fc.constant('0.00'), amount(50), amount(20_000)),
   });
+
+  /** When the delivery charge is refunded: never, with the first note, or with the last note. */
+  type DeliveryPlan = 'never' | 'first' | 'last';
 
   /** Return everything on the invoice over several random credit notes. */
   function returnEverything(
     inv: { components: { allocatedAmount: string; quantity: number }[]; delivery: string },
     pick: (max: number) => number,
-    refundDeliveryOnLastNote: boolean,
+    plan: DeliveryPlan,
   ) {
     const subtotal = sum(inv.components.map((x) => x.allocatedAmount)).plus(inv.delivery);
     const taxTotal = percentOf(subtotal, '5');
@@ -105,6 +110,9 @@ describe('property: returns reconcile with the invoice', () => {
     let taxCredited = money('0');
     let productCredited = money('0');
     let totalCredited = money('0');
+    let deliveryRefunded = false;
+    const noteTaxes: Decimal[] = [];
+    const creditedAfterEachNote: Decimal[] = [];
 
     for (let noteNo = 0; state.some((s) => s.returnedQuantity < s.quantity); noteNo++) {
       // Random quantities per note; after 5 notes, return whatever is left.
@@ -114,6 +122,8 @@ describe('property: returns reconcile with the invoice', () => {
       if (picks.every((p) => p === 0))
         picks = state.map((s) => (s.returnedQuantity < s.quantity ? 1 : 0));
       const isLast = state.every((s, i) => s.returnedQuantity + (picks[i] ?? 0) === s.quantity);
+      const refundDelivery: boolean =
+        !deliveryRefunded && ((plan === 'first' && noteNo === 0) || (plan === 'last' && isLast));
 
       const note = creditNote({
         invoice: { taxRatePct: '5', taxTotal: c(taxTotal), deliveryCharge: inv.delivery },
@@ -125,25 +135,56 @@ describe('property: returns reconcile with the invoice', () => {
           returnQuantity: picks[i] ?? 0,
         })),
         taxAlreadyCredited: taxCredited,
-        deliveryAlreadyRefunded: false,
-        refundDelivery: isLast && refundDeliveryOnLastNote,
+        deliveryAlreadyRefunded: deliveryRefunded,
+        refundDelivery,
       });
       expect(note.isLastReturn).toBe(isLast);
       state.forEach((s, i) => {
         s.returnedQuantity += picks[i] ?? 0;
         s.refundedAmount = s.refundedAmount.plus(note.componentAmounts[i] as Decimal);
       });
+      deliveryRefunded ||= refundDelivery;
       taxCredited = taxCredited.plus(note.taxTotal);
       productCredited = productCredited.plus(sum(note.componentAmounts));
       totalCredited = totalCredited.plus(note.total);
+      noteTaxes.push(note.taxTotal);
+      creditedAfterEachNote.push(taxCredited);
     }
-    return { subtotal, taxTotal, taxCredited, productCredited, totalCredited };
+    return {
+      subtotal,
+      taxTotal,
+      taxCredited,
+      productCredited,
+      totalCredited,
+      noteTaxes,
+      creditedAfterEachNote,
+    };
   }
+
+  const pickWith = (g: fc.GeneratorValue) => (max: number) => g(fc.integer, { min: 0, max });
+
+  it('every note GST ≥ 0 and the GST credited never exceeds the invoice GST; a full return ends exactly equal', () => {
+    const plan = fc.constantFrom<DeliveryPlan>('never', 'first', 'last');
+    fc.assert(
+      fc.property(invoice, plan, fc.gen(), (inv, deliveryPlan, g) => {
+        const r = returnEverything(inv, pickWith(g), deliveryPlan);
+        for (const tax of r.noteTaxes) expect(tax.isNegative()).toBe(false);
+        for (const credited of r.creditedAfterEachNote) {
+          expect(credited.lessThanOrEqualTo(r.taxTotal)).toBe(true);
+        }
+        const deliveryTax = percentOf(inv.delivery, '5');
+        // Full return including delivery → exactly the invoice GST; otherwise the delivery's GST stays.
+        const expected = deliveryPlan === 'never' ? r.taxTotal.minus(deliveryTax) : r.taxTotal;
+        expect(c(r.taxCredited)).toBe(c(expected));
+      }),
+      RUNS,
+    );
+  });
 
   it('delivery NOT refunded: product GST credited + GST left on the invoice = taxTotal; the GST left is exactly the delivery GST', () => {
     fc.assert(
       fc.property(invoice, fc.gen(), (inv, g) => {
-        const r = returnEverything(inv, (max) => g(fc.integer, { min: 0, max }), false);
+        const r = returnEverything(inv, pickWith(g), 'never');
         const deliveryTax = percentOf(inv.delivery, '5');
         const taxLeft = r.taxTotal.minus(r.taxCredited);
         expect(c(r.taxCredited.plus(taxLeft))).toBe(c(r.taxTotal));
@@ -159,13 +200,18 @@ describe('property: returns reconcile with the invoice', () => {
     );
   });
 
-  it('delivery refunded on the last note: the invoice nets to 0.00', () => {
+  it('delivery refunded (first or last note): the invoice nets to 0.00', () => {
     fc.assert(
-      fc.property(invoice, fc.gen(), (inv, g) => {
-        const r = returnEverything(inv, (max) => g(fc.integer, { min: 0, max }), true);
-        expect(c(r.taxCredited)).toBe(c(r.taxTotal));
-        expect(c(r.subtotal.plus(r.taxTotal).minus(r.totalCredited))).toBe('0.00');
-      }),
+      fc.property(
+        invoice,
+        fc.constantFrom<DeliveryPlan>('first', 'last'),
+        fc.gen(),
+        (inv, plan, g) => {
+          const r = returnEverything(inv, pickWith(g), plan);
+          expect(c(r.taxCredited)).toBe(c(r.taxTotal));
+          expect(c(r.subtotal.plus(r.taxTotal).minus(r.totalCredited))).toBe('0.00');
+        },
+      ),
       RUNS,
     );
   });

@@ -6,7 +6,7 @@ Read `docs/srs.md` sections 13, 15, 22, 24.
 
 ## Build
 - Target: the client's **existing Windows 11 PCs (Home or Pro)**, 1, 2 or 3 as they choose. **No dedicated server, no UPS, no external drive.** One PC is the **main PC** (the front-counter PC staff switch on first, not necessarily the Owner's); with one PC, everything runs on it.
-- Windows installer for the **main PC** (PowerShell script, run as Administrator): installs PostgreSQL 16 as a background Windows service and the app (API + built web) as a background Windows service; both start at boot and restart on failure. Opens the LAN port in Windows Firewall, creates an HTTPS certificate for the shop network and installs it as trusted on the other PCs (a small helper script for each PC), log rotation, health check. Runs the **base** seed only (roles, permissions, tax, locations, counters) and asks for the client's starting invoice number; never the demo seed. An upgrade script that backs up first, then updates the app.
+- Windows installer for the **main PC** (PowerShell script; one Windows administrator prompt at install is approved): installs PostgreSQL 16 as a background Windows service and the app (API + built web) as a background Windows service; both start at boot and restart on failure. Opens the LAN port in Windows Firewall, creates an HTTPS certificate for the shop network and installs it as trusted on the other PCs (a small helper script for each PC), log rotation, health check. Runs the **base** seed only (roles, permissions, tax, locations, counters) and asks for the client's starting invoice number; never the demo seed. An upgrade script that backs up first, then updates the app.
 - **Do not change the client's Windows user accounts or settings**: no new Windows users, no password changes, no power-setting changes. While the app runs during business hours it keeps the main PC awake through the Windows API only (e.g. `SetThreadExecutionState`), never by changing power plans.
 - **Security on the main PC**: the database password and the PostgreSQL data folder are not readable by a normal Windows user (service accounts + folder permissions).
 - **Other PCs** (including the Owner's): nothing installed except the trusted certificate and a desktop shortcut; they use Chrome/Edge and can sell and see whatever their permissions allow.
@@ -14,7 +14,7 @@ Read `docs/srs.md` sections 13, 15, 22, 24.
 - Performance test with 10,000 SKUs and 50,000 customers meets section 15.
 - Playwright end-to-end suite covering every acceptance criterion in section 24.
 - Security review: permissions on every endpoint, rate limits on sign-in, dependency audit, no secrets in the repo.
-- Data migration script from the owner's Excel files.
+- Products import from the owner's Excel file only. Fresh start: customers, balances and past invoices are not migrated.
 
 ## Owner's test checklist
 1. Fresh install on the main PC (Windows 11) following the guide; restart the PC and the app comes back by itself.

@@ -9,7 +9,7 @@ Explain anything he must do himself in short, numbered, plain-English steps.
 
 | File | What it is |
 |---|---|
-| `docs/srs.md` | Requirements & system design, Draft 1.2. **The spec wins** over anything else. |
+| `docs/srs.md` | Requirements & system design, Draft 1.4. **The spec wins** over anything else. |
 | `docs/schema.prisma` | Approved database design (66 tables). Copy into `apps/api/prisma/schema.prisma`. Change it only when a phase needs it, and say why in the commit message. |
 | `docs/calculations.md` | Every money / stock formula with test vectors. Implement exactly; all vectors must be unit tests. |
 | `docs/database-rules.md` | Constraints and triggers that Prisma cannot express — must exist as raw SQL migrations. |
@@ -30,7 +30,8 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 - PDFs: HTML templates rendered by headless Chromium (Playwright) on the server. US Letter.
 - Local dev: Docker Desktop (PostgreSQL in `docker-compose.yml`). The developer machine is a **Mac**.
 - Production: the client's **existing Windows 11 PCs (Home or Pro)** — 1, 2 or 3, as they choose. **No dedicated server, no UPS, no external drive.** One is the **main PC**: the front-counter PC staff switch on first (not necessarily the Owner's). PostgreSQL 16 and the API (which also serves the built web app) are installed on it as background Windows services that start at boot. **No Docker in production.** The other PCs (including the Owner's) only use Chrome/Edge and can sell and see whatever their permissions allow. With one PC, everything runs on it.
-- Never change the client's Windows user accounts or settings: no new Windows users, no password or power-setting changes. While the app runs during business hours it keeps the main PC awake through the Windows API only.
+- Never change the client's Windows user accounts or settings: no new Windows users, no password or power-setting changes. One Windows administrator prompt during install on the main PC is approved. While the app runs during business hours it keeps the main PC awake through the Windows API only.
+- Fresh start: no data migration except the products Excel import.
 - Backups go to a folder on the main PC plus the encrypted cloud copy (USB drive optional). The database password and data folder must not be readable by a normal Windows user. If PostgreSQL stops or a nightly backup is missed, the Owner dashboard shows an alert (Phase 09/10).
 - Docker is only for local development on the Mac.
 
