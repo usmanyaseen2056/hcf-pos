@@ -385,6 +385,17 @@ describe('credit notes', () => {
     expect(c(note.taxTotal)).toBe('0.00'); // 0.01 would eat into the delivery's 3.95
   });
 
+  it('refuses a piece that was refunded more than its allocated amount (or a negative refund)', () => {
+    const piece = base.components[0]!;
+    invalid(() =>
+      creditNote({
+        ...base,
+        components: [{ ...piece, returnedQuantity: 1, refundedAmount: '300.01' }],
+      }),
+    );
+    invalid(() => creditNote({ ...base, components: [{ ...piece, refundedAmount: '-0.01' }] }));
+  });
+
   it('refuses a note when more GST was already credited than the invoice has', () => {
     invalid(() => creditNote({ ...base, taxAlreadyCredited: '15.01' }));
   });

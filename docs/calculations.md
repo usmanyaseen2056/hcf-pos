@@ -113,7 +113,8 @@ the **most expensive** piece. Σ shares must equal lineTotal exactly. Saved in
 ## 7. Returns, credit notes and GST
 
 ```
-refund amount = allocatedAmount × qtyReturned / componentQty      (round2)
+refund amount = min( round2(allocatedAmount × qtyReturned / componentQty),
+                     allocatedAmount − already refunded for that piece )
 refund GST    = min( round2(credit-note amount × invoice.taxRatePct / 100),   -- once per credit note
                      invoice GST not yet credited )
 invoice GST not yet credited = invoice taxTotal − GST already credited
@@ -123,6 +124,7 @@ So no credit note's GST is ever below 0.00, and the GST credited on an invoice c
 invoice's GST; a full return ends exactly equal. *(Changed after Phase 02, owner decision.)* While the
 delivery charge is not refunded, its own GST is kept back from every note, so the last note can never be
 pushed below 0.
+
 **Delivery charge:** not refunded by default (SRS open item #11). `refundDelivery` (default **false**)
 adds the invoice's delivery charge to the credit note; later phases take the default from a setting and the
 return screen can tick "refund delivery too".
@@ -136,7 +138,20 @@ GST is the invoice's remaining GST (invoice taxTotal − GST already credited):
 *Added in Phase 01 — confirmed by the owner:* when the **last units of a piece** come back, its refund amount is
 whatever of its `allocatedAmount` has not been refunded yet (instead of the formula), so a piece sold as
 3 units with allocatedAmount 100.00 refunds 33.33 + 33.33 + **33.34** = 100.00. Without this, partial
-returns could leave 1¢ unrefunded.
+returns could leave 1¢ unrefunded. *(Fixed after Phase 02, vector 7.5:)* a partial return is also
+capped at what is still unrefunded for that piece, because rounding each partial return up could
+otherwise overshoot the piece and leave a **negative** refund for the last unit. A refund is never below 0.00.
+
+**Free items and returns worth 0.00** *(added after Phase 02)*: when everything in a return is worth
+0.00 — a free item, or a unit of a tiny-value piece whose share rounds to 0.00 — and its GST is 0.00 too:
+- the **stock still comes back** (a RETURN stock movement to the chosen location, with the usual
+  condition check) and the pieces count as returned on the invoice (`returnedQty`);
+- **no credit note is created**, because a credit note's total must be more than 0.00 (the database
+  refuses 0.00 credit notes). `creditNote()` reports this as `creditNoteNeeded = false`;
+- nothing is refunded and no GST changes. The return is still written to the activity log.
+
+If a zero-value piece is returned together with paid pieces, it simply appears on that credit note as a
+0.00 line.
 
 | # | Case | Expected |
 |---|---|---|
@@ -145,6 +160,7 @@ returns could leave 1¢ unrefunded.
 | 7.3a | full return of 3.1 in two notes (Oslo first, then the rest), delivery **NOT** refunded | second note: amount 1,299.00, GST 84.61 − 15.71 − 3.95 = **64.95**, total 1,363.95; delivery 79.00 + GST 3.95 = **82.95 stays on the invoice** |
 | 7.3b | same, delivery refunded | second note: amount 1,378.00, GST 84.61 − 15.71 = **68.90**, total 1,446.90; invoice nets to **0.00** |
 | 7.4 *(added after Phase 02)* | one piece sold as 4 units, allocatedAmount 0.40, no delivery; invoice GST round2(0.40 × 5%) = 0.02; returned one unit per note | note GST 0.01, 0.01, **0.00**, **0.00** (each alone would be 0.01, but only 0.02 was charged); total credited 0.02 |
+| 7.5 *(added after Phase 02; found by fast-check, seed 1146425815)* | five free pieces (0.00; qty 1, 1, 1, 4, 1) and one piece worth 0.02 sold as 4 units; no delivery; invoice GST round2(0.02 × 5%) = 0.00. Return the 0.02 piece one unit at a time, then all free pieces | refunds **0.01, 0.01, 0.00, 0.00** (capped — never −0.01), then 0.00; GST 0.00 on every return; credit notes only for the first two (total > 0.00); the other three bring the stock back with no credit note; total refunded 0.02 |
 
 *Changed in Phase 01:* 7.3 was split into 7.3a / 7.3b. The old single 7.3 (GST 68.90) only holds when
 the delivery charge is refunded, which conflicted with open item #11.

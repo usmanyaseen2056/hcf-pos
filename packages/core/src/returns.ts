@@ -45,16 +45,24 @@ export interface CreditNoteResult {
   total: Decimal;
   /** True when this note returns every piece still open (the last-return rule applied). */
   isLastReturn: boolean;
+  /**
+   * False when the whole return is worth 0.00 (e.g. a free item): the stock still comes back
+   * and the pieces count as returned, but no credit note is created (a credit note's total must
+   * be more than 0.00).
+   */
+  creditNoteNeeded: boolean;
 }
 
 /**
  * calculations.md §7 — a credit note for returned pieces.
  *
- *   refund amount = round2(allocatedAmount × qtyReturned / componentQty)
+ *   refund amount = min(round2(allocatedAmount × qtyReturned / componentQty),
+ *                       allocatedAmount − already refunded for that piece)
  *   refund GST    = round2(note amount × invoice.taxRatePct / 100)   — once per note
  *
  * When the last units of a piece come back, its refund is whatever of its allocatedAmount
- * is still unrefunded, so each piece's refunds add up exactly to its allocatedAmount.
+ * is still unrefunded, so each piece's refunds add up exactly to its allocatedAmount and no
+ * refund is ever negative.
  *
  * GST never over-credits: note GST = min(round2(amount × rate), GST not yet credited), so no
  * note's GST is ever below 0 and the credited GST can never exceed the invoice's GST.
@@ -82,12 +90,18 @@ export function creditNote(input: CreditNoteInput): CreditNoteResult {
         'Cannot return more pieces than were sold.',
       );
     }
-    if (c.returnQuantity === 0) return round2('0');
     const allocated = money(c.allocatedAmount);
-    if (c.returnedQuantity + c.returnQuantity === c.quantity) {
-      return round2(allocated.minus(c.refundedAmount));
-    }
-    return round2(allocated.times(c.returnQuantity).dividedBy(c.quantity));
+    const notYetRefunded = round2(allocated.minus(c.refundedAmount));
+    check(
+      !money(c.refundedAmount).isNegative() && !notYetRefunded.isNegative(),
+      'A piece cannot have been refunded more than its allocated amount.',
+    );
+    if (c.returnQuantity === 0) return round2('0');
+    // Last units: whatever is still unrefunded. Otherwise the formula, but never more than is
+    // left — rounding each partial return up must not overshoot the piece's allocated amount.
+    if (c.returnedQuantity + c.returnQuantity === c.quantity) return notYetRefunded;
+    const byFormula = round2(allocated.times(c.returnQuantity).dividedBy(c.quantity));
+    return byFormula.greaterThan(notYetRefunded) ? notYetRefunded : byFormula;
   });
 
   if (refundDelivery && input.deliveryAlreadyRefunded) {
@@ -120,13 +134,15 @@ export function creditNote(input: CreditNoteInput): CreditNoteResult {
   // Last return: all remaining GST. Otherwise round2(amount × rate), never more than is left.
   const ownTax = percentOf(subtotal, ratePct);
   const taxTotal = isLastReturn || ownTax.greaterThan(available) ? available : ownTax;
+  const total = subtotal.plus(taxTotal);
   return {
     componentAmounts,
     deliveryRefund,
     subtotal,
     taxTotal,
-    total: subtotal.plus(taxTotal),
+    total,
     isLastReturn,
+    creditNoteNeeded: total.greaterThan(0),
   };
 }
 

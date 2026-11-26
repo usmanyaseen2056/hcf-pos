@@ -370,6 +370,55 @@ describe('§7 returns, credit notes and GST', () => {
     expect(taxes).toEqual(['0.01', '0.01', '0.00', '0.00']);
     expect(credited).toBe('0.02');
   });
+
+  it('7.5 a 0.02 piece sold as 4 units + free pieces: refunds 0.01, 0.01, 0.00, 0.00 (never −0.01); free items need no credit note', () => {
+    // Counterexample found by fast-check (seed 1146425815): five free pieces (0.00) and one piece
+    // worth 0.02 sold as 4 units; no delivery; invoice GST round2(0.02 × 5%) = 0.00.
+    const pieces = [
+      { allocatedAmount: '0.00', quantity: 1 },
+      { allocatedAmount: '0.00', quantity: 1 },
+      { allocatedAmount: '0.00', quantity: 1 },
+      { allocatedAmount: '0.00', quantity: 4 },
+      { allocatedAmount: '0.00', quantity: 1 },
+      { allocatedAmount: '0.02', quantity: 4 },
+    ];
+    const returned = pieces.map(() => ({ qty: 0, amount: money('0') }));
+    let credited = money('0');
+    const results: { amount: string; gst: string; creditNoteNeeded: boolean }[] = [];
+
+    const returnNow = (quantities: number[]) => {
+      const note = creditNote({
+        invoice: { taxRatePct: '5', taxTotal: '0.00', deliveryCharge: '0.00' },
+        components: pieces.map((p, i) => ({
+          ...p,
+          returnedQuantity: returned[i]!.qty,
+          refundedAmount: returned[i]!.amount,
+          returnQuantity: quantities[i] ?? 0,
+        })),
+        taxAlreadyCredited: credited,
+        deliveryAlreadyRefunded: false,
+      });
+      pieces.forEach((_, i) => {
+        returned[i]!.qty += quantities[i] ?? 0;
+        returned[i]!.amount = returned[i]!.amount.plus(note.componentAmounts[i]!);
+      });
+      credited = credited.plus(note.taxTotal);
+      results.push({
+        amount: c(note.subtotal),
+        gst: c(note.taxTotal),
+        creditNoteNeeded: note.creditNoteNeeded,
+      });
+    };
+
+    for (let unit = 0; unit < 4; unit++) returnNow([0, 0, 0, 0, 0, 1]); // the 0.02 piece, one unit at a time
+    returnNow([1, 1, 1, 4, 1, 0]); // then all the free pieces
+
+    expect(results.map((r) => r.amount)).toEqual(['0.01', '0.01', '0.00', '0.00', '0.00']);
+    expect(results.map((r) => r.gst)).toEqual(['0.00', '0.00', '0.00', '0.00', '0.00']);
+    // Stock comes back every time, but a return worth 0.00 creates no credit note.
+    expect(results.map((r) => r.creditNoteNeeded)).toEqual([true, true, false, false, false]);
+    expect(c(returned[5]!.amount)).toBe('0.02');
+  });
 });
 
 // §8 Exchange ───────────────────────────────────────────────────────────────

@@ -11,7 +11,8 @@ import { creditNote } from './returns.js';
 import { allocateSetLine } from './sets.js';
 import { documentTotals } from './totals.js';
 
-const RUNS = { numRuns: 2_000 };
+/** 2,000 random cases per property. For a one-off deep check: HCF_PROPERTY_RUNS=50000 pnpm test */
+const RUNS = { numRuns: Number(process.env.HCF_PROPERTY_RUNS ?? 2_000) };
 
 /** A money amount in cents from 0 to max, as a "1234.56" string. */
 const amount = (maxCents: number, minCents = 0) =>
@@ -113,6 +114,7 @@ describe('property: returns reconcile with the invoice', () => {
     let deliveryRefunded = false;
     const noteTaxes: Decimal[] = [];
     const creditedAfterEachNote: Decimal[] = [];
+    const pieceRefunds: Decimal[] = [];
 
     for (let noteNo = 0; state.some((s) => s.returnedQuantity < s.quantity); noteNo++) {
       // Random quantities per note; after 5 notes, return whatever is left.
@@ -139,6 +141,10 @@ describe('property: returns reconcile with the invoice', () => {
         refundDelivery,
       });
       expect(note.isLastReturn).toBe(isLast);
+      // A return worth 0.00 (free item) creates no credit note; every credit note is above 0.00.
+      expect(note.creditNoteNeeded).toBe(note.total.greaterThan(0));
+      expect(note.total.isNegative()).toBe(false);
+      pieceRefunds.push(...note.componentAmounts);
       state.forEach((s, i) => {
         s.returnedQuantity += picks[i] ?? 0;
         s.refundedAmount = s.refundedAmount.plus(note.componentAmounts[i] as Decimal);
@@ -158,27 +164,39 @@ describe('property: returns reconcile with the invoice', () => {
       totalCredited,
       noteTaxes,
       creditedAfterEachNote,
+      pieceRefunds,
     };
   }
 
   const pickWith = (g: fc.GeneratorValue) => (max: number) => g(fc.integer, { min: 0, max });
 
+  /** Every note GST ≥ 0, no refund below 0, credited GST never above the invoice GST, exact at the end. */
+  const gstNeverOverOrUnderCredited = fc.property(
+    invoice,
+    fc.constantFrom<DeliveryPlan>('never', 'first', 'last'),
+    fc.gen(),
+    (inv, deliveryPlan, g) => {
+      const r = returnEverything(inv, pickWith(g), deliveryPlan);
+      for (const tax of r.noteTaxes) expect(tax.isNegative()).toBe(false);
+      for (const refund of r.pieceRefunds) expect(refund.isNegative()).toBe(false);
+      for (const credited of r.creditedAfterEachNote) {
+        expect(credited.lessThanOrEqualTo(r.taxTotal)).toBe(true);
+      }
+      const deliveryTax = percentOf(inv.delivery, '5');
+      // Full return including delivery → exactly the invoice GST; otherwise the delivery's GST stays.
+      const expected = deliveryPlan === 'never' ? r.taxTotal.minus(deliveryTax) : r.taxTotal;
+      expect(c(r.taxCredited)).toBe(c(expected));
+    },
+  );
+
   it('every note GST ≥ 0 and the GST credited never exceeds the invoice GST; a full return ends exactly equal', () => {
-    const plan = fc.constantFrom<DeliveryPlan>('never', 'first', 'last');
-    fc.assert(
-      fc.property(invoice, plan, fc.gen(), (inv, deliveryPlan, g) => {
-        const r = returnEverything(inv, pickWith(g), deliveryPlan);
-        for (const tax of r.noteTaxes) expect(tax.isNegative()).toBe(false);
-        for (const credited of r.creditedAfterEachNote) {
-          expect(credited.lessThanOrEqualTo(r.taxTotal)).toBe(true);
-        }
-        const deliveryTax = percentOf(inv.delivery, '5');
-        // Full return including delivery → exactly the invoice GST; otherwise the delivery's GST stays.
-        const expected = deliveryPlan === 'never' ? r.taxTotal.minus(deliveryTax) : r.taxTotal;
-        expect(c(r.taxCredited)).toBe(c(expected));
-      }),
-      RUNS,
-    );
+    fc.assert(gstNeverOverOrUnderCredited, RUNS);
+  });
+
+  it('regression (vector 7.5): seed 1146425815 — partial refunds rounding up must not overshoot a 0.02 piece', () => {
+    // Found by fast-check on the owner's Mac: a 0.02 piece sold as 4 units refunded
+    // 0.01 + 0.01 + 0.01 and then −0.01. Replays that same random sequence every time.
+    fc.assert(gstNeverOverOrUnderCredited, { numRuns: 2_000, seed: 1146425815 });
   });
 
   it('delivery NOT refunded: product GST credited + GST left on the invoice = taxTotal; the GST left is exactly the delivery GST', () => {

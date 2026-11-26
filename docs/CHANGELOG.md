@@ -17,6 +17,15 @@
 - `docs/PLAN.md`: no mini PC, UPS or external drive; Sat 12 Dec = printer + main PC chosen, cloud
   provider.
 - Core tests allow 30 s per test (random property tests on a slow machine).
+- **Refund cap** (found by fast-check on the owner's Mac, seed 1146425815): partial returns of a
+  tiny-value piece rounded up could overshoot it (0.02 piece in 4 units → 0.01 + 0.01 + 0.01, then
+  −0.01). A partial refund is now capped at what is still unrefunded for that piece, so no refund is
+  ever negative; 33.33 + 33.33 + 33.34 is unchanged. New vector **7.5** and a fixed replay of that seed.
+- **Free items / returns worth 0.00:** the stock comes back but no credit note is created (the database
+  refuses 0.00 credit notes); `creditNote()` returns `creditNoteNeeded`. Rule written in §7. The returns
+  property now also checks that no refund is negative and that every credit note created is above 0.00.
+- Property tests ran once with 50,000 cases each (all passed); `HCF_PROPERTY_RUNS=50000 pnpm test`
+  repeats that deep check any time. Normal runs stay at 2,000.
 - CI fix: on a fresh checkout ESLint ran before `packages/core` was built, so it could not see its
   types and failed `apps/api/test/seed.test.ts`. The root `postinstall` now builds `packages/core`, and
   `pnpm lint` builds it first too.
