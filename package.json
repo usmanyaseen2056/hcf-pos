@@ -10,6 +10,7 @@
     "pnpm": "12.23.0"
   },
   "scripts": {
+    "postinstall": "pnpm --filter @hcf/core build",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @hcf/api db:migrate",
@@ -21,7 +22,7 @@
     "test": "pnpm --filter @hcf/core build && pnpm -r --workspace-concurrency=1 test",
     "test:unit": "pnpm --filter @hcf/core build && pnpm -r --workspace-concurrency=1 test:unit",
     "test:e2e": "playwright test",
-    "lint": "eslint . && prettier --check .",
+    "lint": "pnpm --filter @hcf/core build && eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "pnpm --filter @hcf/core build && tsc -p tsconfig.json && pnpm -r typecheck"
   },

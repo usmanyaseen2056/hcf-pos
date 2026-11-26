@@ -17,6 +17,9 @@
 - `docs/PLAN.md`: no mini PC, UPS or external drive; Sat 12 Dec = printer + main PC chosen, cloud
   provider.
 - Core tests allow 30 s per test (random property tests on a slow machine).
+- CI fix: on a fresh checkout ESLint ran before `packages/core` was built, so it could not see its
+  types and failed `apps/api/test/seed.test.ts`. The root `postinstall` now builds `packages/core`, and
+  `pnpm lint` builds it first too.
 
 ## Phase 02 — Database rules and sample data (2026-11-26)
 
