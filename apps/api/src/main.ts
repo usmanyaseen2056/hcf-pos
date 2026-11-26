@@ -10,7 +10,8 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(Logger));
   configureApp(app);
-  await app.listen(config.API_PORT);
+  // All network interfaces, so the other shop PCs can reach the main PC.
+  await app.listen(config.API_PORT, '0.0.0.0');
   app.get(Logger).log(`API ready on http://localhost:${config.API_PORT}/api/health`);
 }
 

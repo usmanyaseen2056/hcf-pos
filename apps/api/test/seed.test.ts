@@ -68,10 +68,11 @@ afterAll(async () => {
 
 describe('seed', () => {
   it('the demo seed refuses to run when NODE_ENV=production', async () => {
+    const before = await counts();
     await expect(seedDemo(prisma, { NODE_ENV: 'production' })).rejects.toThrow(
       DemoSeedRefusedError,
     );
-    expect(await prisma.user.count({ where: { username: 'owner' } })).toBe(0);
+    expect(await counts()).toEqual(before); // nothing was added
   });
 
   it('the base seed on its own starts every document counter at 1 (a real installation)', async () => {

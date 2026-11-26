@@ -1,9 +1,12 @@
 import type { ReactNode } from 'react';
+import type { PermissionCode } from './api/session';
 
 export interface MenuItem {
   label: string;
   path: string;
   icon: ReactNode;
+  /** Shown only to people with at least one of these (the API refuses the rest anyway). */
+  anyOf?: PermissionCode[];
 }
 
 const iconProps = {
@@ -32,6 +35,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'POS (New Sale)',
     path: '/pos',
+    anyOf: ['SALE_CREATE'],
     icon: (
       <svg {...iconProps}>
         <path d="M3 4h2l2.4 11h11l2-8H6.2" />
@@ -43,6 +47,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Sales & Invoices',
     path: '/sales',
+    anyOf: ['SALE_CREATE'],
     icon: (
       <svg {...iconProps}>
         <path d="M6 3h8l4 4v14H6z" />
@@ -53,6 +58,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Customers',
     path: '/customers',
+    anyOf: ['CUSTOMER_MANAGE', 'SALE_CREATE'],
     icon: (
       <svg {...iconProps}>
         <circle cx="9" cy="8" r="3.5" />
@@ -74,6 +80,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Purchases',
     path: '/purchases',
+    anyOf: ['PURCHASING'],
     icon: (
       <svg {...iconProps}>
         <path d="M12 3v12M7 10l5 5 5-5M4 21h16" />
@@ -83,6 +90,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Suppliers',
     path: '/suppliers',
+    anyOf: ['PURCHASING'],
     icon: (
       <svg {...iconProps}>
         <path d="M2 6h12v10H2zM14 10h4l3 3v3h-7" />
@@ -94,6 +102,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Deliveries',
     path: '/deliveries',
+    anyOf: ['DELIVERY_MANAGE'],
     icon: (
       <svg {...iconProps}>
         <path d="M2 6h12v10H2zM14 10h4l3 3v3h-7" />
@@ -105,6 +114,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Returns',
     path: '/returns',
+    anyOf: ['RETURNS'],
     icon: (
       <svg {...iconProps}>
         <path d="M9 14l-5-5 5-5" />
@@ -115,6 +125,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Expenses',
     path: '/expenses',
+    anyOf: ['EXPENSE_ADD'],
     icon: (
       <svg {...iconProps}>
         <rect x="2" y="6" width="20" height="12" rx="2" />
@@ -136,6 +147,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Reports',
     path: '/reports',
+    anyOf: ['REPORTS_ALL', 'REPORTS_OWN'],
     icon: (
       <svg {...iconProps}>
         <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
@@ -145,6 +157,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Settings',
     path: '/settings',
+    anyOf: ['SETTINGS_MANAGE'],
     icon: (
       <svg {...iconProps}>
         <circle cx="12" cy="12" r="3" />
@@ -160,7 +173,17 @@ export const SIGN_OUT_ICON = (
   </svg>
 );
 
-/** The menu item for a URL path ("Dashboard" for "/"). */
+/** The menu item for a URL path ("Dashboard" for "/", "Settings" for "/settings/tax"). */
 export function menuItemFor(pathname: string): MenuItem | undefined {
-  return MENU.find((item) => item.path === pathname);
+  return MENU.find(
+    (item) => item.path === pathname || (item.path !== '/' && pathname.startsWith(`${item.path}/`)),
+  );
+}
+
+/** May someone with these permissions open this menu item? */
+export function allowed(
+  item: Pick<MenuItem, 'anyOf'>,
+  permissions: readonly PermissionCode[],
+): boolean {
+  return !item.anyOf || item.anyOf.some((code) => permissions.includes(code));
 }

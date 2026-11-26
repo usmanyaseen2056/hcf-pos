@@ -1,16 +1,25 @@
 import { Outlet, useLocation } from 'react-router';
+import { usePublicSettings, type Me } from '../api/session';
 import { menuItemFor } from '../menu';
+import { greeting } from '../time';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
-export function AppShell() {
+export function AppShell({ me }: { me: Me }) {
   const { pathname } = useLocation();
-  const title = menuItemFor(pathname)?.label ?? 'Page not found';
+  const timeZone = usePublicSettings().data?.timeZone;
+  const firstName = me.user.fullName.split(' ')[0] ?? me.user.fullName;
+  const title =
+    pathname === '/'
+      ? `${greeting(new Date(), timeZone)}, ${firstName}`
+      : pathname === '/owner'
+        ? 'Owner dashboard'
+        : (menuItemFor(pathname)?.label ?? 'Page not found');
   return (
     <div className="shell">
-      <Sidebar />
+      <Sidebar me={me} />
       <div className="content">
-        <TopBar title={title} />
+        <TopBar title={title} me={me} />
         <main className="main">
           <Outlet />
         </main>

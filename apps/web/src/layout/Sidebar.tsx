@@ -1,7 +1,9 @@
 import { NavLink } from 'react-router';
-import { MENU, SIGN_OUT_ICON } from '../menu';
+import { useSignOut, type Me } from '../api/session';
+import { allowed, MENU, SIGN_OUT_ICON } from '../menu';
 
-export function Sidebar() {
+export function Sidebar({ me }: { me: Me }) {
+  const signOut = useSignOut();
   return (
     <nav aria-label="Main menu" className="sidebar">
       <div className="sidebar__brand">
@@ -12,19 +14,14 @@ export function Sidebar() {
           FURNITURE
         </span>
       </div>
-      {MENU.map((item) => (
-        <NavLink key={item.path} to={item.path} end className="sidebar__link">
+      {MENU.filter((item) => allowed(item, me.permissions)).map((item) => (
+        <NavLink key={item.path} to={item.path} end={item.path === '/'} className="sidebar__link">
           {item.icon}
           <span>{item.label}</span>
         </NavLink>
       ))}
       <div className="sidebar__spacer" />
-      <button
-        type="button"
-        className="sidebar__link"
-        aria-disabled="true"
-        title="Sign in and sign out arrive in Phase 03"
-      >
+      <button type="button" className="sidebar__link" onClick={() => signOut.mutate()}>
         {SIGN_OUT_ICON}
         <span>Sign out</span>
       </button>

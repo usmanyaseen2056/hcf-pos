@@ -1,14 +1,34 @@
 import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-const ConfigSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  DATABASE_URL: z
-    .string()
-    .min(1, 'DATABASE_URL is missing. Copy .env.example to .env (cp .env.example .env).'),
-  API_PORT: z.coerce.number().int().positive().default(3000),
-  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-});
+/** apps/api/data — files such as the logo (git-ignored). Works from src/ and dist/. */
+const DEFAULT_DATA_DIR = fileURLToPath(new URL('../data', import.meta.url));
+
+const ConfigSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    DATABASE_URL: z
+      .string()
+      .min(1, 'DATABASE_URL is missing. Copy .env.example to .env (cp .env.example .env).'),
+    API_PORT: z.coerce.number().int().positive().default(3000),
+    LOG_LEVEL: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+    /**
+     * The ONE place that decides the session cookie's "Secure" flag:
+     *  - always:     only ever sent over HTTPS (production default; HTTPS arrives in Phase 11);
+     *  - https-only: set when the request came over HTTPS, so sign-in can still be tried from
+     *                another PC over plain http:// on the shop network before Phase 11.
+     */
+    COOKIE_SECURE: z.enum(['always', 'https-only']).optional(),
+    /** Folder for uploaded files (logo, later receipts). Not readable by normal users in production. */
+    DATA_DIR: z.string().min(1).default(DEFAULT_DATA_DIR),
+  })
+  .transform((c) => ({
+    ...c,
+    COOKIE_SECURE: c.COOKIE_SECURE ?? (c.NODE_ENV === 'production' ? 'always' : 'https-only'),
+  }));
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
 

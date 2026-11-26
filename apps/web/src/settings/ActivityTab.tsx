@@ -1,0 +1,176 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { api } from '../api/client';
+import { usePublicSettings } from '../api/session';
+import { formatLogTime } from '../time';
+
+interface Entry {
+  id: string;
+  at: string;
+  action: string;
+  details: unknown;
+  entityType: string | null;
+  entityId: string | null;
+  user: string | null;
+  workstation: string | null;
+}
+
+const ACTION_LABEL: Record<string, string> = {
+  SIGN_IN: 'Sign in',
+  SIGN_OUT: 'Sign out',
+  SIGN_IN_FAILED: 'Failed sign-in',
+  UNLOCK_FAILED: 'Failed unlock',
+  SCREEN_UNLOCKED: 'Screen unlocked',
+  ACCOUNT_LOCKED: 'Account locked',
+  ACCOUNT_UNLOCKED: 'Account unlocked',
+  PASSWORD_CHANGED: 'Password changed',
+  PASSWORD_RESET: 'Password reset',
+  USER_CREATED: 'User added',
+  USER_UPDATED: 'User changed',
+  USER_DEACTIVATED: 'User made inactive',
+  USER_ACTIVATED: 'User made active',
+  PIN_SET: 'PIN set',
+  PERMISSIONS_CHANGED: 'Permissions',
+  SETTINGS_CHANGED: 'Settings',
+  TAX_RATE_ADDED: 'Tax rate',
+  DELIVERY_PERSON_ADDED: 'Delivery person added',
+  DELIVERY_PERSON_UPDATED: 'Delivery person changed',
+  APPROVAL_GRANTED: 'Approval',
+  APPROVAL_REFUSED: 'Approval refused',
+};
+
+/** A value from the log as plain text; empty values show as a dash. */
+function shown(v: unknown): string {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v);
+  return JSON.stringify(v);
+}
+
+/** Short readable details: "attempt 1 of 5", "gstNumber: [GST number] → 123…". */
+export function describeDetails(details: unknown): string {
+  if (!details || typeof details !== 'object') return '';
+  const d = details as Record<string, unknown>;
+  const parts: string[] = [];
+  if (typeof d.section === 'string') parts.push(d.section);
+  if (d.changes && typeof d.changes === 'object') {
+    for (const [field, change] of Object.entries(d.changes as Record<string, unknown>)) {
+      const [from, to]: unknown[] = Array.isArray(change) ? (change as unknown[]) : [null, change];
+      parts.push(`${field}: ${shown(from)} → ${shown(to)}`);
+    }
+  }
+  if (typeof d.reason === 'string') parts.push(d.reason);
+  if (typeof d.attempt === 'number') parts.push(`attempt ${d.attempt} of ${String(d.of)}`);
+  for (const key of ['added', 'removed'] as const) {
+    if (Array.isArray(d[key]) && (d[key] as unknown[]).length)
+      parts.push(`${key}: ${(d[key] as string[]).join(', ')}`);
+  }
+  if (d.automatic === true) parts.push('automatically after 15 minutes');
+  if (typeof d.action === 'string') parts.push(d.action);
+  if (parts.length === 0) {
+    const plain = Object.entries(d)
+      .filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
+      .map(([k, v]) => `${k}: ${String(v)}`);
+    parts.push(...plain);
+  }
+  return parts.join(' · ');
+}
+
+export function ActivityTab() {
+  const [search, setSearch] = useState('');
+  const [userId, setUserId] = useState('');
+  const [page, setPage] = useState(1);
+  const timeZone = usePublicSettings().data?.timeZone;
+  const users = useQuery({
+    queryKey: ['settings', 'users'],
+    queryFn: () => api<{ id: string; fullName: string }[]>('/users'),
+  });
+  const params = new URLSearchParams({
+    page: String(page),
+    ...(search ? { search } : {}),
+    ...(userId ? { userId } : {}),
+  });
+  const log = useQuery({
+    queryKey: ['activity', search, userId, page],
+    queryFn: () => api<{ entries: Entry[]; hasMore: boolean }>(`/activity?${params.toString()}`),
+    placeholderData: keepPreviousData,
+  });
+
+  return (
+    <section className="card">
+      <h2 className="card__title">Activity log</h2>
+      <div className="row filters">
+        <input
+          className="input"
+          type="search"
+          aria-label="Search activity"
+          placeholder="Search activity (user, invoice, action)"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
+        />
+        <select
+          className="input"
+          aria-label="User"
+          value={userId}
+          onChange={(e) => {
+            setUserId(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">Everyone</option>
+          {users.data?.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.fullName}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="table-scroll">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>User</th>
+              <th>PC</th>
+              <th>Action</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            {log.data?.entries.map((e) => (
+              <tr key={e.id}>
+                <td className="nowrap">{formatLogTime(new Date(e.at), timeZone)}</td>
+                <td>{e.user ?? 'unknown'}</td>
+                <td>{e.workstation ?? '—'}</td>
+                <td>{ACTION_LABEL[e.action] ?? e.action}</td>
+                <td>{describeDetails(e.details)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="row" style={{ marginTop: 12 }}>
+        <button
+          type="button"
+          className="btn"
+          disabled={page === 1}
+          onClick={() => setPage(page - 1)}
+        >
+          Newer
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!log.data?.hasMore}
+          onClick={() => setPage(page + 1)}
+        >
+          Older
+        </button>
+      </div>
+      <p className="muted small">The activity log cannot be edited or deleted.</p>
+    </section>
+  );
+}

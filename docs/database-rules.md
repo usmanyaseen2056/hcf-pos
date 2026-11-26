@@ -44,3 +44,12 @@ the API is bypassed (run SQL directly in the test).
 Use `SERIALIZABLE` or explicit `SELECT … FOR UPDATE` on `StockLevel` rows and the `DocumentCounter` row
 for: creating invoices, deliveries, goods receipts, transfers, adjustments, returns. Retry the whole
 transaction up to 3 times on serialization failure.
+
+## Sessions (added in Phase 03)
+
+`Session` keeps one row per signed-in browser. The cookie holds a random 256-bit key; the table
+stores only its SHA-256 (`tokenHash`), never the key itself. A session ends at `expiresAt` — the next
+04:00 in the business time zone — or earlier on sign-out, password change or reset, or when the user is
+deactivated (`endedAt` + `endReason`). Ended sessions are kept, not deleted. After 10 minutes without
+activity (`lastActivityAt`) the API treats the session as locked until the password is entered again.
+

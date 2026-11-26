@@ -764,7 +764,7 @@ PART 2 — SYSTEM DESIGN
 
 | **Module**       | **Main tables**                                                                                                                                      |
 |------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Users & security | Users, Roles, Permissions, ApprovalPins, ActivityLog, LoginEvents                                                                                    |
+| Users & security | Users, Roles, Permissions, Sessions, ApprovalPins, ActivityLog, LoginEvents                                                                                    |
 | Products         | Categories, CategoryAttributes, Products, Variants, Pieces (SKUs), SetSizes, SetSizeComponents, ProductImages, Suppliers link                        |
 | Inventory        | Locations (Showroom, Warehouse), StockMovements, StockLevels (per SKU per location), Reservations, Transfers, Adjustments, DamagedStock, StockCounts |
 | Customers        | Customers, CustomerAddresses, CustomerLedger                                                                                                         |

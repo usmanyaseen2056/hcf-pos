@@ -1,5 +1,46 @@
 # Changelog
 
+## Phase 03 — Sign-in, users, permissions, settings, activity log (2026-11-26)
+
+- **Schema:** new `Session` table (67 tables) — owner-approved; both schema copies, the ERD index and
+  `database-rules.md` updated. Migration `sessions`.
+- **Sign-in:** user tiles, Argon2id passwords, session cookie holding only a random 256-bit key (the
+  database stores its SHA-256), `HttpOnly` + `SameSite=Strict`; `Secure` decided by the single
+  `COOKIE_SECURE` setting (`always` in production, `https-only` in development so other PCs can sign
+  in over plain HTTP before Phase 11). Changes must carry the `X-HCF-Request` header (forged-request
+  protection); no CORS. "Which computer is this?" asked once per browser.
+- **Lockout:** 5 wrong passwords lock the account until the Owner unlocks it; the Owner's own account
+  unlocks itself after 15 minutes (logged). **Idle lock** after 10 minutes, enforced by the server;
+  background checks do not count as activity. **Sessions end at 04:00** shop time (time zone from
+  Business settings).
+- **Passwords:** forced change for new / reset users (not the 4 demo users); at least 8 characters
+  and different from the previous one; changing or resetting a password ends that user's other
+  sessions. Attempted passwords and PINs are never written anywhere (tested), and log redaction
+  covers password and PIN fields.
+- **Permissions on the server:** deny by default — every endpoint declares `@Public()`,
+  `@SignedIn()` or `@RequirePermission()`, and a test lists every route to prove it. `GET /api/me`
+  returns effective permissions (role template + per-person grants/removals). The web hides what a
+  person cannot use and shows "Access refused" for typed addresses.
+- **Users screen (Owner):** add, edit, make inactive/active, reset password, PIN (4–6 digits, approvers
+  only), discount limit, remote access, unlock, per-person permission ticks. The last active Owner
+  cannot be made inactive or demoted, and an Owner can never lose Settings & users (tested).
+- **Approval PIN:** one-time token for one action, valid 2 minutes; 5 wrong PINs block that approver for
+  15 minutes; granted and refused approvals logged.
+- **Settings tabs:** Business & invoice (details, time zone, read-only next document numbers, logo
+  upload PNG/JPG/SVG ≤ 2 MB — unsafe SVGs refused, served with a no-scripts policy), Tax (add a rate
+  from a start date; the previous rate ends the day before), Discounts & profit, Delivery people,
+  Backup (placeholder), Activity log (search, user filter, pages; read-only). Every change logged
+  with before → after.
+- **Status pill:** "Database not connected" when the API answers but the database is down; "Shop
+  server not reachable" (and the "Cannot reach the shop server" screen) only when the API does not
+  answer.
+- **Dashboards:** greeting, sales/orders/balances/products from real data, low-stock list; Owner
+  dashboard (cost & profit permission) with stock value at cost.
+- The time-zone database in Node 22 (tzdata 2026e) has Alberta on Mountain Daylight Time all year; all
+  times follow it automatically, and tests are written in shop wall-clock time.
+- README: sign-in rules, using the app from other PCs, and the HTTPS options for Phase 11 (nothing
+  built yet).
+
 ## Phase 02 follow-ups (2026-11-26)
 
 - **Return GST rule** (`docs/calculations.md` §7, owner decision): a credit note's GST =

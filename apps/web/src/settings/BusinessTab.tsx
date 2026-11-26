@@ -1,0 +1,203 @@
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { api } from '../api/client';
+import { FormField, Status, useSave } from './common';
+
+const optional = z
+  .string()
+  .trim()
+  .max(2000)
+  .transform((v) => (v ? v : null));
+
+const schema = z.object({
+  businessName: z.string().trim().min(1, 'Required'),
+  addressLine: z.string().trim().min(1, 'Required'),
+  city: z.string().trim().min(1, 'Required'),
+  province: z.string().trim().length(2, 'Two letters, e.g. AB'),
+  postalCode: z.string().trim().min(1, 'Required'),
+  phone: optional,
+  email: optional,
+  gstNumber: optional,
+  returnPolicyText: z.string().trim().min(1, 'Required'),
+  thankYouText: optional,
+  timeZone: z.string().trim().min(1, 'Required'),
+});
+type Input = z.input<typeof schema>;
+type Output = z.output<typeof schema>;
+
+const TIME_ZONES = [
+  'America/Edmonton',
+  'America/Vancouver',
+  'America/Regina',
+  'America/Winnipeg',
+  'America/Toronto',
+  'America/Halifax',
+];
+
+export function BusinessTab() {
+  const business = useQuery({
+    queryKey: ['settings', 'business'],
+    queryFn: () =>
+      api<(Record<keyof Input, string | null> & { hasLogo: boolean }) | null>('/settings/business'),
+  });
+  const counters = useQuery({
+    queryKey: ['settings', 'counters'],
+    queryFn: () => api<{ key: string; next: string }[]>('/settings/counters'),
+  });
+  const form = useForm<Input, unknown, Output>({ resolver: zodResolver(schema) });
+  useEffect(() => {
+    if (business.data) {
+      const d = business.data;
+      form.reset(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v ?? ''])));
+    } else if (business.isSuccess) {
+      form.reset({ province: 'AB', timeZone: 'America/Edmonton', city: 'Calgary' });
+    }
+  }, [business.data, business.isSuccess, form]);
+  const save = useSave(
+    (input: Output) => api('/settings/business', { method: 'PUT', body: input }),
+    [['settings']],
+  );
+  const e = form.formState.errors;
+  const reg = form.register;
+
+  return (
+    <div className="stack-lg">
+      <section className="card">
+        <h2 className="card__title">Business details (printed on every document)</h2>
+        <form
+          className="form-grid"
+          onSubmit={(event) => void form.handleSubmit((v) => save.mutate(v))(event)}
+        >
+          <FormField label="Business name" htmlFor="b-name" error={e.businessName}>
+            <input id="b-name" className="input" {...reg('businessName')} />
+          </FormField>
+          <FormField label="GST registration number" htmlFor="b-gst" error={e.gstNumber}>
+            <input id="b-gst" className="input" {...reg('gstNumber')} />
+          </FormField>
+          <FormField label="Address" htmlFor="b-address" error={e.addressLine}>
+            <input id="b-address" className="input" {...reg('addressLine')} />
+          </FormField>
+          <FormField label="City" htmlFor="b-city" error={e.city}>
+            <input id="b-city" className="input" {...reg('city')} />
+          </FormField>
+          <FormField label="Province" htmlFor="b-prov" error={e.province}>
+            <input id="b-prov" className="input" {...reg('province')} />
+          </FormField>
+          <FormField label="Postal code" htmlFor="b-postal" error={e.postalCode}>
+            <input id="b-postal" className="input" {...reg('postalCode')} />
+          </FormField>
+          <FormField label="Phone" htmlFor="b-phone" error={e.phone}>
+            <input id="b-phone" className="input" {...reg('phone')} />
+          </FormField>
+          <FormField label="Email" htmlFor="b-email" error={e.email}>
+            <input id="b-email" className="input" type="email" {...reg('email')} />
+          </FormField>
+          <FormField
+            label="Time zone (all times are shown in it)"
+            htmlFor="b-tz"
+            error={e.timeZone}
+          >
+            <select id="b-tz" className="input" {...reg('timeZone')}>
+              {TIME_ZONES.map((tz) => (
+                <option key={tz} value={tz}>
+                  {tz}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField label="Return & exchange policy" htmlFor="b-policy" error={e.returnPolicyText}>
+            <textarea
+              id="b-policy"
+              className="input textarea"
+              rows={3}
+              {...reg('returnPolicyText')}
+            />
+          </FormField>
+          <FormField label="Thank-you message" htmlFor="b-thanks" error={e.thankYouText}>
+            <input id="b-thanks" className="input" {...reg('thankYouText')} />
+          </FormField>
+          <div className="form-grid__full stack">
+            <Status mutation={save} />
+            <button type="submit" className="btn btn--primary" disabled={save.isPending}>
+              Save settings
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <LogoCard hasLogo={!!business.data?.hasLogo} canUpload={!!business.data} />
+
+      <section className="card">
+        <h2 className="card__title">Document numbers</h2>
+        <dl className="facts">
+          {counters.data?.map((c) => (
+            <div key={c.key} className="facts__row">
+              <dt>Next {c.key.toLowerCase().replace(/_/g, ' ')}</dt>
+              <dd>{c.next}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="muted small">
+          Invoices are numbered one after another (184, 185, 186…). A number is never reused or
+          skipped, even if an invoice is cancelled.
+        </p>
+      </section>
+
+      <section className="card">
+        <h2 className="card__title">Printing</h2>
+        <p className="muted" style={{ margin: 0 }}>
+          Invoices and receipts print on US Letter. Printer options (receipt printer, copies) arrive
+          with the POS in Phase 05.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function LogoCard({ hasLogo, canUpload }: { hasLogo: boolean; canUpload: boolean }) {
+  const qc = useQueryClient();
+  const [version, setVersion] = useState(() => Date.now());
+  const upload = useSave(
+    (file: File) => {
+      const data = new FormData();
+      data.append('logo', file);
+      return api('/settings/logo', { method: 'POST', body: data });
+    },
+    [['settings']],
+  );
+  return (
+    <section className="card">
+      <h2 className="card__title">Logo</h2>
+      {hasLogo ? (
+        <img className="logo-preview" src={`/api/assets/logo?v=${version}`} alt="Current logo" />
+      ) : (
+        <p className="muted">No logo yet — the client's logo will be added later.</p>
+      )}
+      <div className="field">
+        <label htmlFor="logo-file">Upload logo (PNG, JPG or SVG, up to 2 MB)</label>
+        <input
+          id="logo-file"
+          type="file"
+          accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml"
+          disabled={!canUpload || upload.isPending}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file)
+              upload.mutate(file, {
+                onSuccess: () => {
+                  setVersion(Date.now());
+                  void qc.invalidateQueries({ queryKey: ['settings'] });
+                },
+              });
+            e.target.value = '';
+          }}
+        />
+        {!canUpload && <span className="muted small">Save the business details first.</span>}
+      </div>
+      <Status mutation={upload} />
+    </section>
+  );
+}

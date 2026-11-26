@@ -294,6 +294,7 @@ model User {
   supplierPayments SupplierPayment[] @relation("SupplierPayment_createdById")
   supplierReturns SupplierReturn[] @relation("SupplierReturn_createdById")
   expenses Expense[] @relation("Expense_createdById")
+  sessions Session[]
 }
 
 model Workstation {
@@ -303,6 +304,27 @@ model Workstation {
   invoices   Invoice[]
   activity ActivityLog[] @relation("ActivityLog_workstationId")
   payments Payment[] @relation("Payment_workstationId")
+  sessions Session[]
+}
+
+/// A signed-in browser (added in Phase 03). The cookie holds a random key; only its SHA-256 is
+/// stored here. A session ends at expiresAt (the next 04:00 in the business time zone), on
+/// sign-out, when the user's password is changed or reset, or when the user is deactivated.
+/// After 10 minutes without activity the screen is locked until the password is entered again.
+model Session {
+  id             String       @id @default(uuid()) @db.Uuid
+  tokenHash      String       @unique
+  userId         String       @db.Uuid
+  workstationId  String?      @db.Uuid
+  createdAt      DateTime     @default(now()) @db.Timestamptz(3)
+  lastActivityAt DateTime     @default(now()) @db.Timestamptz(3)
+  expiresAt      DateTime     @db.Timestamptz(3)
+  endedAt        DateTime?    @db.Timestamptz(3)
+  endReason      String? // SIGN_OUT, PASSWORD_CHANGED, PASSWORD_RESET, USER_DEACTIVATED
+  user           User         @relation(fields: [userId], references: [id])
+  workstation    Workstation? @relation(fields: [workstationId], references: [id])
+
+  @@index([userId, endedAt])
 }
 
 /// Append-only. Raw SQL: trigger blocks UPDATE and DELETE.

@@ -1,14 +1,32 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
+import { ApprovalsModule } from './approvals/approvals.module.js';
+import { AuthModule } from './auth/auth.module.js';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.js';
+import { ClockModule } from './common/clock.js';
 import { ZodValidationPipe } from './common/zod-validation.pipe.js';
 import { AppConfigModule } from './config.service.js';
 import { loadConfig } from './config.js';
+import { DashboardModule } from './dashboard/dashboard.module.js';
 import { HealthModule } from './health/health.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { SettingsModule } from './settings/settings.module.js';
+import { UsersModule } from './users/users.module.js';
 
 const config = loadConfig();
+
+/** Never log secrets, even if a future change starts logging request bodies. */
+export const REDACTED_PATHS = [
+  'req.headers.authorization',
+  'req.headers.cookie',
+  'res.headers["set-cookie"]',
+  'req.body.password',
+  'req.body.currentPassword',
+  'req.body.newPassword',
+  'req.body.temporaryPassword',
+  'req.body.pin',
+];
 
 @Module({
   imports: [
@@ -20,12 +38,18 @@ const config = loadConfig();
           config.NODE_ENV === 'development'
             ? { target: 'pino-pretty', options: { singleLine: true } }
             : undefined,
-        redact: ['req.headers.authorization', 'req.headers.cookie'],
+        redact: { paths: REDACTED_PATHS, remove: true },
       },
     }),
     AppConfigModule,
+    ClockModule,
     PrismaModule,
+    AuthModule,
     HealthModule,
+    UsersModule,
+    SettingsModule,
+    ApprovalsModule,
+    DashboardModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

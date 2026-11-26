@@ -79,8 +79,57 @@ run on a real installation (`NODE_ENV=production`).
 | Ayesha K. (Cashier) | `ayesha` | `ayesha123` | —            | 10%            |
 | Bilal R. (Cashier)  | `bilal`  | `bilal123`  | —            | 10%            |
 
-Sign-in arrives in Phase 03. These sample users are not asked to change their password at first
-sign-in; real users created in the app are.
+These sample users are not asked to change their password at first sign-in; real users created in
+the app are.
+
+## Signing in
+
+- Tap your name, enter your password. Each computer is asked once "Which computer is this?" (PC-1,
+  PC-2, PC-3); the answer is shown on screen and in the activity log.
+- **5 wrong passwords lock the account.** The Owner unlocks it in Settings → Users. The Owner's own
+  account unlocks itself after 15 minutes (logged).
+- **10 minutes without use locks the screen**; the password unlocks it. The server enforces this, so
+  refreshing the page does not skip it.
+- **Every session ends at 04:00** (shop time, from Business settings), so nobody is signed out in the
+  middle of a shift.
+- New users, and users whose password the Owner reset, must choose their own password first (at least
+  8 characters, different from the old one). Changing or resetting a password signs that person out
+  on every other PC.
+- Passwords and PINs are stored only as Argon2id hashes and never written to any log.
+
+## Using it from the other shop PCs (during development)
+
+1. On the Mac, run `pnpm dev`. The screens listen on the shop network too.
+2. Find the Mac's address: System Settings → Wi-Fi (or Network) → Details → IP address, e.g.
+   `192.168.1.12`.
+3. On the other PC, open Chrome or Edge at `http://192.168.1.12:5173`. If the Mac asks whether to allow
+   incoming connections for "node", click **Allow**.
+
+How the sign-in stays safe on the shop network:
+
+- The cookie holds only a random 256-bit key; the database stores only its fingerprint (SHA-256).
+- `HttpOnly` (page scripts cannot read it) and `SameSite=Strict` (other websites cannot use it).
+- Every change must carry the app's own `X-HCF-Request` header, which other websites cannot send.
+- **`Secure`** is decided by one setting, `COOKIE_SECURE` in `.env`: `always` in production (HTTPS
+  only), `https-only` during development so sign-in can be tried over plain `http://` on the shop
+  network. Plain HTTP is not encrypted — fine for testing, not for the shop.
+
+### HTTPS on the shop network (to decide in Phase 11 — nothing built yet)
+
+The goal is that the other PCs need **nothing installed**:
+
+1. **Recommended: a real certificate for a shop name** (e.g. `pos.<shop-domain>.ca`). The name points
+   to the main PC's address on the shop network, and a free Let's Encrypt certificate is obtained
+   with the domain's DNS (the "DNS challenge" — the main PC never has to be reachable from the
+   internet). Every browser trusts it with nothing installed on the PCs. Needs a domain (about $15 a
+   year) and internet every few weeks for automatic renewal; the shop keeps working offline in
+   between.
+2. **A private shop certificate** (own certificate authority). No domain or internet needed, but a
+   one-time "trust this certificate" step on each PC.
+3. **Plain HTTP** on the shop network. Nothing to install, but passwords would travel unencrypted on
+   the shop Wi-Fi. Not recommended.
+
+On the main PC itself, `http://localhost` is treated by browsers as a secure address.
 
 ## Sample data
 
