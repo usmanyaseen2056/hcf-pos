@@ -44,30 +44,19 @@ jobs:
       - name: Production build
         run: pnpm build
 
-  # API and database tests need PostgreSQL. GitHub's service containers only run on
-  # Linux, so these run on Ubuntu. (Production uses PostgreSQL installed natively on Windows.)
+  # API and database tests on BOTH systems. PostgreSQL 16 is installed natively on the runner
+  # (no Docker), the way it runs on the shop's main PC. The tests create their own throw-away
+  # database (<name>_test) for every run.
   database-tests:
-    name: Database tests (ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: hcf
-          POSTGRES_PASSWORD: hcf_ci_password
-          POSTGRES_DB: hcf_pos
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U hcf -d hcf_pos"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
+    name: Database tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
 
     env:
-      DATABASE_URL: postgresql://hcf:hcf_ci_password@localhost:5432/hcf_pos?schema=public
       NODE_ENV: test
 
     steps:
@@ -82,8 +71,29 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Apply migrations to the CI database
-        run: pnpm --filter @hcf/api exec prisma migrate deploy
+      - name: Install PostgreSQL 16 (native, no Docker)
+        id: postgres
+        uses: ikalnytskyi/action-setup-postgres@v7
+        with:
+          username: hcf
+          password: hcf_ci_password
+          database: hcf_pos
+          port: 5432
+          postgres-version: '16'
 
-      - name: All tests (unit + API + database)
+      - name: Apply migrations
+        run: pnpm --filter @hcf/api exec prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
+
+      - name: Seed (base + demo) twice — must succeed and add nothing the second time
+        run: |
+          pnpm db:seed
+          pnpm db:seed
+        env:
+          DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
+
+      - name: All tests (unit + API + database rules + document numbers)
         run: pnpm test
+        env:
+          DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}

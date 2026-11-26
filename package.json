@@ -14,6 +14,7 @@
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @hcf/api db:migrate",
     "db:seed": "pnpm --filter @hcf/api db:seed",
+    "db:seed:base": "pnpm --filter @hcf/api db:seed:base",
     "db:reset": "pnpm --filter @hcf/api db:reset",
     "dev": "pnpm --filter @hcf/core build && concurrently -k -n api,web -c yellow,cyan \"pnpm --filter @hcf/api dev\" \"pnpm --filter @hcf/web dev\"",
     "build": "pnpm -r --workspace-concurrency=1 build",

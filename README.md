@@ -4,8 +4,8 @@ Point-of-sale and business system for **Home Comfort Furniture**, a furniture sh
 Alberta. It handles sales and invoices (with 5% GST), payments, customers, inventory in the Showroom
 and Warehouse, furniture sets, purchases, deliveries, returns, expenses and reports.
 
-It runs on one server in the shop (a mini PC). The three shop computers open it in Chrome or Edge.
-Daily work never needs the internet.
+It runs on the shop's own Windows 11 PCs: one of them (the "main PC") runs the app and database in
+the background; the others open it in Chrome or Edge. Daily work never needs the internet.
 
 The full requirements are in [docs/srs.md](docs/srs.md). The build is done in phases; see
 [docs/prompts/](docs/prompts/) and [docs/CHANGELOG.md](docs/CHANGELOG.md).
@@ -50,21 +50,63 @@ Stop the app with **Ctrl + C**. Stop the database with `pnpm db:down` (your data
 
 ## All commands
 
-| Command           | What it does                                                        |
-| ----------------- | ------------------------------------------------------------------- |
-| `pnpm install`    | Install everything (once, and after pulling new code)               |
-| `pnpm db:up`      | Start PostgreSQL in Docker                                          |
-| `pnpm db:down`    | Stop PostgreSQL (data is kept)                                      |
-| `pnpm db:migrate` | Apply database changes                                              |
-| `pnpm db:seed`    | Load sample data                                                    |
-| `pnpm db:reset`   | **Erase the local database** and rebuild it with sample data        |
-| `pnpm dev`        | Start the API (port 3000) and the screens (http://localhost:5173)   |
-| `pnpm build`      | Build everything for production                                     |
-| `pnpm test`       | All unit and API tests (the database must be running)               |
-| `pnpm test:unit`  | Only the tests that need no database                                |
-| `pnpm test:e2e`   | Browser tests (first time: `pnpm exec playwright install chromium`) |
-| `pnpm lint`       | Check code style                                                    |
-| `pnpm typecheck`  | Check TypeScript types                                              |
+| Command             | What it does                                                        |
+| ------------------- | ------------------------------------------------------------------- |
+| `pnpm install`      | Install everything (once, and after pulling new code)               |
+| `pnpm db:up`        | Start PostgreSQL in Docker                                          |
+| `pnpm db:down`      | Stop PostgreSQL (data is kept)                                      |
+| `pnpm db:migrate`   | Apply database changes                                              |
+| `pnpm db:seed`      | Load sample data (base + demo; safe to run again)                   |
+| `pnpm db:seed:base` | Load only the base data (no test users) — what a real install uses  |
+| `pnpm db:reset`     | **Erase the local database** and rebuild it with sample data        |
+| `pnpm dev`          | Start the API (port 3000) and the screens (http://localhost:5173)   |
+| `pnpm build`        | Build everything for production                                     |
+| `pnpm test`         | All tests; API tests use their own test database (Docker must run)  |
+| `pnpm test:unit`    | Only the tests that need no database                                |
+| `pnpm test:e2e`     | Browser tests (first time: `pnpm exec playwright install chromium`) |
+| `pnpm lint`         | Check code style                                                    |
+| `pnpm typecheck`    | Check TypeScript types                                              |
+
+## Test logins (sample data, local testing only)
+
+`pnpm db:seed` creates these users. **They exist only in the demo data**: the demo seed refuses to
+run on a real installation (`NODE_ENV=production`).
+
+| Who                 | Username | Password    | Approval PIN | Discount limit |
+| ------------------- | -------- | ----------- | ------------ | -------------- |
+| Owner               | `owner`  | `owner123`  | 1234         | 100%           |
+| Maria S. (Manager)  | `maria`  | `maria123`  | 2468         | 100%           |
+| Ayesha K. (Cashier) | `ayesha` | `ayesha123` | —            | 10%            |
+| Bilal R. (Cashier)  | `bilal`  | `bilal123`  | —            | 10%            |
+
+Sign-in arrives in Phase 03. These sample users are not asked to change their password at first
+sign-in; real users created in the app are.
+
+## Sample data
+
+- **Base** (every installation): roles and permissions, GST 5% from 2026-01-01, tax categories,
+  expense categories, Showroom and Warehouse, document counters. Running it again never changes
+  anything that already exists — it never resets a document number.
+- **Demo** (local testing only): business details with `[placeholders]`, PC-1 to PC-3, the users
+  above, suppliers `[Supplier A/B/C]`, delivery people, categories, 8 products from the mock-ups
+  (Modern Sofa Set in 3 colours, Ria Dining Collection, Milano, Oslo, Gold Pedestal, Aria, Nordic,
+  Luna — 22 SKUs with Showroom/Warehouse stock), and customers Sarah Thompson, Priya Sharma, Daniel
+  Okafor, Mark Lee and Walk-in customer. Document numbers start at invoice **184**, E-17, Q-41,
+  CN-12, R-312, DN-71, PO-31.
+
+To look at the data: `pnpm --filter api prisma studio`, then open the address it prints
+(e.g. http://localhost:51212).
+
+## Database rules
+
+The database refuses bad data on its own, even if the app is bypassed (see
+[docs/database-rules.md](docs/database-rules.md)): stock can never go negative, issued invoices
+cannot be changed, money and stock records cannot be deleted, payments cannot be allocated beyond
+their amount, store credit never goes below zero, and invoice numbers are taken with a lock so two
+PCs never get the same number. Every rule has a test.
+
+**Tests use their own database.** `pnpm test` creates `hcf_pos_test` from scratch every time, so your
+sample data in `hcf_pos` is never touched by tests.
 
 ## Money rules (`packages/core`)
 
@@ -97,12 +139,19 @@ Calgary time.
 
 Development happens on a Mac; the shop runs on **Windows**.
 
-- **Shop server:** a dedicated Windows 10 or 11 mini PC on a UPS. PostgreSQL 16 is installed
-  natively as a Windows service. The API — which also serves the built screens — runs as a Windows
-  service that starts when the PC boots. **No Docker in production.** Installation steps come in
-  Phase 11.
-- **Shop PCs:** the three Windows PCs just open the app in Chrome or Edge on the shop network.
-  Nothing is installed on them and no data is stored on them.
+- **The shop's PCs:** the client's existing **Windows 11 (Home or Pro)** PCs — 1, 2 or 3, as they
+  choose. **No dedicated server, no UPS, no external drive.**
+- **Main PC:** the front-counter PC that staff switch on first (not necessarily the Owner's).
+  PostgreSQL 16 and the app (which also serves the screens) are installed on it as background
+  Windows services that start at boot. **No Docker in production.** With one PC, everything runs on
+  it. Installation steps come in Phase 11.
+- **Other PCs** (including the Owner's): only Chrome or Edge — nothing installed, no data stored.
+  They can sell and see whatever their permissions allow.
+- **The client's Windows is left alone:** no new Windows users, no password or power-setting changes.
+  While the app runs during business hours it keeps the main PC awake through the Windows API only.
+- **Backups:** a folder on the main PC plus the encrypted cloud copy (USB drive optional). The
+  database password and data folder are not readable by a normal Windows user. If PostgreSQL stops
+  or a nightly backup is missed, the Owner dashboard shows an alert (Phases 09/10).
 - **Docker** (`docker-compose.yml`) is only for the development Mac.
 - **Rules for code and scripts** (CLAUDE.md rule 16):
   - `package.json` scripts must run in both the Mac terminal and Windows: no `rm -rf`, `export`,
@@ -120,4 +169,6 @@ Every push runs the checks in [.github/workflows/ci.yml](.github/workflows/ci.ym
 
 - **Checks (ubuntu-latest)** and **Checks (windows-latest)**: Prisma validate and generate, lint,
   typecheck, unit tests and a production build.
-- **Database tests (ubuntu-latest)**: PostgreSQL 16, migrations, then all unit and API tests.
+- **Database tests (ubuntu-latest)** and **Database tests (windows-latest)**: PostgreSQL 16
+  installed natively (no Docker), migrations, the seed run twice, then all tests including the
+  database rules and document numbers.

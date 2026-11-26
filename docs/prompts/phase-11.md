@@ -5,18 +5,23 @@ Follow `CLAUDE.md`. Do only this phase; ask if anything is unclear.
 Read `docs/srs.md` sections 13, 15, 22, 24.
 
 ## Build
-- Windows installer for the server mini PC (PowerShell script, run as Administrator): installs PostgreSQL 16 as a Windows service, installs the app (API + built web) as a Windows service that starts at boot and restarts on failure, opens the LAN port in Windows Firewall, creates an HTTPS certificate for the shop network and installs it as trusted on the three Windows PCs (a small helper script for each PC), log rotation, health check, and notes for the UPS software to shut Windows down safely. Must work on Windows 10 and 11. An upgrade script that backs up first, then updates the app.
-- Step-by-step install guide for the owner (with screenshot placeholders): prepare the Windows mini PC (updates, fixed IP, never sleep), run the installer, add the three Windows PCs (shortcut on desktop, trusted certificate), set up printers, first-run wizard (business details, users, GST number).
+- Target: the client's **existing Windows 11 PCs (Home or Pro)**, 1, 2 or 3 as they choose. **No dedicated server, no UPS, no external drive.** One PC is the **main PC** (the front-counter PC staff switch on first, not necessarily the Owner's); with one PC, everything runs on it.
+- Windows installer for the **main PC** (PowerShell script, run as Administrator): installs PostgreSQL 16 as a background Windows service and the app (API + built web) as a background Windows service; both start at boot and restart on failure. Opens the LAN port in Windows Firewall, creates an HTTPS certificate for the shop network and installs it as trusted on the other PCs (a small helper script for each PC), log rotation, health check. Runs the **base** seed only (roles, permissions, tax, locations, counters) and asks for the client's starting invoice number; never the demo seed. An upgrade script that backs up first, then updates the app.
+- **Do not change the client's Windows user accounts or settings**: no new Windows users, no password changes, no power-setting changes. While the app runs during business hours it keeps the main PC awake through the Windows API only (e.g. `SetThreadExecutionState`), never by changing power plans.
+- **Security on the main PC**: the database password and the PostgreSQL data folder are not readable by a normal Windows user (service accounts + folder permissions).
+- **Other PCs** (including the Owner's): nothing installed except the trusted certificate and a desktop shortcut; they use Chrome/Edge and can sell and see whatever their permissions allow.
+- Step-by-step install guide for the owner (with screenshot placeholders): choose the main PC, run Windows Update, give it a fixed IP on the router, run the installer, add the other PCs (shortcut on desktop, trusted certificate), set up printers, first-run wizard (business details, starting invoice number, users, GST number).
 - Performance test with 10,000 SKUs and 50,000 customers meets section 15.
 - Playwright end-to-end suite covering every acceptance criterion in section 24.
 - Security review: permissions on every endpoint, rate limits on sign-in, dependency audit, no secrets in the repo.
 - Data migration script from the owner's Excel files.
 
 ## Owner's test checklist
-1. Fresh install on the Windows mini PC following the guide; restart the PC and the app comes back by itself.
-2. Three PCs sell at the same time; invoice numbers stay in order.
-3. Printer prints Letter invoices from all three PCs.
-4. All acceptance tests pass in the final report.
+1. Fresh install on the main PC (Windows 11) following the guide; restart the PC and the app comes back by itself.
+2. All the shop's PCs sell at the same time; invoice numbers stay in order.
+3. Printer prints Letter invoices from every PC.
+4. A normal Windows user on the main PC cannot open the database password file or the data folder.
+5. All acceptance tests pass in the final report.
 
 ## Before you finish
 - `pnpm lint`, `pnpm typecheck`, `pnpm test` all pass. Paste the test summary.

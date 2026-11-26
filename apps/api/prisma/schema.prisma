@@ -489,6 +489,8 @@ model Product {
 
   @@index([categoryId])
   @@index([name])
+  /// Fast POS search (pg_trgm).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "Product_name_trgm_idx")
   mainImage Asset? @relation("Product_mainImageId", fields: [mainImageId], references: [id])
   estimateLines EstimateLine[] @relation("EstimateLine_productId")
 }
@@ -547,6 +549,8 @@ model Sku {
 
   @@unique([variantId, pieceId])
   @@index([productId])
+  /// Fast POS search (pg_trgm).
+  @@index([code(ops: raw("gin_trgm_ops"))], type: Gin, map: "Sku_code_trgm_idx")
   transferLines StockTransferLine[] @relation("StockTransferLine_skuId")
   adjustmentLines StockAdjustmentLine[] @relation("StockAdjustmentLine_skuId")
   countLines StockCountLine[] @relation("StockCountLine_skuId")
@@ -755,6 +759,8 @@ model Customer {
   @@index([phone])
   @@index([email])
   @@index([lastName, firstName])
+  /// Fast POS search (pg_trgm). Extension and lower(email) index live in the constraints migration.
+  @@index([firstName(ops: raw("gin_trgm_ops")), lastName(ops: raw("gin_trgm_ops")), phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "Customer_search_trgm_idx")
   mergedInto Customer? @relation("Customer_mergedIntoId", fields: [mergedIntoId], references: [id])
   mergedFrom Customer[] @relation("Customer_mergedIntoId")
 }

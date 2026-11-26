@@ -1,0 +1,131 @@
+/**
+ * BASE seed — reference data every installation needs. Safe in production.
+ * Roles, permissions, tax rates, tax categories, expense categories, locations, document counters.
+ *
+ * Idempotent: it only adds what is missing. It never overwrites a row that already exists, so it
+ * never resets a document counter or undoes a change the Owner made in Settings.
+ */
+import type { PrismaClient } from '../generated/prisma/client.js';
+import type { CounterKey } from '../generated/prisma/enums.js';
+import type { Tx } from '../db/transaction.js';
+
+/** Permission codes enforced by the API (SRS 2.2). */
+export const PERMISSIONS = {
+  SALE_CREATE: 'Sell, make estimates and quotations, take payments',
+  CUSTOMER_MANAGE: 'Add and edit customers',
+  SET_PIECE_REMOVE: 'Remove a piece from a set at the POS (within the profit floor)',
+  DISCOUNT_WITHIN_LIMIT: "Give discounts within the person's own limit",
+  APPROVE_DISCOUNT: 'Approve discounts above a limit or below the profit floor (PIN)',
+  RETURNS: 'Returns, refunds, exchanges and cancellations',
+  SEE_COST_PROFIT: 'See purchase cost and profit',
+  EXPENSE_ADD: 'Add expenses',
+  DELIVERY_MANAGE: 'Schedule deliveries and mark them done',
+  STOCK_MANAGE: 'Stock adjustments, transfers and counts',
+  PURCHASING: 'Purchase orders, goods receipts and supplier payments',
+  SETTINGS_MANAGE: 'Settings, users, permissions and tax',
+  REPORTS_ALL: 'All reports',
+  REPORTS_OWN: 'Reports of own sales',
+} as const;
+
+export type PermissionCode = keyof typeof PERMISSIONS;
+
+/** Default role templates (SRS 2.2). "If granted" items are added per person by the Owner. */
+export const ROLE_TEMPLATES: Record<'Owner' | 'Manager' | 'Cashier', PermissionCode[]> = {
+  Owner: Object.keys(PERMISSIONS) as PermissionCode[],
+  Manager: [
+    'SALE_CREATE',
+    'CUSTOMER_MANAGE',
+    'SET_PIECE_REMOVE',
+    'DISCOUNT_WITHIN_LIMIT',
+    'EXPENSE_ADD',
+    'DELIVERY_MANAGE',
+    'REPORTS_OWN',
+  ],
+  Cashier: [
+    'SALE_CREATE',
+    'CUSTOMER_MANAGE',
+    'SET_PIECE_REMOVE',
+    'DISCOUNT_WITHIN_LIMIT',
+    'DELIVERY_MANAGE',
+    'REPORTS_OWN',
+  ],
+};
+
+const COUNTER_PREFIXES: Record<CounterKey, string> = {
+  INVOICE: '',
+  ESTIMATE: 'E-',
+  QUOTATION: 'Q-',
+  CREDIT_NOTE: 'CN-',
+  RECEIPT: 'R-',
+  DELIVERY_NOTE: 'DN-',
+  PURCHASE_ORDER: 'PO-',
+  GOODS_RECEIPT: 'GR-',
+  SUPPLIER_RETURN: 'SR-',
+  STOCK_TRANSFER: 'TR-',
+};
+
+export interface BaseSeedOptions {
+  /** First number for each counter that does not exist yet (default 1). Existing counters are never changed. */
+  counterStarts?: Partial<Record<CounterKey, number>>;
+}
+
+export async function seedBase(prisma: PrismaClient, options: BaseSeedOptions = {}): Promise<void> {
+  await prisma.$transaction((tx) => seedBaseInTx(tx, options), { timeout: 60_000 });
+}
+
+async function seedBaseInTx(tx: Tx, options: BaseSeedOptions): Promise<void> {
+  // Permissions and role templates.
+  for (const [code, description] of Object.entries(PERMISSIONS)) {
+    await tx.permission.upsert({ where: { code }, update: {}, create: { code, description } });
+  }
+  for (const [name, codes] of Object.entries(ROLE_TEMPLATES)) {
+    const role = await tx.role.upsert({ where: { name }, update: {}, create: { name } });
+    for (const permissionCode of codes) {
+      await tx.rolePermission.upsert({
+        where: { roleId_permissionCode: { roleId: role.id, permissionCode } },
+        update: {},
+        create: { roleId: role.id, permissionCode },
+      });
+    }
+  }
+
+  // GST 5% from 2026-01-01 (effective-dated; old documents keep their snapshot).
+  await tx.taxRate.upsert({
+    where: { code_effectiveFrom: { code: 'GST', effectiveFrom: new Date('2026-01-01T00:00:00Z') } },
+    update: {},
+    create: { code: 'GST', ratePct: '5.0000', effectiveFrom: new Date('2026-01-01T00:00:00Z') },
+  });
+
+  for (const [name, isTaxable] of [
+    ['Taxable (GST)', true],
+    ['Exempt', false],
+  ] as const) {
+    await tx.taxCategory.upsert({ where: { name }, update: {}, create: { name, isTaxable } });
+  }
+
+  for (const [name, isSystem] of [
+    ['Store purchase', false],
+    ['Delivery payment', true], // created automatically when a delivery is done; cannot be removed
+    ['Fuel', false],
+    ['Repairs & maintenance', false],
+    ['Other', false],
+  ] as const) {
+    await tx.expenseCategory.upsert({ where: { name }, update: {}, create: { name, isSystem } });
+  }
+
+  for (const name of ['Showroom', 'Warehouse']) {
+    await tx.location.upsert({ where: { name }, update: {}, create: { name } });
+  }
+
+  // Document counters: created once; never reset (numbers are never reused or skipped).
+  for (const [key, prefix] of Object.entries(COUNTER_PREFIXES) as [CounterKey, string][]) {
+    const start = options.counterStarts?.[key] ?? 1;
+    if (!Number.isInteger(start) || start < 1)
+      throw new Error(`Invalid start number for ${key}: ${start}`);
+    await tx.documentCounter.upsert({
+      where: { key },
+      update: {},
+      create: { key, prefix, nextNumber: start },
+    });
+  }
+}

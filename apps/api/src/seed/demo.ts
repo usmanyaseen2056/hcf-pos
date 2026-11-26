@@ -1,0 +1,241 @@
+/**
+ * DEMO seed — sample products, stock, customers and users with TEST passwords.
+ * For local testing only: it refuses to run when NODE_ENV=production.
+ *
+ * Idempotent: it only adds what is missing. Opening stock is added once per SKU and location,
+ * always together with its StockMovement (CLAUDE.md rule 8), so running it again never doubles stock.
+ */
+import { hash } from '@node-rs/argon2';
+import type { PrismaClient } from '../generated/prisma/client.js';
+import type { Tx } from '../db/transaction.js';
+import {
+  DEMO_BUSINESS,
+  DEMO_CATEGORIES,
+  DEMO_CUSTOMERS,
+  DEMO_DELIVERY_PEOPLE,
+  DEMO_PRODUCTS,
+  DEMO_SUPPLIERS,
+  DEMO_USERS,
+  DEMO_WORKSTATIONS,
+  type DemoProduct,
+} from './demo-data.js';
+
+export class DemoSeedRefusedError extends Error {
+  constructor() {
+    super('The demo seed (test users and passwords) never runs when NODE_ENV=production.');
+    this.name = 'DemoSeedRefusedError';
+  }
+}
+
+export async function seedDemo(
+  prisma: PrismaClient,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  if (env.NODE_ENV === 'production') throw new DemoSeedRefusedError();
+
+  // Hash outside the transaction (Argon2id is deliberately slow).
+  const hashed = await Promise.all(
+    DEMO_USERS.map(async (u) => ({
+      ...u,
+      passwordHash: await hash(u.password),
+      pinHash: u.pin ? await hash(u.pin) : null,
+    })),
+  );
+
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.businessSettings.upsert({
+        where: { id: 1 },
+        update: {},
+        create: { id: 1, ...DEMO_BUSINESS },
+      });
+      for (const name of DEMO_WORKSTATIONS) {
+        await tx.workstation.upsert({ where: { name }, update: {}, create: { name } });
+      }
+
+      // Users (seeded test users skip the first-sign-in password change; real users do not).
+      let ownerId = '';
+      for (const u of hashed) {
+        const role = await tx.role.findUniqueOrThrow({ where: { name: u.role } });
+        const user = await tx.user.upsert({
+          where: { username: u.username },
+          update: {},
+          create: {
+            username: u.username,
+            fullName: u.fullName,
+            roleId: role.id,
+            passwordHash: u.passwordHash,
+            pinHash: u.pinHash,
+            discountLimitPct: u.discountLimitPct,
+            canAccessRemote: u.canAccessRemote ?? false,
+            mustChangePassword: false,
+          },
+        });
+        if (u.role === 'Owner') ownerId = user.id;
+        for (const permissionCode of u.grants ?? []) {
+          await tx.userPermission.upsert({
+            where: { userId_permissionCode: { userId: user.id, permissionCode } },
+            update: {},
+            create: { userId: user.id, permissionCode, granted: true },
+          });
+        }
+      }
+
+      for (const person of DEMO_DELIVERY_PEOPLE) {
+        const existing = await tx.deliveryPerson.findFirst({ where: { name: person.name } });
+        if (!existing) await tx.deliveryPerson.create({ data: person });
+      }
+      for (const supplier of DEMO_SUPPLIERS) {
+        await tx.supplier.upsert({ where: { name: supplier.name }, update: {}, create: supplier });
+      }
+      for (const category of DEMO_CATEGORIES) {
+        const row = await tx.category.upsert({
+          where: { name: category.name },
+          update: {},
+          create: { name: category.name },
+        });
+        for (const [sortOrder, attr] of category.attributes.entries()) {
+          await tx.categoryAttribute.upsert({
+            where: { categoryId_name: { categoryId: row.id, name: attr.name } },
+            update: {},
+            create: {
+              categoryId: row.id,
+              sortOrder,
+              name: attr.name,
+              type: attr.type,
+              unit: attr.unit ?? null,
+              options: attr.options ?? [],
+            },
+          });
+        }
+      }
+
+      for (const product of DEMO_PRODUCTS) await seedProduct(tx, product, ownerId);
+
+      for (const c of DEMO_CUSTOMERS) {
+        const existing = await tx.customer.findFirst({
+          where: { firstName: c.firstName, lastName: c.lastName },
+        });
+        if (existing) continue;
+        await tx.customer.create({
+          data: {
+            firstName: c.firstName,
+            lastName: c.lastName,
+            phone: c.phone,
+            type: c.type,
+            creditLimit: 'creditLimit' in c ? c.creditLimit : null,
+            ...('since' in c ? { createdAt: new Date(`${c.since}T16:00:00Z`) } : {}),
+          },
+        });
+      }
+    },
+    { timeout: 120_000 },
+  );
+}
+
+async function seedProduct(tx: Tx, p: DemoProduct, ownerId: string): Promise<void> {
+  const category = await tx.category.findUniqueOrThrow({ where: { name: p.category } });
+  const supplier = await tx.supplier.findUniqueOrThrow({ where: { name: p.supplier } });
+  const taxCategory = await tx.taxCategory.findUniqueOrThrow({ where: { name: 'Taxable (GST)' } });
+
+  const product =
+    (await tx.product.findFirst({ where: { name: p.name, categoryId: category.id } })) ??
+    (await tx.product.create({
+      data: {
+        name: p.name,
+        categoryId: category.id,
+        supplierId: supplier.id,
+        taxCategoryId: taxCategory.id,
+        description: p.description ?? null,
+        sellAs: p.sellAs,
+        attributes: p.attributes ?? {},
+        allowPieceRemoval: p.allowPieceRemoval ?? false,
+      },
+    }));
+
+  const pieceIds = new Map<string, string>();
+  for (const [sortOrder, piece] of p.pieces.entries()) {
+    const row = await tx.piece.upsert({
+      where: { productId_name: { productId: product.id, name: piece.name } },
+      update: {},
+      create: {
+        productId: product.id,
+        name: piece.name,
+        dimensions: piece.dimensions ?? null,
+        sortOrder,
+      },
+    });
+    pieceIds.set(piece.name, row.id);
+  }
+
+  for (const [sortOrder, size] of (p.setSizes ?? []).entries()) {
+    const row = await tx.setSize.upsert({
+      where: { productId_name: { productId: product.id, name: size.name } },
+      update: {},
+      create: { productId: product.id, name: size.name, price: size.price, sortOrder },
+    });
+    for (const component of size.components) {
+      const pieceId = pieceIds.get(component.piece) as string;
+      await tx.setSizeComponent.upsert({
+        where: { setSizeId_pieceId: { setSizeId: row.id, pieceId } },
+        update: {},
+        create: { setSizeId: row.id, pieceId, quantity: component.quantity },
+      });
+    }
+  }
+
+  const locations = new Map((await tx.location.findMany()).map((l) => [l.name, l.id] as const));
+  for (const s of p.skus) {
+    const variant = await tx.variant.upsert({
+      where: { productId_name: { productId: product.id, name: s.variant } },
+      update: {},
+      create: { productId: product.id, name: s.variant },
+    });
+    const sku = await tx.sku.upsert({
+      where: { code: s.code },
+      update: {},
+      create: {
+        code: s.code,
+        productId: product.id,
+        variantId: variant.id,
+        pieceId: pieceIds.get(s.piece) as string,
+        price: s.price,
+        avgCost: s.cost,
+        lowStockLevel: s.lowStockLevel,
+      },
+    });
+
+    const opening = [
+      { location: 'Showroom', onHand: s.stock.showroom, damaged: s.stock.damagedShowroom ?? 0 },
+      { location: 'Warehouse', onHand: s.stock.warehouse, damaged: 0 },
+    ];
+    for (const o of opening) {
+      const locationId = locations.get(o.location) as string;
+      const exists = await tx.stockLevel.findUnique({
+        where: { skuId_locationId: { skuId: sku.id, locationId } },
+      });
+      if (exists) continue; // opening stock is added only once
+      await tx.stockLevel.create({
+        data: { skuId: sku.id, locationId, onHand: o.onHand, damaged: o.damaged },
+      });
+      const movement = {
+        skuId: sku.id,
+        locationId,
+        reason: 'OPENING' as const,
+        unitCost: s.cost,
+        sourceType: 'OPENING',
+        sourceId: sku.id,
+        userId: ownerId,
+        note: 'Opening stock (demo data)',
+      };
+      if (o.onHand > 0)
+        await tx.stockMovement.create({
+          data: { ...movement, status: 'SELLABLE', qtyChange: o.onHand },
+        });
+      if (o.damaged > 0)
+        await tx.stockMovement.create({
+          data: { ...movement, status: 'DAMAGED', qtyChange: o.damaged },
+        });
+    }
+  }
+}

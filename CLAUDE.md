@@ -29,7 +29,9 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 - Tests: Vitest (unit, core + api services), Supertest (API), Playwright (main flows in the browser).
 - PDFs: HTML templates rendered by headless Chromium (Playwright) on the server. US Letter.
 - Local dev: Docker Desktop (PostgreSQL in `docker-compose.yml`). The developer machine is a **Mac**.
-- Production: a dedicated **Windows mini PC** (Windows 10 or 11 — support both) on a UPS is the shop server. PostgreSQL 16 is installed natively as a Windows service; the API (which also serves the built web app) runs as a Windows service that starts at boot. **No Docker in production.** Three Windows PCs open the app in Chrome/Edge on the shop network.
+- Production: the client's **existing Windows 11 PCs (Home or Pro)** — 1, 2 or 3, as they choose. **No dedicated server, no UPS, no external drive.** One is the **main PC**: the front-counter PC staff switch on first (not necessarily the Owner's). PostgreSQL 16 and the API (which also serves the built web app) are installed on it as background Windows services that start at boot. **No Docker in production.** The other PCs (including the Owner's) only use Chrome/Edge and can sell and see whatever their permissions allow. With one PC, everything runs on it.
+- Never change the client's Windows user accounts or settings: no new Windows users, no password or power-setting changes. While the app runs during business hours it keeps the main PC awake through the Windows API only.
+- Backups go to a folder on the main PC plus the encrypted cloud copy (USB drive optional). The database password and data folder must not be readable by a normal Windows user. If PostgreSQL stops or a nightly backup is missed, the Owner dashboard shows an alert (Phase 09/10).
 - Docker is only for local development on the Mac.
 
 ## Non-negotiable rules

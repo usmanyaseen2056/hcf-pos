@@ -1,5 +1,33 @@
 # Changelog
 
+## Phase 02 — Database rules and sample data (2026-11-26)
+
+- **Client decision — Windows 11, no server:** the shop's existing **Windows 11 (Home or Pro)** PCs,
+  1–3 as the client chooses. No dedicated server, UPS or external drive. The front-counter **main PC**
+  runs PostgreSQL 16 and the app as background Windows services; other PCs use Chrome/Edge only.
+  The client's Windows accounts and settings are never changed; the app keeps the main PC awake via the
+  Windows API only. Backups to a folder on the main PC + encrypted cloud (USB optional); database
+  password and data folder not readable by normal Windows users; Owner alert if PostgreSQL stops or a
+  backup is missed. Updated `CLAUDE.md`, `README.md`, `docs/srs.md` (revision 1.2a),
+  `docs/prompts/phase-10.md` and `phase-11.md`. Windows 10 is no longer supported.
+- Migration `constraints_and_triggers`: every CHECK constraint, trigger and index in
+  `docs/database-rules.md` — append-only ActivityLog/StockMovement, no deletes (or TRUNCATE) on 14
+  money/stock tables, frozen issued invoices, payment-allocation limits and non-negative store credit
+  (both lock their rows first, so two cashiers at once cannot slip past), `pg_trgm` search indexes.
+- `schema.prisma`: the three trigram (GIN) search indexes are declared in the schema so Prisma knows
+  them; checked that Prisma sees no drift from the partial and expression indexes.
+- API `db` layer: `runInTransaction()` (SERIALIZABLE, retries collisions up to 3 times) and
+  `nextNumber(key)` (locked counter in the caller's transaction).
+- Tests use their own database (`<name>_test`), dropped and recreated on every run. One test per
+  database rule (raw SQL, API bypassed); vectors **12.1** and **12.2** are now real tests with
+  parallel connections (184 and 185; three at once → 186–188; a failed sale does not use its
+  number); race tests for allocations and store credit.
+- Seed split into **base** (safe in production; `pnpm db:seed:base`, optional
+  `--invoice-start=N`) and **demo** (refuses to run when `NODE_ENV=production`). Both idempotent;
+  opening stock always written with its stock movement. Test logins in `README.md`.
+- GitHub Actions: database tests on **ubuntu-latest and windows-latest** with PostgreSQL 16 installed
+  natively (no Docker); the seed runs twice on both.
+
 ## Phase 01 — Money rules package (2026-11-25)
 
 - `packages/core`: every money and stock rule from `docs/calculations.md`, one module per section:

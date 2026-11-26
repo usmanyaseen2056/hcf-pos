@@ -1,0 +1,154 @@
+/** The seed: base is safe anywhere, demo never runs in production, and running either twice changes nothing. */
+import { setAvailableQuantity } from '@hcf/core';
+import { verify } from '@node-rs/argon2';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { createPrismaClient } from '../src/prisma/create-prisma-client.js';
+import { PERMISSIONS, ROLE_TEMPLATES, seedBase } from '../src/seed/base.js';
+import { DemoSeedRefusedError, seedDemo } from '../src/seed/demo.js';
+import { DEMO_COUNTER_STARTS, DEMO_PRODUCTS } from '../src/seed/demo-data.js';
+import { testDatabaseUrl } from './support/test-database.js';
+
+let prisma: PrismaClient;
+
+/** Only the demo products: other test files commit their own fixture rows to the same test database. */
+const demoProduct = { name: { in: DEMO_PRODUCTS.map((p) => p.name) } };
+
+async function counts() {
+  const [products, skus, movements, levels, customers, users, permissions, counters] =
+    await Promise.all([
+      prisma.product.count({ where: demoProduct }),
+      prisma.sku.count({ where: { product: demoProduct } }),
+      prisma.stockMovement.count({ where: { sku: { product: demoProduct } } }),
+      prisma.stockLevel.aggregate({
+        where: { sku: { product: demoProduct } },
+        _sum: { onHand: true, damaged: true },
+      }),
+      prisma.customer.count(),
+      prisma.user.count(),
+      prisma.permission.count(),
+      prisma.documentCounter.findMany({ orderBy: { key: 'asc' } }),
+    ]);
+  return {
+    products,
+    skus,
+    movements,
+    levels: levels._sum,
+    customers,
+    users,
+    permissions,
+    counters,
+  };
+}
+
+/** Sets available for a set size in one colour, from the seeded piece stock (calculations.md §11). */
+async function setsAvailable(product: string, setSize: string, variant: string): Promise<number> {
+  const size = await prisma.setSize.findFirstOrThrow({
+    where: { name: setSize, product: { name: product } },
+    include: { components: true },
+  });
+  const pieces = [];
+  for (const component of size.components) {
+    const sku = await prisma.sku.findFirstOrThrow({
+      where: { pieceId: component.pieceId, variant: { name: variant } },
+      include: { stockLevels: true },
+    });
+    const available = sku.stockLevels.reduce((total, level) => total + level.onHand, 0);
+    pieces.push({ available, quantity: component.quantity });
+  }
+  return setAvailableQuantity(pieces);
+}
+
+beforeAll(() => {
+  prisma = createPrismaClient(testDatabaseUrl());
+});
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+describe('seed', () => {
+  it('the demo seed refuses to run when NODE_ENV=production', async () => {
+    await expect(seedDemo(prisma, { NODE_ENV: 'production' })).rejects.toThrow(
+      DemoSeedRefusedError,
+    );
+    expect(await prisma.user.count({ where: { username: 'owner' } })).toBe(0);
+  });
+
+  it('base + demo load the sample data; running them again adds nothing', async () => {
+    await seedBase(prisma, { counterStarts: { ...DEMO_COUNTER_STARTS } });
+    await seedDemo(prisma, {});
+    const first = await counts();
+
+    await seedBase(prisma, { counterStarts: { INVOICE: 1 } });
+    await seedDemo(prisma, {});
+    expect(await counts()).toEqual(first);
+
+    expect(first.products).toBe(8);
+    expect(first.skus).toBe(22);
+    expect(first.permissions).toBe(Object.keys(PERMISSIONS).length);
+    expect(first.levels).toEqual({ onHand: 86, damaged: 2 });
+  });
+
+  it('document counters start at the demo numbers and are never reset', async () => {
+    const counters = Object.fromEntries((await counts()).counters.map((c) => [c.key, c]));
+    expect(counters.ESTIMATE?.nextNumber).toBe(17);
+    expect(counters.QUOTATION?.prefix).toBe('Q-');
+    expect(counters.CREDIT_NOTE?.nextNumber).toBe(12);
+    expect(counters.RECEIPT?.nextNumber).toBe(312);
+    expect(counters.DELIVERY_NOTE?.nextNumber).toBe(71);
+    expect(counters.PURCHASE_ORDER?.nextNumber).toBe(31);
+    expect(counters.GOODS_RECEIPT?.nextNumber).toBe(1);
+    expect(Object.keys(counters)).toHaveLength(10);
+  });
+
+  it('every opening stock level is backed by stock movements (rule 8)', async () => {
+    const mismatches = await prisma.$queryRaw<{ code: string }[]>`
+      SELECT s.code FROM "StockLevel" l JOIN "Sku" s ON s.id = l."skuId"
+      WHERE l."onHand" <> coalesce((SELECT sum(m."qtyChange") FROM "StockMovement" m
+              WHERE m."skuId" = l."skuId" AND m."locationId" = l."locationId" AND m.status = 'SELLABLE'), 0)
+         OR l.damaged <> coalesce((SELECT sum(m."qtyChange") FROM "StockMovement" m
+              WHERE m."skuId" = l."skuId" AND m."locationId" = l."locationId" AND m.status = 'DAMAGED'), 0)`;
+    expect(mismatches).toEqual([]);
+  });
+
+  it('sets available match the mock-ups and vectors 11.3 / 11.4', async () => {
+    expect(await setsAvailable('Modern Sofa Set', 'Full set', 'Grey')).toBe(5);
+    expect(await setsAvailable('Modern Sofa Set', 'Full set', 'Black')).toBe(2);
+    expect(await setsAvailable('Modern Sofa Set', 'Full set', 'Beige')).toBe(3);
+    expect(await setsAvailable('Ria Dining Collection', 'Table + 4 chairs', 'Beige')).toBe(3);
+    expect(await setsAvailable('Ria Dining Collection', 'Table + 6 chairs', 'Beige')).toBe(2);
+  });
+
+  it('test users can sign in with the README passwords; roles follow SRS 2.2', async () => {
+    const owner = await prisma.user.findUniqueOrThrow({ where: { username: 'owner' } });
+    expect(await verify(owner.passwordHash, 'owner123')).toBe(true);
+    expect(await verify(owner.pinHash as string, '1234')).toBe(true);
+    expect(owner.mustChangePassword).toBe(false);
+
+    const cashier = await prisma.role.findUniqueOrThrow({
+      where: { name: 'Cashier' },
+      include: { permissions: true },
+    });
+    const codes = cashier.permissions.map((p) => p.permissionCode);
+    expect(codes.sort()).toEqual([...ROLE_TEMPLATES.Cashier].sort());
+    expect(codes).not.toContain('SEE_COST_PROFIT');
+
+    const maria = await prisma.user.findUniqueOrThrow({
+      where: { username: 'maria' },
+      include: { permissions: true },
+    });
+    expect(maria.permissions.map((p) => p.permissionCode).sort()).toEqual(
+      ['APPROVE_DISCOUNT', 'PURCHASING', 'RETURNS', 'STOCK_MANAGE'].sort(),
+    );
+  });
+
+  it('sample customers from the mock-ups are there', async () => {
+    const sarah = await prisma.customer.findFirstOrThrow({
+      where: { firstName: 'Sarah', lastName: 'Thompson' },
+    });
+    expect(sarah.phone).toBe('(403) 555-0142');
+    const priya = await prisma.customer.findFirstOrThrow({ where: { firstName: 'Priya' } });
+    expect(priya.type).toBe('CREDIT');
+    expect(priya.creditLimit?.toFixed(2)).toBe('2000.00');
+  });
+});

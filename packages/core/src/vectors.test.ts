@@ -474,15 +474,7 @@ describe('§11 availability', () => {
 });
 
 // §12 Document numbers ──────────────────────────────────────────────────────
-
-describe('§12 document numbers (need the real database)', () => {
-  it.todo(
-    '12.1 counter at 184, two invoices at the same time → 184 and 185, no duplicate, no gap — tested in Phase 02',
-  );
-  it.todo(
-    '12.2 invoice transaction fails after taking a number → number is not used — tested in Phase 02',
-  );
-});
+// 12.1 and 12.2 need the real database: they are in apps/api/test/document-numbers.test.ts.
 
 // §13 Customer balance ──────────────────────────────────────────────────────
 

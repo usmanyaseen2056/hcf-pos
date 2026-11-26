@@ -12,7 +12,7 @@
 | Business address   | 4504 1 St SE, Calgary, Alberta, Canada                                                                                       |
 | System type        | Furniture showroom POS, inventory, expenses and business management                                                          |
 | Users              | 1 Owner, 1 Manager, 2 Cashiers (delivery people are listed but do not sign in)                                               |
-| Computers          | 3 Windows workstations + 1 dedicated server mini PC on a UPS                                                                 |
+| Computers          | 1–3 of the shop's existing Windows 11 PCs (Home or Pro); one is the main PC that runs the app and database. No dedicated server, UPS or external drive. |
 | How it runs        | On the shop's local network (works without internet). Cloud is used only for the Owner's remote reports and off-site backup. |
 | Stock locations    | Showroom and Warehouse                                                                                                       |
 | Currency / locale  | CAD; English (Canada); time zone America/Edmonton (Mountain Time)                                                            |
@@ -40,6 +40,7 @@ development planning.*
 |-------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 1.0         | Initial draft.                                                                                                                                                                                                                                                                                                                                                                                 |
 | 1.1         | Technical review: Canadian compliance corrections, stock/invoice lifecycle, sync design, non-functional requirements.                                                                                                                                                                                                                                                                          |
+| 1.2a        | Client decision (Nov 2026): no dedicated server, UPS or external drive. The app runs on the client's existing Windows 11 PCs (1–3); the front-counter "main PC" runs PostgreSQL 16 and the app as Windows services; backups to a folder on the main PC + encrypted cloud. |
 | 1.2         | Client feedback and owner decisions: local-network product with optional cloud for remote reports and backup; TypeScript stack; cash sessions and bank transfer removed; single Card method; simple sequential invoice numbers; Showroom + Warehouse; sets and set pricing; estimates; expenses, delivery people and net profit; GST on subtotal; black & gold theme. Full list in Appendix A. |
 
 ## Conventions
@@ -120,9 +121,11 @@ estimates and quotations, invoices, sets and single items, Showroom and
 Warehouse stock, purchases, suppliers, customers, payments, deliveries,
 expenses and profit reports.
 
-The system runs on the shop's own local network: one server mini PC and
-three Windows workstations. Selling, printing and stock work without
-internet. When internet is available, the server sends a read-only copy
+The system runs on the shop's own local network, on the client's existing
+Windows 11 PCs (one, two or three). One of them, the **main PC** (the
+front-counter PC staff switch on first), runs the app and the database in
+the background; the others open it in Chrome or Edge. Selling, printing and
+stock work without internet. When internet is available, the main PC sends a read-only copy
 of the data to the cloud so the Owner can view reports from home, and an
 encrypted off-site backup is kept.
 
@@ -130,8 +133,7 @@ encrypted off-site backup is kept.
 
 - Selling never stops because of an internet outage.
 
-- All three workstations share live stock and sales through the shop
-  server.
+- All the shop's PCs share live stock and sales through the main PC.
 
 - The Owner sees true profit: sales minus product cost minus expenses.
 
@@ -162,7 +164,7 @@ encrypted off-site backup is kept.
 <p>Deliveries and delivery people</p>
 <p>Expenses and net profit</p>
 <p>Reports; Owner remote reports (read-only)</p>
-<p>Backup (local drive + encrypted cloud)</p></td>
+<p>Backup (folder on the main PC + encrypted cloud)</p></td>
 <td><p>E-commerce / online store</p>
 <p>Payroll and HR</p>
 <p>Full accounting ledger (an accountant export is provided)</p>
@@ -201,7 +203,8 @@ encrypted off-site backup is kept.
 
 - Cash is rarely used; Card and Interac e-Transfer are the main methods.
 
-- The server mini PC, network switch and router are on a UPS.
+- No dedicated server, UPS or external drive is needed; the app runs on
+  the shop's existing Windows 11 PCs.
 
 # 2. Users, roles and permissions
 
@@ -631,16 +634,28 @@ Bank transfer is not offered (removed at client request).
 
 # 13. Hardware, network and printing
 
-- 1 dedicated **server mini PC** (recommended: 4-core CPU, 16 GB RAM,
-  500 GB SSD) on a **UPS**, wired to the network, always on.
+- 1, 2 or 3 of the client's existing **Windows 11 PCs (Home or Pro)**, as
+  the client chooses. No dedicated server, UPS or external drive is
+  required.
 
-- 3 Windows 10/11 workstations using the POS in Chrome/Edge (no
-  installation needed on workstations).
+- One of them is the **main PC**: the front-counter PC that staff switch
+  on first (not necessarily the Owner's). PostgreSQL 16 and the app are
+  installed on it as background Windows services that start at boot.
+  With one PC, everything runs on it.
 
-- Network switch/router on the UPS; internet only needed for remote
-  reports, cloud backup, email and address suggestions.
+- The other PCs (including the Owner's) only use Chrome/Edge — nothing is
+  installed on them — and can sell and see whatever their permissions
+  allow.
 
-- US Letter laser printer shared by all three workstations.
+- The client's Windows user accounts and settings are not changed: no new
+  Windows users, no password or power-setting changes. While the app runs
+  during business hours it keeps the main PC from sleeping through the
+  Windows API only.
+
+- Internet is only needed for remote reports, cloud backup, email and
+  address suggestions.
+
+- US Letter laser printer shared by all the PCs.
 
 - Optional 80 mm receipt printer. If a cash drawer is wanted, it must
   connect to the receipt printer (an office printer cannot open a
@@ -650,7 +665,8 @@ Bank transfer is not offered (removed at client request).
 
 # 14. Backup and data protection
 
-- Nightly automatic full backup to an external drive/NAS in the shop.
+- Nightly automatic full backup to a folder on the main PC (a USB drive
+  is optional).
 
 - **Encrypted copy to cloud storage in Canada** every night when
   internet is available, so data survives theft, fire or drive failure.
@@ -659,7 +675,12 @@ Bank transfer is not offered (removed at client request).
   years** (CRA generally requires six years) **\[Pending:
   accountant\]**.
 
-- Backup status and failure alerts on the Owner dashboard (and email).
+- Backup status and failure alerts on the Owner dashboard (and email). If
+  PostgreSQL stops or a nightly backup is missed, the Owner dashboard
+  shows an alert.
+
+- The database password and data folder are not readable by a normal
+  Windows user.
 
 - Restore tested at least every 3 months; target recovery within 4
   business hours on replacement hardware.
@@ -669,12 +690,12 @@ Bank transfer is not offered (removed at client request).
 | **Area**        | **Requirement**                                                                                                                    |
 |-----------------|------------------------------------------------------------------------------------------------------------------------------------|
 | Performance     | Search under 1 s; saving an invoice under 2 s on the shop network, with 10,000 SKUs and 50,000 customers.                          |
-| Concurrency     | At least 5 users at once (3 workstations + remote Owner + spare).                                                                  |
+| Concurrency     | At least 5 users at once (up to 3 shop PCs + remote Owner + spare).                                                                  |
 | Availability    | Selling, printing and stock work with no internet. Only remote reports, cloud backup, email and address suggestions need internet. |
 | Data integrity  | Money in fixed-point decimals; all financial writes in single database transactions; invoice numbers issued by the server.         |
 | Usability       | Black & gold theme, large buttons (≥44 px), clear English, keyboard-friendly POS; text contrast meets WCAG AA.                     |
 | Time            | Stored in UTC, shown in Mountain Time.                                                                                             |
-| Compatibility   | Workstations: Windows 10/11 with current Chrome/Edge. Remote reports: phone and desktop browsers.                                  |
+| Compatibility   | Shop PCs: Windows 11 (Home or Pro) with current Chrome/Edge. Remote reports: phone and desktop browsers.                                  |
 | Privacy         | Alberta PIPA; cloud data in Canada; remote access only for the Owner (and users the Owner allows).                                 |
 | Retention       | Financial records at least 7 years.                                                                                                |
 | Maintainability | Automated tests for all money rules (GST, discounts, set pricing and allocation, rounding, balances).                              |
@@ -685,8 +706,8 @@ PART 2 — SYSTEM DESIGN
 
 | **Component**                | **Purpose**                                                                                                                                              |
 |------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Server mini PC (in the shop) | Runs the API, background jobs and the PostgreSQL database. It is the only place data is created or changed (system of record).                           |
-| 3 workstations               | Open the POS web app from the server in Chrome/Edge over the shop network (HTTPS).                                                                       |
+| Main PC (in the shop)        | One of the shop's Windows 11 PCs, chosen by the client. Runs the API, background jobs and PostgreSQL as Windows services that start at boot. It is the only place data is created or changed (system of record). |
+| Other PCs (0–2)              | Open the POS web app from the main PC in Chrome/Edge over the shop network (HTTPS). Nothing installed; no data stored.                                   |
 | Printers                     | Letter printer for all documents; optional 80 mm receipt printer.                                                                                        |
 | Cloud (when internet is up)  | Receives a one-way, read-only copy of the data for the Owner's remote reports, and the encrypted nightly backup. Nothing is ever changed from the cloud. |
 
@@ -695,12 +716,13 @@ PART 2 — SYSTEM DESIGN
 | **Situation**        | **Effect**                                                                                                                                                |
 |----------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Internet goes down   | Nothing changes in the shop. Remote reports show the last update time; cloud copy and backup catch up automatically later.                                |
-| A workstation breaks | Use another workstation; no data is stored on workstations.                                                                                               |
-| The server breaks    | Selling stops until the server is restored from backup onto a spare/replacement PC (target 4 business hours). A UPS and a spare mini PC reduce this risk. |
+| Another PC breaks    | Use another PC; no data is stored on it.                                                                                                                  |
+| The main PC is off   | The other PCs show "Cannot reach the shop server" until it is switched on; staff switch the main PC on first.                                            |
+| The main PC breaks   | Selling stops until the app is restored from the nightly backup (main-PC folder or encrypted cloud copy) onto another PC (target 4 business hours).      |
 
 > **Design choice:** Per-workstation offline selling (from Draft 1.1) is
-> removed. It was the most complex and risky part. A reliable server on
-> a UPS, plus a spare machine, is simpler and safer for a single shop.
+> removed. It was the most complex and risky part. One main PC with
+> nightly local and cloud backups is simpler and safer for a single shop.
 
 # 17. Technology stack
 
@@ -708,13 +730,13 @@ PART 2 — SYSTEM DESIGN
 |-----------------|-----------------------------------------------------------------------------|-----------------------------------------------------------------------------------|
 | Language        | TypeScript everywhere                                                       | One language for server and screens; shared money rules.                          |
 | API / server    | Node.js (LTS) + NestJS                                                      | Business rules and permissions.                                                   |
-| Database        | PostgreSQL 16+                                                              | On the server mini PC.                                                            |
+| Database        | PostgreSQL 16+                                                              | On the main PC (Windows service).                                                 |
 | Database access | Prisma (or Drizzle) with versioned migrations                               | Decimal money types.                                                              |
 | Background jobs | pg-boss (jobs stored in PostgreSQL)                                         | Backups, cloud copy, emails, reports — no extra Redis server.                     |
 | Screens         | React + TypeScript (Vite), served by the server                             | Black & gold design from the screen designs canvas.                               |
 | Shared rules    | One TypeScript package for GST, discounts, set pricing/allocation, rounding | Used by screens for display; the server always recalculates.                      |
 | Documents       | HTML templates → PDF (headless Chromium)                                    | Invoices, estimates, quotations, credit notes, delivery notes, receipts, reports. |
-| Server OS       | Windows 10/11 mini PC; PostgreSQL and the app as Windows services (no Docker in production) | Starts automatically; familiar to the shop. |
+| Main PC OS      | Windows 11 (Home or Pro) on an existing shop PC; PostgreSQL and the app as Windows services (no Docker in production) | Starts automatically; no extra hardware. |
 | Cloud           | Managed PostgreSQL (read replica) + object storage, Canadian region         | Remote reports and backup. \[Pending: provider\]                                  |
 | Auth            | Argon2 password hashing, hashed PINs, secure sessions                       |                                                                                   |
 
@@ -835,8 +857,9 @@ PART 2 — SYSTEM DESIGN
 
 - No card data stored.
 
-- UPS on server and network; disk and backup monitoring; spare mini PC
-  recommended.
+- Disk and backup monitoring; Owner dashboard alert if PostgreSQL stops
+  or a nightly backup is missed. Database password and data folder not
+  readable by normal Windows users.
 
 - Encrypted backups (local and cloud); restore tested quarterly.
 
@@ -873,7 +896,7 @@ PART 2 — SYSTEM DESIGN
 | 12     | Issued invoices cannot be edited; credit notes reverse GST.                                                                           |
 | 13     | Cashiers cannot see purchase cost or profit, even through the API.                                                                    |
 | 14     | Shop works fully with internet unplugged; remote reports catch up after reconnection without duplicates.                              |
-| 15     | Backup restores onto a clean mini PC within 4 business hours.                                                                         |
+| 15     | Backup restores onto a clean Windows 11 PC within 4 business hours.                                                                         |
 | 16     | Search and invoice save meet Section 15 times with 10,000 SKUs.                                                                       |
 
 PART 3 — POINTS REQUIRING FINAL CONFIRMATION
@@ -886,8 +909,8 @@ PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 | Technology                    | TypeScript (Node.js/NestJS, React, PostgreSQL).                                                                                                                                                                              |
 | Return of a piece from a set  | Refund the piece's allocated share of the set price + GST.                                                                                                                                                                   |
 | Set on the invoice            | One line, pieces listed underneath.                                                                                                                                                                                          |
-| Backup                        | Local drive + encrypted cloud copy (Canada).                                                                                                                                                                                 |
-| Server                        | Dedicated mini PC on a UPS.                                                                                                                                                                                                  |
+| Backup                        | Folder on the main PC + encrypted cloud copy (Canada); USB drive optional.                                                                                                                                                   |
+| Server                        | No dedicated server or UPS: the app runs on the client's existing Windows 11 PCs; the front-counter main PC runs the app and database.                                                                                       |
 | Delivery people               | List in Settings; not system users.                                                                                                                                                                                          |
 | Address suggestions and email | Optional; only when internet is available.                                                                                                                                                                                   |
 | Client feedback               | No cash sessions; no bank transfer; single Card option; sequential invoice numbers; Showroom + Warehouse; sets; estimates; expenses incl. store purchases and delivery payments; Owner net profit; GST at end; black & gold. |
@@ -941,8 +964,8 @@ APPENDIX A — CHANGES FROM DRAFT 1.1
 | 12     | Expenses        | New section with store purchases and delivery payments; Owner net profit report.                            | Client request.                                         |
 | 13     | Deliveries      | Delivered by, driver pay, delivery people list.                                                             | Client request.                                         |
 | 14     | GST             | Calculated once on subtotal after discount incl. delivery, shown at end.                                    | Client request; matches screens.                        |
-| 15     | Backup          | Local drive + encrypted cloud copy.                                                                         | Owner decision; protects against theft/fire.            |
-| 16     | Server          | Dedicated mini PC on UPS.                                                                                   | Owner decision.                                         |
+| 15     | Backup          | Folder on the main PC + encrypted cloud copy (USB drive optional).                                          | Owner decision; protects against theft/fire.            |
+| 16     | Server          | No dedicated server/UPS; existing Windows 11 PCs, one main PC runs app + database.                          | Client decision (Nov 2026).                             |
 | 17     | Address & email | Optional, internet-only.                                                                                    | Owner decision.                                         |
 | 18     | Theme           | Black & gold.                                                                                               | Client request.                                         |
 | 19     | Phases          | Reordered; POS go-live candidate at Phase 3; cloud at Phase 8.                                              | Follows the new scope.                                  |

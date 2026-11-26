@@ -5,6 +5,8 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     // List every test by name (1.1 … 14.1) so the owner can see each vector.
     reporters: ['verbose'],
+    // Property tests try thousands of random cases; give a slow or busy machine room.
+    testTimeout: 30_000,
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
