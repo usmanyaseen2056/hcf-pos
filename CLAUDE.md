@@ -10,7 +10,7 @@ Explain anything he must do himself in short, numbered, plain-English steps.
 | File | What it is |
 |---|---|
 | `docs/srs.md` | Requirements & system design, Draft 1.4. **The spec wins** over anything else. |
-| `docs/schema.prisma` | Approved database design (67 tables; `Session` added in Phase 03). Copy into `apps/api/prisma/schema.prisma`. Change it only when a phase needs it, and say why in the commit message. |
+| `docs/schema.prisma` | Approved database design (68 tables; `Session` added in Phase 03, `DamagedItem` in Phase 04). Copy into `apps/api/prisma/schema.prisma`. Change it only when a phase needs it, and say why in the commit message. |
 | `docs/calculations.md` | Every money / stock formula with test vectors. Implement exactly; all vectors must be unit tests. |
 | `docs/database-rules.md` | Constraints and triggers that Prisma cannot express — must exist as raw SQL migrations. |
 | `docs/design.md` | Black & gold design tokens and UI rules. |
@@ -32,7 +32,7 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 - Production: the client's **existing Windows 11 PCs (Home or Pro)** — 1, 2 or 3, as they choose. **No dedicated server, no UPS, no external drive.** One is the **main PC**: the front-counter PC staff switch on first (not necessarily the Owner's). PostgreSQL 16 and the API (which also serves the built web app) are installed on it as background Windows services that start at boot. **No Docker in production.** The other PCs (including the Owner's) only use Chrome/Edge and can sell and see whatever their permissions allow. With one PC, everything runs on it.
 - Never change the client's Windows user accounts or settings: no new Windows users, no password or power-setting changes. One Windows administrator prompt during install on the main PC is approved. While the app runs during business hours it keeps the main PC awake through the Windows API only.
 - Fresh start: no data migration except the products Excel import.
-- Backups go to a folder on the main PC plus the encrypted cloud copy (USB drive optional). The database password and data folder must not be readable by a normal Windows user. If PostgreSQL stops or a nightly backup is missed, the Owner dashboard shows an alert (Phase 09/10).
+- Backups go to a folder on the main PC plus an encrypted copy in the Owner's own Google Drive (USB drive optional), and include `DATA_DIR` (photos, logos). No paid cloud, no domain, no live remote dashboard: the Owner reads report files (PDF + Excel) that the main PC uploads to his Google Drive. The shop LAN uses plain HTTP. The database password and data folder must not be readable by a normal Windows user. If PostgreSQL stops or a nightly backup is missed, the Owner dashboard shows an alert (Phase 09/10).
 - Docker is only for local development on the Mac.
 
 ## Non-negotiable rules
@@ -49,7 +49,7 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 10. **Permissions are enforced on the server.** Hiding a button is never enough. Purchase cost and profit are visible only with `SEE_COST_PROFIT`.
 11. **Every write that matters** (sale, payment, refund, discount approval, stock change, settings change, sign-in) writes an `ActivityLog` row.
 12. **Times** stored in UTC, displayed in `America/Edmonton`. Paper: US Letter.
-13. **The shop must work without internet.** Only cloud copy, cloud backup, email and address suggestions may need it; they must queue and retry, never block a sale.
+13. **The shop must work without internet.** Only Google Drive uploads (reports, backup), email and address suggestions may need it; they must queue and retry, never block a sale.
 14. Every rule in `docs/calculations.md` has a unit test with the exact numbers given there.
 15. No secrets in git. Use `.env` (git-ignored) and commit `.env.example`.
 16. **Cross-platform (macOS for development, Windows for production).** Every script and file must work on both: no bash-only commands in `package.json` scripts (use Node scripts or cross-platform packages), build paths with `path.join`, keep a `.gitattributes` (LF for source, CRLF for `.ps1`/`.bat`/`.cmd`), never rely on case-sensitive file names, and take time zone and locale from settings, not from the operating system. GitHub Actions runs lint, typecheck and unit tests on **both `ubuntu-latest` and `windows-latest`**.

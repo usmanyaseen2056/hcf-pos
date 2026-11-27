@@ -14,6 +14,7 @@ export type PermissionCode =
   | 'EXPENSE_ADD'
   | 'DELIVERY_MANAGE'
   | 'STOCK_MANAGE'
+  | 'PRODUCTS_MANAGE'
   | 'PURCHASING'
   | 'SETTINGS_MANAGE'
   | 'REPORTS_ALL'

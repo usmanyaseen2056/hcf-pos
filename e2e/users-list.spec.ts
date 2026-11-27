@@ -1,5 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
-import { mainMenu, openSettingsTab, OWNER, signIn, signInHeading } from './helpers.js';
+import {
+  chooseComputer,
+  mainMenu,
+  openSettingsTab,
+  OWNER,
+  signIn,
+  signInHeading,
+} from './helpers.js';
 
 /**
  * Owner bug report 2 (Phase 03): a new user did not appear in the users table until a reload.
@@ -107,7 +114,7 @@ test('the sign-in screen on another PC shows a new user without reloading', asyn
   const otherPc = await browser.newContext();
   const counter = await otherPc.newPage();
   await counter.goto('/');
-  await counter.getByRole('button', { name: 'PC-1', exact: true }).click();
+  await chooseComputer(counter, 'PC-1');
   await expect(signInHeading(counter)).toBeVisible();
 
   const tag = `${Date.now() % 1_000_000}`;

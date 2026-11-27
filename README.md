@@ -50,22 +50,23 @@ Stop the app with **Ctrl + C**. Stop the database with `pnpm db:down` (your data
 
 ## All commands
 
-| Command             | What it does                                                                    |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `pnpm install`      | Install everything (once, and after pulling new code)                           |
-| `pnpm db:up`        | Start PostgreSQL in Docker                                                      |
-| `pnpm db:down`      | Stop PostgreSQL (data is kept)                                                  |
-| `pnpm db:migrate`   | Apply database changes                                                          |
-| `pnpm db:seed`      | Load sample data (base + demo; safe to run again)                               |
-| `pnpm db:seed:base` | Load only the base data (no test users) — what a real install uses              |
-| `pnpm db:reset`     | **Erase the local database** and rebuild it with sample data                    |
-| `pnpm dev`          | Start the API (port 3000) and the screens (http://localhost:5173)               |
-| `pnpm build`        | Build everything for production                                                 |
-| `pnpm test`         | All tests; API tests use their own test database (Docker must run)              |
-| `pnpm test:unit`    | Only the tests that need no database                                            |
-| `pnpm test:e2e`     | Browser tests (first time: `pnpm exec playwright install chromium`) — see below |
-| `pnpm lint`         | Check code style                                                                |
-| `pnpm typecheck`    | Check TypeScript types                                                          |
+| Command                            | What it does                                                                    |
+| ---------------------------------- | ------------------------------------------------------------------------------- |
+| `pnpm install`                     | Install everything (once, and after pulling new code)                           |
+| `pnpm db:up`                       | Start PostgreSQL in Docker                                                      |
+| `pnpm db:down`                     | Stop PostgreSQL (data is kept)                                                  |
+| `pnpm db:migrate`                  | Apply database changes                                                          |
+| `pnpm db:seed`                     | Load sample data (base + demo; safe to run again)                               |
+| `pnpm db:seed:base`                | Load only the base data (no test users) — what a real install uses              |
+| `pnpm db:reset`                    | **Erase the local database** and rebuild it with sample data                    |
+| `pnpm dev`                         | Start the API (port 3000) and the screens (http://localhost:5173)               |
+| `pnpm build`                       | Build everything for production                                                 |
+| `pnpm test`                        | All tests; API tests use their own test database (Docker must run)              |
+| `pnpm test:unit`                   | Only the tests that need no database                                            |
+| `pnpm test:e2e`                    | Browser tests (first time: `pnpm exec playwright install chromium`) — see below |
+| `pnpm lint`                        | Check code style                                                                |
+| `pnpm typecheck`                   | Check TypeScript types                                                          |
+| `pnpm --filter @hcf/api templates` | Rebuild `docs/templates/*.xlsx` after the import columns change                 |
 
 ## Test logins (sample data, local testing only)
 
@@ -117,24 +118,18 @@ How the sign-in stays safe on the shop network:
 - The cookie holds only a random 256-bit key; the database stores only its fingerprint (SHA-256).
 - `HttpOnly` (page scripts cannot read it) and `SameSite=Strict` (other websites cannot use it).
 - Every change must carry the app's own `X-HCF-Request` header, which other websites cannot send.
-- **`Secure`** is decided by one setting, `COOKIE_SECURE` in `.env`: `always` in production (HTTPS
-  only), `https-only` during development so sign-in can be tried over plain `http://` on the shop
-  network. Plain HTTP is not encrypted — fine for testing, not for the shop.
+- **`Secure`** is decided by one setting, `COOKIE_SECURE` in `.env`. It is `https-only` by default,
+  also in production, because the shop uses plain `http://` on its own network (client decision,
+  27 Nov 2026: no certificate on the PCs, no domain, no cost).
 
-### HTTPS on the shop network (to decide in Phase 11 — nothing built yet)
+### The shop network (plain HTTP)
 
-The goal is that the other PCs need **nothing installed**:
+Plain HTTP is not encrypted, so the shop network itself must be kept private:
 
-1. **Recommended: a real certificate for a shop name** (e.g. `pos.<shop-domain>.ca`). The name points
-   to the main PC's address on the shop network, and a free Let's Encrypt certificate is obtained
-   with the domain's DNS (the "DNS challenge" — the main PC never has to be reachable from the
-   internet). Every browser trusts it with nothing installed on the PCs. Needs a domain (about $15 a
-   year) and internet every few weeks for automatic renewal; the shop keeps working offline in
-   between.
-2. **A private shop certificate** (own certificate authority). No domain or internet needed, but a
-   one-time "trust this certificate" step on each PC.
-3. **Plain HTTP** on the shop network. Nothing to install, but passwords would travel unencrypted on
-   the shop Wi-Fi. Not recommended.
+1. **Staff PCs** (and staff phones/tablets) are on the shop's own network only.
+2. **Customers** only ever get a **separate guest Wi-Fi**, which cannot reach the main PC. Most
+   routers have a "Guest network" switch that does exactly this.
+3. Never give customers the shop network's Wi-Fi password.
 
 On the main PC itself, `http://localhost` is treated by browsers as a secure address.
 
@@ -147,17 +142,55 @@ running. Docker's PostgreSQL must be running (`pnpm db:up`). The "database down"
 anything: a switch between the test API and PostgreSQL cuts and refuses connections, the way a
 stopped database does.
 
+## Inventory (Phase 04)
+
+- **Inventory** (everyone signed in): every product colour with Showroom, Warehouse, Reserved and
+  Available; sets show complete sets ("4 sets"), counted from their pieces. Search by product, SKU or
+  colour; filters All / Low stock / Out of stock / Damaged / Inactive. **Purchase cost and stock
+  value only for people with "See purchase cost and profit"** — the server leaves them out for
+  everyone else.
+- **Add / edit products** (permission "Add and edit products, and import them from Excel": Owner;
+  a Manager if granted): single item or set, supplier (or a new one), photo (PNG/JPG ≤ 5 MB, kept in
+  the data folder), tax, the category's own details, colours, pieces, set sizes with prices, "allow
+  piece removal" and its price rule, low-stock alert, SKU codes (made up automatically when left
+  empty, e.g. `MDR-SOF-GRY`; you may type your own; they must be unique), opening stock per location.
+  The Owner sees set cost, profit and "customer saves".
+- **Stock changes** (permission "Stock adjustments, transfers and counts"): moves Warehouse ↔
+  Showroom (no PIN; numbered TR-1, TR-2 …), adjustments with a reason **and a Manager/Owner PIN**,
+  damaged stock with the Owner's decision (back to sellable, sell as clearance, return to supplier —
+  waits for the supplier return — or write off), and stock counts per location approved with a PIN.
+  Every change goes through one stock service that writes the movement and the new level together;
+  stock can never go below zero, and stock reserved for customers cannot be taken away. Each SKU has a
+  history page.
+- **Import from Excel**: Inventory → Import from Excel. The template is
+  [docs/templates/products-import.xlsx](docs/templates/products-import.xlsx) (Instructions sheet,
+  Products sheet with two examples, Set sizes sheet); the app's "Download Excel template" button gives
+  the same file with the shop's current categories. Every bad row is listed with its row number and
+  the reason, and **nothing is imported until the file is clean** — or the Owner chooses "Import the
+  good rows only". Items that already exist are skipped and listed as "already exists - price and
+  stock NOT changed". Files are treated as untrusted: .xlsx or .csv only, at most 5 MB and 5,000
+  rows; formulas are never run. Each import is written in the Activity log.
+- **Reports → Stock value & low stock** (permission "All reports"): per category and location, the
+  reorder list, Print / PDF (US Letter, with the printing logo) and Export Excel.
+- **Settings → Categories**: categories and the details each one asks for (text, number, pick-list).
+  Six default categories are part of the base data (added once, only while there are none).
+- **Logo**: the client's logo is in the demo data — the SVG on the sign-in screen, the menu and
+  Business settings; the PNG ("Logo for printing") on printed pages.
+
 ## Sample data
 
 - **Base** (every installation): roles and permissions, GST 5% from 2026-01-01, tax categories,
-  expense categories, Showroom and Warehouse, document counters (**all start at 1**; a real
+  expense categories, the 6 default product categories (only if there are none), Showroom and
+  Warehouse, document counters (**all start at 1**; a real
   installation can set the first invoice number with `pnpm db:seed:base -- --invoice-start=N`).
   Running it again never changes
   anything that already exists — it never resets a document number.
-- **Demo** (local testing only): business details with `[placeholders]`, PC-1 to PC-3, the users
-  above, suppliers `[Supplier A/B/C]`, delivery people, categories, 8 products from the mock-ups
-  (Modern Sofa Set in 3 colours, Ria Dining Collection, Milano, Oslo, Gold Pedestal, Aria, Nordic,
-  Luna — 22 SKUs with Showroom/Warehouse stock), and customers Sarah Thompson, Priya Sharma, Daniel
+- **Demo** (local testing only): business details with `[placeholders]`, the client's logo (copied
+  into the data folder), PC-1 to PC-3, the users above, suppliers `[Supplier A/B/C]`, delivery
+  people, 7 products from the mock-ups (Modern Sofa Set in 3 colours, Ria Dining Collection, Milano,
+  Oslo, Aria, Nordic, Luna — 21 SKUs with Showroom/Warehouse stock; 2 damaged items waiting for a
+  decision). The Gold Pedestal Side Table is **not** in the demo data: you add it yourself in the
+  Phase 04 test. Customers Sarah Thompson, Priya Sharma, Daniel
   Okafor, Mark Lee and Walk-in customer. Document numbers start at invoice **184**, E-17, Q-41,
   CN-12, R-312, DN-71, PO-31.
 
@@ -216,7 +249,8 @@ Development happens on a Mac; the shop runs on **Windows**.
   They can sell and see whatever their permissions allow.
 - **The client's Windows is left alone:** no new Windows users, no password or power-setting changes.
   While the app runs during business hours it keeps the main PC awake through the Windows API only.
-- **Backups:** a folder on the main PC plus the encrypted cloud copy (USB drive optional). The
+- **Backups:** a folder on the main PC plus an encrypted copy in the Owner's own Google Drive (USB
+  drive optional); they include the data folder (product photos, logos), not only the database. The
   database password and data folder are not readable by a normal Windows user. If PostgreSQL stops
   or a nightly backup is missed, the Owner dashboard shows an alert (Phases 09/10).
 - **Docker** (`docker-compose.yml`) is only for the development Mac.

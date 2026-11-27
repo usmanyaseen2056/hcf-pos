@@ -172,6 +172,14 @@ enum ExpensePaidWith {
   CASH
 }
 
+/// The Owner's decision on a damaged item (DamagedStock screen).
+enum DamageDecision {
+  BACK_TO_SELLABLE
+  CLEARANCE
+  RETURN_TO_SUPPLIER
+  WRITE_OFF
+}
+
 enum CountStatus {
   DRAFT
   APPROVED
@@ -282,6 +290,8 @@ model User {
   adjustmentsApproved StockAdjustment[] @relation("StockAdjustment_approvedById")
   countsCreated StockCount[] @relation("StockCount_createdById")
   countsApproved StockCount[] @relation("StockCount_approvedById")
+  damagedReported DamagedItem[] @relation("DamagedItem_createdById")
+  damagedDecided DamagedItem[] @relation("DamagedItem_decidedById")
   estimates Estimate[] @relation("Estimate_createdById")
   quotations Quotation[] @relation("Quotation_createdById")
   approvedLines InvoiceLine[] @relation("InvoiceLine_approvedById")
@@ -389,7 +399,8 @@ model BusinessSettings {
   phone               String?
   email               String?
   gstNumber           String? // printed on every document
-  logoAssetId         String?          @db.Uuid
+  logoAssetId         String?          @db.Uuid // screens (SVG or PNG)
+  printLogoAssetId    String?          @db.Uuid // printed documents (PNG/JPG); falls back to logoAssetId
   returnPolicyText    String
   thankYouText        String?
   returnWindowDays    Int              @default(2)
@@ -399,6 +410,7 @@ model BusinessSettings {
   timeZone            String           @default("America/Edmonton")
   updatedAt           DateTime         @updatedAt @db.Timestamptz(3)
   logo Asset? @relation("BusinessSettings_logoAssetId", fields: [logoAssetId], references: [id])
+  printLogo Asset? @relation("BusinessSettings_printLogoAssetId", fields: [printLogoAssetId], references: [id])
 }
 
 /// Effective-dated tax rates. Old documents keep the rate they used (snapshot on the document).
@@ -437,6 +449,7 @@ model Asset {
   storagePath String
   createdAt   DateTime @default(now()) @db.Timestamptz(3)
   businessLogos BusinessSettings[] @relation("BusinessSettings_logoAssetId")
+  businessPrintLogos BusinessSettings[] @relation("BusinessSettings_printLogoAssetId")
   productImages Product[] @relation("Product_mainImageId")
   expenseReceipts Expense[] @relation("Expense_receiptAssetId")
 }
@@ -578,6 +591,7 @@ model Sku {
   countLines StockCountLine[] @relation("StockCountLine_skuId")
   quotationLines QuotationLine[] @relation("QuotationLine_skuId")
   supplierReturnLines SupplierReturnLine[] @relation("SupplierReturnLine_skuId")
+  damagedItems DamagedItem[] @relation("DamagedItem_skuId")
 }
 
 /// A sellable set configuration with its own price, e.g. "Full set" $3,599.99,
@@ -623,6 +637,7 @@ model Location {
   deliveries Delivery[] @relation("Delivery_fromLocationId")
   goodsReceipts GoodsReceipt[] @relation("GoodsReceipt_locationId")
   supplierReturnLines SupplierReturnLine[] @relation("SupplierReturnLine_locationId")
+  damagedItems DamagedItem[] @relation("DamagedItem_locationId")
 }
 
 /// Current quantity per SKU per location, kept in step with StockMovement in the same transaction.
@@ -723,6 +738,31 @@ model StockAdjustmentLine {
   adjustment   StockAdjustment @relation(fields: [adjustmentId], references: [id])
   sku Sku @relation("StockAdjustmentLine_skuId", fields: [skuId], references: [id])
   location Location @relation("StockAdjustmentLine_locationId", fields: [locationId], references: [id])
+}
+
+/// One damaged item waiting for (or given) the Owner's decision. The quantity itself lives in
+/// StockLevel.damaged; this row says where it came from and what was decided.
+/// Raw SQL: CHECK (quantity > 0).
+model DamagedItem {
+  id          String          @id @default(uuid()) @db.Uuid
+  skuId       String          @db.Uuid
+  locationId  String          @db.Uuid
+  quantity    Int
+  source      String // "Showroom", "Customer return", "Goods receipt GR-31"
+  note        String?
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+  createdById String          @db.Uuid
+  decision    DamageDecision?
+  decidedAt   DateTime?       @db.Timestamptz(3)
+  decidedById String?         @db.Uuid
+  /// Set when the item has left damaged stock (null while waiting, e.g. return to supplier).
+  closedAt    DateTime?       @db.Timestamptz(3)
+  sku Sku @relation("DamagedItem_skuId", fields: [skuId], references: [id])
+  location Location @relation("DamagedItem_locationId", fields: [locationId], references: [id])
+  createdBy User @relation("DamagedItem_createdById", fields: [createdById], references: [id])
+  decidedBy User? @relation("DamagedItem_decidedById", fields: [decidedById], references: [id])
+
+  @@index([closedAt])
 }
 
 model StockCount {

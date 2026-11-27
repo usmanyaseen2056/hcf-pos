@@ -3,6 +3,7 @@ import { APP_FILTER, APP_PIPE } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 import { ApprovalsModule } from './approvals/approvals.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CatalogModule } from './catalog/catalog.module.js';
 import { AllExceptionsFilter } from './common/all-exceptions.filter.js';
 import { ClockModule } from './common/clock.js';
 import { ZodValidationPipe } from './common/zod-validation.pipe.js';
@@ -10,7 +11,9 @@ import { AppConfigModule } from './config.service.js';
 import { loadConfig } from './config.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { HealthModule } from './health/health.module.js';
+import { InventoryModule } from './inventory/inventory.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { UsersModule } from './users/users.module.js';
 
@@ -50,6 +53,9 @@ export const REDACTED_PATHS = [
     SettingsModule,
     ApprovalsModule,
     DashboardModule,
+    CatalogModule,
+    InventoryModule,
+    ReportsModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

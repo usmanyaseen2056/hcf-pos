@@ -9,7 +9,9 @@ export type CalculationErrorCode =
   | 'NOTHING_TO_RETURN'
   | 'RETURN_EXCEEDS_SOLD'
   | 'DELIVERY_ALREADY_REFUNDED'
-  | 'NOTHING_TO_PAY';
+  | 'NOTHING_TO_PAY'
+  | 'STOCK_NEGATIVE'
+  | 'STOCK_RESERVED';
 
 export class CalculationError extends Error {
   constructor(

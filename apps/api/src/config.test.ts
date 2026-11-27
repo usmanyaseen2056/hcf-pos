@@ -9,6 +9,15 @@ describe('loadConfig', () => {
     expect(config.LOG_LEVEL).toBe('info');
   });
 
+  it('cookies are not forced to Secure, also in production (plain HTTP on the shop LAN)', () => {
+    const url = 'postgresql://u:p@localhost:5433/db';
+    expect(loadConfig({ DATABASE_URL: url }).COOKIE_SECURE).toBe('https-only');
+    expect(loadConfig({ DATABASE_URL: url, NODE_ENV: 'production' }).COOKIE_SECURE).toBe(
+      'https-only',
+    );
+    expect(loadConfig({ DATABASE_URL: url, COOKIE_SECURE: 'always' }).COOKIE_SECURE).toBe('always');
+  });
+
   it('explains a missing DATABASE_URL in plain words', () => {
     expect(() => loadConfig({})).toThrow(/DATABASE_URL/);
   });

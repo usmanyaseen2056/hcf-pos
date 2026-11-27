@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../api/client';
 import { useChangePassword, useSignIn, useSignOut, useUnlock, type Me } from '../api/session';
+import { Logo } from '../layout/Logo';
 import { savedWorkstation, saveWorkstation, type WorkstationChoice } from './workstation';
 
 interface UserTile {
@@ -15,7 +16,7 @@ interface UserTile {
 function Brand({ subtitle }: { subtitle: string }) {
   return (
     <div className="auth-brand">
-      <div className="auth-brand__logo">HCF</div>
+      <Logo className="auth-brand__logo" fallback="HCF" />
       <div>
         <p className="auth-brand__name">Home Comfort Furniture</p>
         <p className="muted auth-brand__sub">{subtitle}</p>
@@ -81,6 +82,16 @@ export function SignInScreen({ notice }: { notice?: string | undefined }) {
     queryFn: () => api<WorkstationChoice[]>('/workstations'),
   });
 
+  // A new computer: wait for the list of PCs, so "Who is signing in?" never flashes up before
+  // "Which computer is this?".
+  if (!workstation && workstations.isPending) {
+    return (
+      <AuthPage>
+        <Brand subtitle="Point of Sale" />
+        <p className="muted center">Loading…</p>
+      </AuthPage>
+    );
+  }
   const needsPc = choosingPc || (!workstation && (workstations.data?.length ?? 0) > 0);
   if (needsPc) {
     return (

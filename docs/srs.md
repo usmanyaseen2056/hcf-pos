@@ -4,7 +4,7 @@
 
 **& System Design**
 
-**DRAFT 1.4 \| FOR CLIENT REVIEW**
+**DRAFT 1.5**
 
 | **Project detail** | **Information**                                                                                                              |
 |--------------------|------------------------------------------------------------------------------------------------------------------------------|
@@ -13,13 +13,13 @@
 | System type        | Furniture showroom POS, inventory, expenses and business management                                                          |
 | Users              | 1 Owner, 1 Manager, 2 Cashiers (delivery people are listed but do not sign in)                                               |
 | Computers          | 1–3 of the shop's existing Windows 11 PCs (Home or Pro); one is the main PC that runs the app and database. No dedicated server, UPS or external drive. |
-| How it runs        | On the shop's local network (works without internet). Cloud is used only for the Owner's remote reports and off-site backup. |
+| How it runs        | On the shop's local network (works without internet). The Owner's own Google Drive receives the reports and the encrypted off-site backup. No paid cloud, no domain. |
 | Stock locations    | Showroom and Warehouse                                                                                                       |
 | Currency / locale  | CAD; English (Canada); time zone America/Edmonton (Mountain Time)                                                            |
 | Paper size         | US Letter (8.5 × 11 in); optional 80 mm receipt printer                                                                      |
 | Tax                | GST 5% (Alberta has no provincial sales tax); editable by Owner with effective date                                          |
 | Look               | Black & gold theme                                                                                                           |
-| Document status    | Draft for review; not yet approved for development                                                                           |
+| Document status    | Working specification; the client accepts the system on delivery                                             |
 
 *Prepared as the baseline for client review, technical validation and
 development planning.*
@@ -28,11 +28,11 @@ development planning.*
 
 | **Field**      | **Details**                                                                                                                                                                     |
 |----------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Version        | 1.4                                                                                                                                                                             |
-| Status         | Draft for client review                                                                                                                                                         |
+| Version        | 1.5 |
+| Status         | Working specification (no client sign-off before delivery) |
 | Scope          | Single business, one showroom and one warehouse                                                                                                                                 |
 | Screen designs | "Home Comfort Furniture POS — Screen Designs" canvas (53 screens, black & gold). The screens and this document must match; where they differ, this document wins until updated. |
-| Approval       | Client approval required before implementation begins                                                                                                                           |
+| Approval       | No sign-off before delivery; the client accepts the system on delivery day                                                                                                      |
 
 ## Revision history
 
@@ -40,7 +40,8 @@ development planning.*
 |-------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 1.0         | Initial draft.                                                                                                                                                                                                                                                                                                                                                                                 |
 | 1.1         | Technical review: Canadian compliance corrections, stock/invoice lifecycle, sync design, non-functional requirements.                                                                                                                                                                                                                                                                          |
-| 1.4         | Client decisions (Nov 2026): no dedicated server, UPS or external drive — the app runs on the client's existing Windows 11 PCs (1–3); the main PC is the front-counter PC and runs PostgreSQL 16 and the app as Windows services; the client's Windows accounts and settings are unchanged (one administrator prompt at install is approved); backups to a folder on the main PC + encrypted cloud backup (yes); fresh start — no data migration except the products Excel. |
+| 1.5         | Client decisions (27 Nov 2026): no cost to the client — no domain, no paid cloud, no live remote dashboard. Owner remote access = the Owner's own Google Drive (free; connected once in Settings; Drive "file" scope only): the main PC uploads the daily/weekly/monthly reports (PDF + Excel) every hour while online and once at closing, plus the nightly encrypted backup; offline it queues and uploads later. Shop network = plain HTTP on the LAN (no certificate, no domain). No sign-off or documents sent before delivery. |
+| 1.4         | Client decisions (Nov 2026):
 | 1.2         | Client feedback and owner decisions: local-network product with optional cloud for remote reports and backup; TypeScript stack; cash sessions and bank transfer removed; single Card method; simple sequential invoice numbers; Showroom + Warehouse; sets and set pricing; estimates; expenses, delivery people and net profit; GST on subtotal; black & gold theme. Full list in Appendix A. |
 
 ## Conventions
@@ -94,7 +95,7 @@ development planning.*
 >
 > 17\. Technology stack
 >
-> 18\. Cloud connection (remote reports and backup)
+> 18\. Google Drive connection (reports and backup)
 >
 > 19\. Database design
 >
@@ -125,9 +126,10 @@ The system runs on the shop's own local network, on the client's existing
 Windows 11 PCs (one, two or three). One of them, the **main PC** (the
 front-counter PC staff switch on first), runs the app and the database in
 the background; the others open it in Chrome or Edge. Selling, printing and
-stock work without internet. When internet is available, the main PC sends a read-only copy
-of the data to the cloud so the Owner can view reports from home, and an
-encrypted off-site backup is kept.
+stock work without internet. When internet is available, the main PC uploads
+the reports (PDF + Excel) and an encrypted backup to the Owner's own Google
+Drive, so the Owner can read the reports from home. There is no paid cloud
+service and no live remote dashboard.
 
 ## 1.1 Goals
 
@@ -163,13 +165,14 @@ encrypted off-site backup is kept.
 <p>Purchases, suppliers, supplier payments</p>
 <p>Deliveries and delivery people</p>
 <p>Expenses and net profit</p>
-<p>Reports; Owner remote reports (read-only)</p>
-<p>Backup (folder on the main PC + encrypted cloud)</p></td>
+<p>Reports; report files uploaded to the Owner's Google Drive</p>
+<p>Backup (folder on the main PC + encrypted copy in the Owner's Google Drive)</p></td>
 <td><p>E-commerce / online store</p>
 <p>Payroll and HR</p>
 <p>Full accounting ledger (an accountant export is provided)</p>
 <p>Integrated card terminal (amount is keyed on the terminal)</p>
-<p>Making changes from outside the shop (remote is read-only)</p>
+<p>Making changes from outside the shop</p>
+<p>Live remote dashboard, paid cloud service, domain name</p>
 <p>Barcode scanning</p>
 <p>Cash drawer sessions (removed at client request)</p></td>
 </tr>
@@ -210,7 +213,7 @@ encrypted off-site backup is kept.
 
 | **Role**        | **Main responsibilities**                                                                                         |
 |-----------------|-------------------------------------------------------------------------------------------------------------------|
-| Owner           | Everything: settings, users, permissions, purchase costs, profit, expenses, reports, approvals, remote reports.   |
+| Owner           | Everything: settings, users, permissions, purchase costs, profit, expenses, reports, approvals, report files in Google Drive. |
 | Manager         | Sales supervision, approvals and tasks as granted by the Owner.                                                   |
 | Cashier (×2)    | Selling, customers, payments, deliveries and expenses as granted.                                                 |
 | Delivery people | Not system users. Kept in a list (Section 5.6) so each delivery records who delivered it and what they were paid. |
@@ -383,8 +386,9 @@ encrypted off-site backup is kept.
 - Email-offers consent flag (transactional emails such as invoices do
   not need it).
 
-- Personal information handled under Alberta PIPA; cloud copy hosted in
-  Canada.
+- Personal information handled under Alberta PIPA. The only off-site
+  copies are the encrypted backup and the report files in the Owner's own
+  Google Drive.
 
 # 5. Estimates, quotations, invoices and deliveries
 
@@ -632,8 +636,10 @@ Bank transfer is not offered (removed at client request).
 
 - All reports filter by date and export to PDF and Excel/CSV.
 
-- **Remote:** the Owner can view these reports from home through the
-  cloud copy (read-only), with a "data as of" time.
+- **From home:** the main PC uploads the daily, weekly and monthly
+  reports (PDF + Excel) to the Owner's Google Drive every hour while
+  online and once at closing. Each file shows the time it was made.
+  There is no live remote dashboard.
 
 # 13. Hardware, network and printing
 
@@ -656,8 +662,12 @@ Bank transfer is not offered (removed at client request).
   Windows API only. Installing on the main PC needs **one Windows
   administrator prompt**; this is approved.
 
-- Internet is only needed for remote reports, cloud backup, email and
-  address suggestions.
+- Internet is only needed for the Google Drive uploads (reports and
+  backup), email and address suggestions.
+
+- **Shop network:** plain HTTP on the shop's LAN (no certificate on the
+  PCs, no domain). Staff PCs must be on the shop's own network; customers
+  use a separate guest Wi-Fi only, so they can never reach the POS.
 
 - US Letter laser printer shared by all the PCs.
 
@@ -672,8 +682,10 @@ Bank transfer is not offered (removed at client request).
 - Nightly automatic full backup to a folder on the main PC (a USB drive
   is optional).
 
-- **Encrypted copy to cloud storage in Canada** every night when
-  internet is available, so data survives theft, fire or drive failure.
+- **Encrypted copy in the Owner's own Google Drive** every night when
+  internet is available (queued and uploaded later when offline), so data
+  survives theft, fire or drive failure. Backups include the database
+  **and** the data folder (product photos, logos).
 
 - Retention: 30 daily backups + monthly archives for at least **7
   years** (CRA generally requires six years) **\[Pending:
@@ -694,13 +706,13 @@ Bank transfer is not offered (removed at client request).
 | **Area**        | **Requirement**                                                                                                                    |
 |-----------------|------------------------------------------------------------------------------------------------------------------------------------|
 | Performance     | Search under 1 s; saving an invoice under 2 s on the shop network, with 10,000 SKUs and 50,000 customers.                          |
-| Concurrency     | At least 5 users at once (up to 3 shop PCs + remote Owner + spare).                                                                  |
-| Availability    | Selling, printing and stock work with no internet. Only remote reports, cloud backup, email and address suggestions need internet. |
+| Concurrency     | At least 5 users at once (up to 3 shop PCs + phones/tablets on the shop network).                                                    |
+| Availability    | Selling, printing and stock work with no internet. Only Google Drive uploads, email and address suggestions need internet.         |
 | Data integrity  | Money in fixed-point decimals; all financial writes in single database transactions; invoice numbers issued by the server.         |
 | Usability       | Black & gold theme, large buttons (≥44 px), clear English, keyboard-friendly POS; text contrast meets WCAG AA.                     |
 | Time            | Stored in UTC, shown in Mountain Time.                                                                                             |
-| Compatibility   | Shop PCs: Windows 11 (Home or Pro) with current Chrome/Edge. Remote reports: phone and desktop browsers.                                  |
-| Privacy         | Alberta PIPA; cloud data in Canada; remote access only for the Owner (and users the Owner allows).                                 |
+| Compatibility   | Shop PCs: Windows 11 (Home or Pro) with current Chrome/Edge. Report files: any device that opens Google Drive, PDF and Excel.             |
+| Privacy         | Alberta PIPA; off-site data only in the Owner's own Google Drive (backup encrypted); the app may only see files it created there.  |
 | Retention       | Financial records at least 7 years.                                                                                                |
 | Maintainability | Automated tests for all money rules (GST, discounts, set pricing and allocation, rounding, balances).                              |
 
@@ -711,22 +723,22 @@ PART 2 — SYSTEM DESIGN
 | **Component**                | **Purpose**                                                                                                                                              |
 |------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Main PC (in the shop)        | One of the shop's Windows 11 PCs, chosen by the client. Runs the API, background jobs and PostgreSQL as Windows services that start at boot. It is the only place data is created or changed (system of record). |
-| Other PCs (0–2)              | Open the POS web app from the main PC in Chrome/Edge over the shop network (HTTPS). Nothing installed; no data stored.                                   |
+| Other PCs (0–2)              | Open the POS web app from the main PC in Chrome/Edge over the shop network (plain HTTP on the LAN). Nothing installed; no data stored.                  |
 | Printers                     | Letter printer for all documents; optional 80 mm receipt printer.                                                                                        |
-| Cloud (when internet is up)  | Receives a one-way, read-only copy of the data for the Owner's remote reports, and the encrypted nightly backup. Nothing is ever changed from the cloud. |
+| Owner's Google Drive (when internet is up) | Receives the report files (PDF + Excel) every hour and at closing, and the encrypted nightly backup. Upload only; nothing is ever read back or changed from outside the shop. |
 
 ## 16.1 What happens when…
 
 | **Situation**        | **Effect**                                                                                                                                                |
 |----------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Internet goes down   | Nothing changes in the shop. Remote reports show the last update time; cloud copy and backup catch up automatically later.                                |
+| Internet goes down   | Nothing changes in the shop. Report and backup uploads wait in a queue and are uploaded automatically when internet is back.                              |
 | Another PC breaks    | Use another PC; no data is stored on it.                                                                                                                  |
 | The main PC is off   | The other PCs show "Cannot reach the shop server" until it is switched on; staff switch the main PC on first.                                            |
-| The main PC breaks   | Selling stops until the app is restored from the nightly backup (main-PC folder or encrypted cloud copy) onto another PC (target 4 business hours).      |
+| The main PC breaks   | Selling stops until the app is restored from the nightly backup (main-PC folder or the encrypted copy in Google Drive) onto another PC (target 4 business hours).      |
 
 > **Design choice:** Per-workstation offline selling (from Draft 1.1) is
 > removed. It was the most complex and risky part. One main PC with
-> nightly local and cloud backups is simpler and safer for a single shop.
+> nightly local and Google Drive backups is simpler and safer for a single shop.
 
 # 17. Technology stack
 
@@ -736,29 +748,38 @@ PART 2 — SYSTEM DESIGN
 | API / server    | Node.js (LTS) + NestJS                                                      | Business rules and permissions.                                                   |
 | Database        | PostgreSQL 16+                                                              | On the main PC (Windows service).                                                 |
 | Database access | Prisma (or Drizzle) with versioned migrations                               | Decimal money types.                                                              |
-| Background jobs | pg-boss (jobs stored in PostgreSQL)                                         | Backups, cloud copy, emails, reports — no extra Redis server.                     |
+| Background jobs | pg-boss (jobs stored in PostgreSQL) | Backups, Google Drive uploads, emails, reports — no extra Redis server. |
 | Screens         | React + TypeScript (Vite), served by the server                             | Black & gold design from the screen designs canvas.                               |
 | Shared rules    | One TypeScript package for GST, discounts, set pricing/allocation, rounding | Used by screens for display; the server always recalculates.                      |
 | Documents       | HTML templates → PDF (headless Chromium)                                    | Invoices, estimates, quotations, credit notes, delivery notes, receipts, reports. |
 | Main PC OS      | Windows 11 (Home or Pro) on an existing shop PC; PostgreSQL and the app as Windows services (no Docker in production) | Starts automatically; no extra hardware. |
-| Cloud           | Managed PostgreSQL (read replica) + object storage, Canadian region         | Remote reports and backup. \[Pending: provider\]                                  |
+| Off-site        | The Owner's own Google Drive (free; OAuth, Drive "file" scope only)        | Report files and encrypted backup. No paid cloud.                                 |
 | Auth            | Argon2 password hashing, hashed PINs, secure sessions                       |                                                                                   |
 
-# 18. Cloud connection (remote reports and backup)
+# 18. Google Drive connection (reports and backup)
 
-- The shop server pushes changes **one way** to the cloud through an
-  outbox: each change is sent with its ID; sending twice never
-  duplicates (idempotent); failed sends retry automatically.
+- No cost to the client: no domain, no paid cloud, no live remote
+  dashboard.
 
-- The server connects **out** to the cloud over HTTPS; no ports are
-  opened on the shop router.
+- The Owner connects **their own Google account** once in Settings. The app
+  asks only for the Drive **"file"** scope, so it can see only the files it
+  created itself.
 
-- The cloud database is read-only and used only by the Owner's remote
-  report pages, protected by sign-in and optional two-step verification.
+- The main PC uploads the daily, weekly and monthly reports (PDF + Excel)
+  **every hour while online and once at closing**, plus the **nightly
+  encrypted backup**.
 
-- Remote report pages show "data as of \[time\]".
+- Uploads go through a queue: offline, they wait and are uploaded later;
+  a failed upload retries; a sale is never blocked.
 
-- Nightly backup is encrypted on the server before upload.
+- The main PC connects **out** to Google over HTTPS; no ports are opened on
+  the shop router.
+
+- The backup is encrypted on the main PC before upload.
+
+- The Google setup must keep working without the Owner reconnecting
+  every week (Google limits apply to apps left in "testing" status);
+  checked and agreed with the Owner in Phase 10 before it is built.
 
 # 19. Database design
 
@@ -774,7 +795,7 @@ PART 2 — SYSTEM DESIGN
 | Purchasing       | PurchaseOrders (+ items), GoodsReceipts (+ items), SupplierBills (+ items), SupplierPayments, SupplierReturns                                        |
 | Expenses         | ExpenseCategories, Expenses (optional link to invoice/delivery)                                                                                      |
 | Settings         | TaxRates (effective-dated), DiscountRules, ProfitRules, BusinessSettings                                                                             |
-| Cloud & backup   | Outbox, CloudSyncLog, BackupJobs, BackupHistory                                                                                                      |
+| Uploads & backup | Outbox, UploadLog, BackupJobs, BackupHistory |
 
 ## 19.1 Conventions
 
@@ -835,8 +856,8 @@ PART 2 — SYSTEM DESIGN
 15. Financial records are corrected by reversal, never deleted;
     important actions log user, workstation and time.
 
-16. The cloud copy is read-only; nothing is changed from outside the
-    shop.
+16. Nothing is changed from outside the shop; Google Drive only receives
+    report files and the encrypted backup.
 
 # 21. Address lookup and email
 
@@ -856,8 +877,10 @@ PART 2 — SYSTEM DESIGN
 - Argon2 passwords, hashed PINs, auto-lock, account lockout, server-side
   permissions, unchangeable activity log.
 
-- HTTPS on the shop network; outbound-only connection to the cloud;
-  Owner remote sign-in with optional two-step verification.
+- Plain HTTP on the shop LAN (no certificate, no domain); session cookies
+  are not marked Secure in that case. Staff PCs on the shop network only;
+  customers on a separate guest Wi-Fi. Outbound-only connection to Google
+  Drive.
 
 - No card data stored.
 
@@ -865,13 +888,14 @@ PART 2 — SYSTEM DESIGN
   or a nightly backup is missed. Database password and data folder not
   readable by normal Windows users.
 
-- Encrypted backups (local and cloud); restore tested quarterly.
+- Encrypted backups (main-PC folder and Google Drive), database and data
+  folder; restore tested quarterly.
 
 # 23. Development phases
 
 | **Phase** | **Deliverable**                                                                                                    |
 |-----------|--------------------------------------------------------------------------------------------------------------------|
-| 0         | Sign-off of this document and the screen designs; set up server, repo, CI, database                                |
+| 0         | Set up repo, CI, database (no client sign-off before delivery)                                                     |
 | 1         | Users, roles, permissions, activity log, settings, document counters                                               |
 | 2         | Products, categories, variants, sets, Showroom/Warehouse stock, import                                             |
 | 3         | Customers; POS: invoices (single items and sets), payments, GST, cash rounding, printing — first go-live candidate |
@@ -879,7 +903,7 @@ PART 2 — SYSTEM DESIGN
 | 5         | Returns, exchanges, credit notes, store credit, cancellations                                                      |
 | 6         | Purchasing, goods receipt, suppliers, supplier payments and returns                                                |
 | 7         | Expenses, reports (weekly, monthly, GST, net profit, stock, balances)                                              |
-| 8         | Cloud copy for Owner remote reports; cloud backup                                                                  |
+| 8         | Report and backup uploads to the Owner's Google Drive                                                              |
 | 9         | Hardening, performance and restore tests, products Excel import, UAT, training, go-live support                    |
 
 # 24. Testing and acceptance criteria
@@ -899,7 +923,7 @@ PART 2 — SYSTEM DESIGN
 | 11     | Estimates print as not fixed; quotations print as fixed until date.                                                                   |
 | 12     | Issued invoices cannot be edited; credit notes reverse GST.                                                                           |
 | 13     | Cashiers cannot see purchase cost or profit, even through the API.                                                                    |
-| 14     | Shop works fully with internet unplugged; remote reports catch up after reconnection without duplicates.                              |
+| 14     | Shop works fully with internet unplugged; queued report and backup uploads reach Google Drive after reconnection, without duplicates.  |
 | 15     | Backup restores onto a clean Windows 11 PC within 4 business hours.                                                                         |
 | 16     | Search and invoice save meet Section 15 times with 10,000 SKUs.                                                                       |
 
@@ -909,11 +933,11 @@ PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 
 | **Topic**                     | **Decision**                                                                                                                                                                                                                 |
 |-------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| How the system runs           | Shop network only for daily work; cloud only for Owner remote reports (read-only) and backup.                                                                                                                                |
+| How the system runs           | Shop network only for daily work (plain HTTP on the LAN); Owner's Google Drive for report files and backup. 
 | Technology                    | TypeScript (Node.js/NestJS, React, PostgreSQL).                                                                                                                                                                              |
 | Return of a piece from a set  | Refund the piece's allocated share of the set price + GST.                                                                                                                                                                   |
 | Set on the invoice            | One line, pieces listed underneath.                                                                                                                                                                                          |
-| Backup                        | Folder on the main PC + encrypted cloud backup (yes; Canadian region); USB drive optional.                                                                                                                                   |
+| Backup                        | Folder on the main PC + encrypted copy in the Owner's Google Drive; USB drive optional.       
 | Server                        | No dedicated server or UPS: the app runs on the client's existing Windows 11 PCs; the front-counter main PC runs the app and database.                                                                                       |
 | Client's Windows              | Accounts and settings unchanged (no new Windows users, no password or power-setting changes). One administrator prompt at install on the main PC is approved.                                                               |
 | Data migration                | Fresh start: no migration except the products Excel import.                                                                                                                                                                  |
@@ -938,27 +962,21 @@ PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 | 10     | Set price rule default         | Keep set discount vs individual prices  | Keep set discount             | Owner · Phase 2      |
 | 11     | Delivery charge on returns     | **Decided** (see above)                 | Not refunded by default       | —                    |
 | 12     | Receipt printer / cash drawer  | Needed?                                 | Letter only; no drawer        | Owner · Phase 3      |
-| 13     | Cloud provider                 | Which provider (Canadian region)        | Any major provider            | Owner · Phase 8      |
+| 13     | Cloud provider                 | **Decided**: Owner's own Google Drive   | Free; Drive "file" scope      | —                    |
 | 14     | Data migration                 | **Decided** (see above)                 | Products Excel only           | —                    |
 | 15     | Rent & salaries in net profit  | Add as expense categories?              | Optional                      | Owner · Phase 7      |
 
-# Approval and sign-off
+# Acceptance
 
-This document is Draft 1.4 for client review. It is not authorization to
-begin production development until the client approves the scope,
-workflows, limitations and open points.
-
-| **Approval**           | **Name / signature** | **Date** |
-|------------------------|----------------------|----------|
-| Client / Owner         |                      |          |
-| Project representative |                      |          |
+This document is Draft 1.5. No sign-off or documents are sent to the
+client before delivery; the client accepts the system on delivery day.
 
 APPENDIX A — CHANGES FROM DRAFT 1.1
 
 | **\#** | **Area**        | **Change**                                                                                                  | **Reason**                                              |
 |--------|-----------------|-------------------------------------------------------------------------------------------------------------|---------------------------------------------------------|
 | 1      | Architecture    | Removed per-workstation offline mode, SQLite and two-way sync; server in shop is the only system of record. | Owner chose a local-network product; simpler and safer. |
-| 2      | Cloud           | Kept only as one-way read-only copy for Owner remote reports and backup.                                    | Owner wants reports from home.                          |
+| 2      | Cloud           | No paid cloud or live dashboard; report files and encrypted backup go to the Owner's own Google Drive (1.5). | No cost to the client; Owner reads reports from home.   |
 | 3      | Technology      | Python/Django → TypeScript (NestJS, React, PostgreSQL, pg-boss).                                            | Team skills.                                            |
 | 4      | Cash sessions   | Removed (old Section 8).                                                                                    | Client request; cash rarely used.                       |
 | 5      | Payment methods | Bank transfer removed; Debit/Credit merged into Card.                                                       | Client request.                                         |
@@ -971,9 +989,9 @@ APPENDIX A — CHANGES FROM DRAFT 1.1
 | 12     | Expenses        | New section with store purchases and delivery payments; Owner net profit report.                            | Client request.                                         |
 | 13     | Deliveries      | Delivered by, driver pay, delivery people list.                                                             | Client request.                                         |
 | 14     | GST             | Calculated once on subtotal after discount incl. delivery, shown at end.                                    | Client request; matches screens.                        |
-| 15     | Backup          | Folder on the main PC + encrypted cloud copy (USB drive optional).                                          | Owner decision; protects against theft/fire.            |
+| 15     | Backup          | Folder on the main PC + encrypted copy in Google Drive (USB drive optional).                                |
 | 16     | Server          | No dedicated server/UPS; existing Windows 11 PCs, one main PC runs app + database.                          | Client decision (Nov 2026).                             |
 | 17     | Address & email | Optional, internet-only.                                                                                    | Owner decision.                                         |
 | 18     | Theme           | Black & gold.                                                                                               | Client request.                                         |
-| 19     | Phases          | Reordered; POS go-live candidate at Phase 3; cloud at Phase 8.                                              | Follows the new scope.                                  |
+| 19     | Phases          | Reordered; POS go-live candidate at Phase 3; Google Drive at Phase 8.                                            | Follows the new scope.                                  |
 | 20     | Acceptance      | New tests for sets, numbering, GST at end, deliveries, net profit.                                          | New rules.                                              |

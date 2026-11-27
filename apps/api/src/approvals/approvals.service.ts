@@ -14,6 +14,8 @@ export const APPROVAL_TTL_MS = 2 * 60 * 1000;
 export const MAX_WRONG_PINS = 5;
 export const PIN_BLOCK_MS = 15 * 60 * 1000;
 
+export type ApproverPermission = 'APPROVE_DISCOUNT' | 'STOCK_MANAGE';
+
 interface Approval {
   action: string;
   detailsKey: string;
@@ -47,8 +49,11 @@ export class ApprovalsService {
     private readonly clock: Clock,
   ) {}
 
-  /** People who can approve and have a PIN (tiles on the approval dialog). */
-  async approvers() {
+  /**
+   * People who can approve and have a PIN (tiles on the approval dialog). Discounts, returns …
+   * need APPROVE_DISCOUNT; stock adjustments, damage decisions and counts need STOCK_MANAGE.
+   */
+  async approvers(permission: ApproverPermission = 'APPROVE_DISCOUNT') {
     const users = await this.prisma.user.findMany({
       where: { isActive: true, pinHash: { not: null } },
       include: { role: true },
@@ -56,7 +61,7 @@ export class ApprovalsService {
     });
     const result = [];
     for (const u of users) {
-      if ((await this.permissions.effective(u.id)).has('APPROVE_DISCOUNT')) {
+      if ((await this.permissions.effective(u.id)).has(permission)) {
         result.push({ id: u.id, fullName: u.fullName, role: u.role.name });
       }
     }
@@ -67,6 +72,51 @@ export class ApprovalsService {
     input: { approverId: string; pin: string; action: string; details: Record<string, unknown> },
     requester: AuthContext,
   ): Promise<{ token: string; expiresAt: string }> {
+    const approverId = await this.checkPin(input, 'APPROVE_DISCOUNT', requester);
+    const now = this.clock.now().getTime();
+    const token = randomBytes(24).toString('base64url');
+    const expiresAt = now + APPROVAL_TTL_MS;
+    this.approvals.set(hash(token), {
+      action: input.action,
+      detailsKey: keyOf(input.details),
+      requestedBy: requester.userId,
+      approvedBy: approverId,
+      expiresAt,
+    });
+    return { token, expiresAt: new Date(expiresAt).toISOString() };
+  }
+
+  /**
+   * Check a Manager/Owner PIN given together with the change itself (stock adjustments, damage
+   * decisions, count approval). No PIN → PIN_REQUIRED. Returns the approver's id.
+   */
+  async verifyPin(
+    input: { approverId?: string | null | undefined; pin?: string | null | undefined },
+    permission: ApproverPermission,
+    action: string,
+    details: Record<string, unknown>,
+    requester: AuthContext,
+  ): Promise<string> {
+    if (!input.approverId || !input.pin) {
+      throw new AppError(
+        'PIN_REQUIRED',
+        'A Manager or Owner PIN is needed for this change.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    return this.checkPin(
+      { approverId: input.approverId, pin: input.pin, action, details },
+      permission,
+      requester,
+    );
+  }
+
+  /** Wrong PINs count towards a 15-minute block; every result is written to the activity log. */
+  private async checkPin(
+    input: { approverId: string; pin: string; action: string; details: Record<string, unknown> },
+    permission: ApproverPermission,
+    requester: AuthContext,
+  ): Promise<string> {
     const now = this.clock.now().getTime();
     const blocked = this.wrongPins.get(input.approverId);
     if (blocked && blocked.blockedUntil > now) {
@@ -78,8 +128,7 @@ export class ApprovalsService {
     }
     const approver = await this.prisma.user.findUnique({ where: { id: input.approverId } });
     const canApprove =
-      !!approver?.isActive &&
-      (await this.permissions.effective(approver.id)).has('APPROVE_DISCOUNT');
+      !!approver?.isActive && (await this.permissions.effective(approver.id)).has(permission);
     const pinOk = canApprove && (await verifySecret(approver.pinHash, input.pin));
 
     if (!pinOk) {
@@ -108,15 +157,6 @@ export class ApprovalsService {
     }
 
     this.wrongPins.delete(input.approverId);
-    const token = randomBytes(24).toString('base64url');
-    const expiresAt = now + APPROVAL_TTL_MS;
-    this.approvals.set(hash(token), {
-      action: input.action,
-      detailsKey: keyOf(input.details),
-      requestedBy: requester.userId,
-      approvedBy: approver.id,
-      expiresAt,
-    });
     await this.activity.log({
       action: 'APPROVAL_GRANTED',
       userId: approver.id,
@@ -127,7 +167,7 @@ export class ApprovalsService {
         requestedBy: requester.fullName,
       },
     });
-    return { token, expiresAt: new Date(expiresAt).toISOString() };
+    return approver.id;
   }
 
   /**

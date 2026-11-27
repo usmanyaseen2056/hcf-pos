@@ -84,15 +84,15 @@ async function main() {
   // 1. Own database, recreated every run.
   const url = throwAwayDatabaseUrl('_e2e', process.env.E2E_DATABASE_URL);
   await recreateDatabase(url, '_e2e');
+  rmSync(DATA_DIR, { recursive: true, force: true });
+  mkdirSync(DATA_DIR, { recursive: true });
   const prisma = createPrismaClient(url);
   try {
     await seedBase(prisma, { counterStarts: { ...DEMO_COUNTER_STARTS } });
-    await seedDemo(prisma);
+    await seedDemo(prisma, process.env, { dataDir: DATA_DIR });
   } finally {
     await prisma.$disconnect();
   }
-  rmSync(DATA_DIR, { recursive: true, force: true });
-  mkdirSync(DATA_DIR, { recursive: true });
 
   // 2. The database switch, and its control address for the tests.
   const real = new URL(url);

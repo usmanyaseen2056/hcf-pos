@@ -18,7 +18,8 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "prisma db seed",
     "db:seed:base": "prisma db seed -- --base-only",
-    "db:reset": "prisma migrate reset --force && prisma db seed"
+    "db:reset": "prisma migrate reset --force && prisma db seed",
+    "templates": "tsx scripts/make-import-templates.ts"
   },
   "dependencies": {
     "@hcf/core": "workspace:*",
@@ -29,6 +30,7 @@
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "cookie-parser": "^1.4.7",
+    "exceljs": "^4.4.0",
     "nestjs-pino": "^5.3.2",
     "pg": "^8.23.1",
     "pino": "^10.0.0",

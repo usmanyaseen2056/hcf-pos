@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { SignedIn } from '../auth/access.js';
 import { Auth, type AuthContext } from '../auth/auth-context.js';
@@ -19,9 +19,12 @@ class ApproveDto extends zodDto(
 export class ApprovalsController {
   constructor(private readonly approvals: ApprovalsService) {}
 
+  /** ?for=STOCK_MANAGE lists who may approve stock changes; default: discounts and returns. */
   @Get('approvers')
-  approvers() {
-    return this.approvals.approvers();
+  approvers(@Query('for') permission?: string) {
+    return this.approvals.approvers(
+      permission === 'STOCK_MANAGE' ? 'STOCK_MANAGE' : 'APPROVE_DISCOUNT',
+    );
   }
 
   @Post()

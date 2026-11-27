@@ -83,79 +83,24 @@ export const DEMO_DELIVERY_PEOPLE = [
   { name: '[Delivery company]', kind: 'COMPANY', defaultPay: '95.00' },
 ] as const;
 
+/** The client's logo (copied from ../brand): SVG for screens, PNG for printed documents. */
+export const DEMO_LOGO = {
+  screen: 'home-comfort-furniture-logo.svg',
+  print: 'home-comfort-furniture-logo-1000.png',
+};
+
 export const DEMO_SUPPLIERS = [
   { name: '[Supplier A]', notes: 'Sofas, recliners' },
   { name: '[Supplier B]', notes: 'Beds, mattresses, dining' },
   { name: '[Supplier C]', notes: 'Tables, chairs' },
 ];
 
-const SHAPES = ['Rectangle', 'Round', 'Square', 'Oval'];
-
-/** Categories with their category-specific fields (SRS 3.1). */
-export const DEMO_CATEGORIES: {
-  name: string;
-  attributes: {
-    name: string;
-    type: 'TEXT' | 'NUMBER' | 'SELECT';
-    unit?: string;
-    options?: string[];
-  }[];
-}[] = [
-  {
-    name: 'Sofas',
-    attributes: [
-      { name: 'Seats', type: 'NUMBER' },
-      { name: 'Fabric', type: 'TEXT' },
-      { name: 'Dimensions', type: 'TEXT', unit: 'in' },
-    ],
-  },
-  {
-    name: 'Beds',
-    attributes: [{ name: 'Size', type: 'SELECT', options: ['Twin', 'Double', 'Queen', 'King'] }],
-  },
-  {
-    name: 'Dining',
-    attributes: [
-      { name: 'Shape', type: 'SELECT', options: SHAPES },
-      { name: 'Tabletop material', type: 'TEXT' },
-      { name: 'Seats', type: 'NUMBER' },
-    ],
-  },
-  {
-    name: 'Coffee Tables',
-    attributes: [
-      { name: 'Shape', type: 'SELECT', options: SHAPES },
-      { name: 'Tabletop material', type: 'TEXT' },
-      { name: 'Base finish', type: 'TEXT' },
-      { name: 'Width (in)', type: 'NUMBER', unit: 'in' },
-      { name: 'Depth (in)', type: 'NUMBER', unit: 'in' },
-      { name: 'Height (in)', type: 'NUMBER', unit: 'in' },
-    ],
-  },
-  {
-    name: 'Side Tables',
-    attributes: [
-      { name: 'Shape', type: 'SELECT', options: SHAPES },
-      { name: 'Tabletop material', type: 'TEXT' },
-      { name: 'Base finish', type: 'TEXT' },
-      { name: 'Diameter (in)', type: 'NUMBER', unit: 'in' },
-      { name: 'Height (in)', type: 'NUMBER', unit: 'in' },
-    ],
-  },
-  {
-    name: 'Recliners',
-    attributes: [
-      { name: 'Fabric', type: 'TEXT' },
-      { name: 'Mechanism', type: 'SELECT', options: ['Manual', 'Power'] },
-    ],
-  },
-];
-
 /** Stock of one SKU: sellable on hand per location, and damaged (not for sale). */
 export interface DemoStock {
   showroom: number;
   warehouse: number;
-  damagedShowroom?: number;
+  /** Damaged units in the Showroom, waiting for the Owner's decision (DamagedStock mock-up). */
+  damagedShowroom?: { quantity: number; source: string; note: string };
 }
 
 export interface DemoSku {
@@ -367,30 +312,6 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     ],
   },
   {
-    name: 'Gold Pedestal Side Table',
-    category: 'Side Tables',
-    supplier: '[Supplier C]',
-    sellAs: 'SINGLE',
-    attributes: {
-      Shape: 'Round',
-      'Tabletop material': 'White marble',
-      'Base finish': 'Gold',
-      'Diameter (in)': 18,
-    },
-    pieces: [{ name: 'Gold Pedestal Side Table' }],
-    skus: [
-      {
-        code: 'SIDE-WHT-GLD',
-        variant: 'White marble / Gold',
-        piece: 'Gold Pedestal Side Table',
-        price: '249.00',
-        cost: '95.00',
-        lowStockLevel: 1,
-        stock: { showroom: 1, warehouse: 3 },
-      },
-    ],
-  },
-  {
     name: 'Aria Dining Chair',
     category: 'Dining',
     supplier: '[Supplier C]',
@@ -404,7 +325,11 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '149.00',
         cost: '82.00',
         lowStockLevel: 3,
-        stock: { showroom: 2, warehouse: 0, damagedShowroom: 1 },
+        stock: {
+          showroom: 2,
+          warehouse: 0,
+          damagedShowroom: { quantity: 1, source: 'Customer return', note: 'Scratch on seat' },
+        },
       },
     ],
   },
@@ -441,7 +366,11 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '899.00',
         cost: '510.00',
         lowStockLevel: 1,
-        stock: { showroom: 1, warehouse: 2, damagedShowroom: 1 },
+        stock: {
+          showroom: 1,
+          warehouse: 2,
+          damagedShowroom: { quantity: 1, source: 'Showroom', note: 'Mechanism stuck' },
+        },
       },
     ],
   },

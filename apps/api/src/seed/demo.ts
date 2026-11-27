@@ -5,13 +5,17 @@
  * Idempotent: it only adds what is missing. Opening stock is added once per SKU and location,
  * always together with its StockMovement (CLAUDE.md rule 8), so running it again never doubles stock.
  */
+import { readFile } from 'node:fs/promises';
 import { hash } from '@node-rs/argon2';
+import { saveAsset } from '../assets/asset-store.js';
+import { DEFAULT_DATA_DIR } from '../config.js';
+import { checkLogo } from '../settings/logo.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { Tx } from '../db/transaction.js';
 import {
   DEMO_BUSINESS,
-  DEMO_CATEGORIES,
   DEMO_CUSTOMERS,
+  DEMO_LOGO,
   DEMO_DELIVERY_PEOPLE,
   DEMO_PRODUCTS,
   DEMO_SUPPLIERS,
@@ -27,11 +31,25 @@ export class DemoSeedRefusedError extends Error {
   }
 }
 
+/** The client's logo files, copied from ../brand into the repository. */
+const BRAND_DIR = new URL('../../seed-assets/brand/', import.meta.url);
+
+export interface DemoSeedOptions {
+  /** Where uploaded files live (the logo is copied there). Default: DATA_DIR from the settings. */
+  dataDir?: string;
+}
+
 export async function seedDemo(
   prisma: PrismaClient,
   env: NodeJS.ProcessEnv = process.env,
+  options: DemoSeedOptions = {},
 ): Promise<void> {
   if (env.NODE_ENV === 'production') throw new DemoSeedRefusedError();
+  const dataDir = options.dataDir ?? env.DATA_DIR ?? process.env.DATA_DIR ?? DEFAULT_DATA_DIR;
+  const logos = {
+    screen: await readFile(new URL(DEMO_LOGO.screen, BRAND_DIR)),
+    print: await readFile(new URL(DEMO_LOGO.print, BRAND_DIR)),
+  };
 
   // Hash outside the transaction (Argon2id is deliberately slow).
   const hashed = await Promise.all(
@@ -49,6 +67,26 @@ export async function seedDemo(
         update: {},
         create: { id: 1, ...DEMO_BUSINESS },
       });
+      // The client's logo: SVG on screens, PNG on printed documents (only if none is set yet).
+      const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+      if (!settings.logoAssetId) {
+        const asset = await saveAsset(tx, dataDir, logos.screen, checkLogo(logos.screen), 'logo');
+        await tx.businessSettings.update({ where: { id: 1 }, data: { logoAssetId: asset.id } });
+      }
+      if (!settings.printLogoAssetId) {
+        const asset = await saveAsset(
+          tx,
+          dataDir,
+          logos.print,
+          checkLogo(logos.print),
+          'print-logo',
+        );
+        await tx.businessSettings.update({
+          where: { id: 1 },
+          data: { printLogoAssetId: asset.id },
+        });
+      }
+
       for (const name of DEMO_WORKSTATIONS) {
         await tx.workstation.upsert({ where: { name }, update: {}, create: { name } });
       }
@@ -88,28 +126,6 @@ export async function seedDemo(
       for (const supplier of DEMO_SUPPLIERS) {
         await tx.supplier.upsert({ where: { name: supplier.name }, update: {}, create: supplier });
       }
-      for (const category of DEMO_CATEGORIES) {
-        const row = await tx.category.upsert({
-          where: { name: category.name },
-          update: {},
-          create: { name: category.name },
-        });
-        for (const [sortOrder, attr] of category.attributes.entries()) {
-          await tx.categoryAttribute.upsert({
-            where: { categoryId_name: { categoryId: row.id, name: attr.name } },
-            update: {},
-            create: {
-              categoryId: row.id,
-              sortOrder,
-              name: attr.name,
-              type: attr.type,
-              unit: attr.unit ?? null,
-              options: attr.options ?? [],
-            },
-          });
-        }
-      }
-
       for (const product of DEMO_PRODUCTS) await seedProduct(tx, product, ownerId);
 
       for (const c of DEMO_CUSTOMERS) {
@@ -206,7 +222,11 @@ async function seedProduct(tx: Tx, p: DemoProduct, ownerId: string): Promise<voi
     });
 
     const opening = [
-      { location: 'Showroom', onHand: s.stock.showroom, damaged: s.stock.damagedShowroom ?? 0 },
+      {
+        location: 'Showroom',
+        onHand: s.stock.showroom,
+        damaged: s.stock.damagedShowroom?.quantity ?? 0,
+      },
       { location: 'Warehouse', onHand: s.stock.warehouse, damaged: 0 },
     ];
     for (const o of opening) {
@@ -232,10 +252,22 @@ async function seedProduct(tx: Tx, p: DemoProduct, ownerId: string): Promise<voi
         await tx.stockMovement.create({
           data: { ...movement, status: 'SELLABLE', qtyChange: o.onHand },
         });
-      if (o.damaged > 0)
+      if (o.damaged > 0 && s.stock.damagedShowroom) {
         await tx.stockMovement.create({
           data: { ...movement, status: 'DAMAGED', qtyChange: o.damaged },
         });
+        // Waiting for the Owner's decision (Inventory → Damaged stock).
+        await tx.damagedItem.create({
+          data: {
+            skuId: sku.id,
+            locationId,
+            quantity: o.damaged,
+            source: s.stock.damagedShowroom.source,
+            note: s.stock.damagedShowroom.note,
+            createdById: ownerId,
+          },
+        });
+      }
     }
   }
 }

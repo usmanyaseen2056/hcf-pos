@@ -71,6 +71,18 @@ describe('pageAllowed', () => {
     expect(pageAllowed('/owner', ['SETTINGS_MANAGE'])).toBe(false);
     expect(pageAllowed('/no-such-page', ['SETTINGS_MANAGE'])).toBe(false);
   });
+
+  it('inventory: everyone sees the list; adding, importing and changing stock need their permission', () => {
+    expect(pageAllowed('/inventory', ['SALE_CREATE'])).toBe(true);
+    expect(pageAllowed('/inventory/skus/abc', ['SALE_CREATE'])).toBe(true);
+    expect(pageAllowed('/inventory/import', ['SALE_CREATE'])).toBe(false);
+    expect(pageAllowed('/inventory/import', ['PRODUCTS_MANAGE'])).toBe(true);
+    expect(pageAllowed('/inventory/new/set', ['STOCK_MANAGE'])).toBe(false);
+    expect(pageAllowed('/inventory/adjust', ['PRODUCTS_MANAGE'])).toBe(false);
+    expect(pageAllowed('/inventory/count', ['STOCK_MANAGE'])).toBe(true);
+    expect(pageAllowed('/reports/stock', ['REPORTS_OWN'])).toBe(false);
+    expect(pageAllowed('/reports/stock', ['REPORTS_ALL'])).toBe(true);
+  });
 });
 
 describe('isOutage (owner bug 4)', () => {

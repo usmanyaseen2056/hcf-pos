@@ -10,6 +10,7 @@ the API is bypassed (run SQL directly in the test).
 |---|---|
 | StockLevel | `"onHand" >= 0 AND "damaged" >= 0` |
 | SetSizeComponent | `quantity > 0` |
+| DamagedItem | `quantity > 0` |
 | Sku | `price >= 0 AND "avgCost" >= 0 AND "lowStockLevel" >= 0` |
 | InvoiceLine | `quantity > 0`, `"discountAmount" >= 0`, `"lineTotal" >= 0`, `"lineTotal" = round(quantity * "unitPrice", 2) - "discountAmount"` |
 | InvoiceLineComponent | `quantity > 0`, `"deliveredQty" BETWEEN 0 AND quantity`, `"returnedQty" BETWEEN 0 AND quantity` (a delivered piece can later be returned, so the two are not added together) |

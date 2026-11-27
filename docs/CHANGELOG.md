@@ -1,5 +1,51 @@
 # Changelog
 
+## Phase 04 — Inventory: products, sets, stock (2026-11-27)
+
+- **Schema** (owner-approved, both copies + `database-rules.md`): `DamagedItem` table (68 tables) for
+  damaged items and the Owner's decision; `BusinessSettings.printLogoAssetId` (logo for printing).
+  Migration `damaged_items_and_print_logo`.
+- **Permission** `PRODUCTS_MANAGE` ("Add and edit products, and import them from Excel"): Owner; a
+  Manager if granted. Default product categories moved to the base seed (added once, only while there
+  are none).
+- **One `StockService`** for every stock change: locks the stock rows in a fixed order, uses
+  `packages/core` (`stockAfterChange`: never below zero; `checkCoversReservations`: reserved stock
+  stays), writes the movement and the level in the same transaction. Opening stock, transfers
+  (TR-n), adjustments (reason + Manager/Owner PIN of someone with stock permission), damaged-stock
+  decisions and approved counts all go through it, and each writes the Activity log.
+- **Products**: add/edit single items and sets (pieces, set sizes, piece-removal rule, colours, SKU
+  codes made up when empty — `packages/core` `suggestSkuCode` — and unique, opening stock per
+  location, photo in `DATA_DIR`). Set cost, profit and "customer saves" (`setSummary`) for the
+  Owner. Purchase cost is removed by the server for people without `SEE_COST_PROFIT` (tested on the
+  list, product, history and report).
+- **Inventory list, SKU history, stock adjustment, damaged stock, stock count** (draft, print sheet,
+  approve with PIN → adjustments "Stock count YYYY-MM-DD"), **stock value & low-stock report** (print
+  with the PNG logo, Excel export), **Settings → Categories**.
+- **Excel import** with exceljs: template `docs/templates/products-import.xlsx` (Instructions,
+  Products with 2 examples, Set sizes) built from the same column list the import reads
+  (`pnpm --filter @hcf/api templates`); sample file `sample-products-one-bad-row.xlsx` for the test.
+  Untrusted files: .xlsx/.csv only, ≤ 5 MB, ≤ 5,000 rows, zip checked before parsing (no encryption,
+  ≤ 200 parts, ≤ 60 MB unpacked, no DOCTYPE/ENTITY), formulas never run. Every bad row listed with
+  row number and reason; nothing imported until clean, or the Owner chooses "Import the good rows
+  only"; a product is imported whole or not at all; existing items listed as "already exists - price
+  and stock NOT changed"; checked again inside the import transaction; logged (`PRODUCTS_IMPORTED`).
+- **Logo**: the client's logo (from `../brand`) is the demo logo — SVG on the sign-in screen, menu and
+  Business settings; PNG for printing.
+- **Client decisions recorded (docs only)**: no cost to the client — no domain, no paid cloud, no live
+  remote dashboard; the Owner's remote access is his own Google Drive (reports PDF + Excel every hour
+  online and at closing, nightly encrypted backup; queued offline). Plain HTTP on the shop LAN:
+  `COOKIE_SECURE` now defaults to `https-only` everywhere; staff PCs on the shop network, customers on
+  a separate guest Wi-Fi. No sign-off or documents before delivery. Updated `srs.md` (Draft 1.5),
+  `phase-10.md` (Google Drive; check OAuth limits and tell the owner before building; backups include
+  `DATA_DIR`), `phase-11.md`, `PLAN.md`, `CLAUDE.md`, README.
+- **Tests**: core `inventory.test.ts`; API `check.test.ts` (import, untrusted files) and
+  `inventory.test.ts` (checklist 1–7 through the API); Playwright `inventory.spec.ts`. Test fix: the
+  tests' JavaScript clock now follows the test clock, so cookies no longer "expire" once the real date
+  passes the fixed test date (this made Phase 03 tests fail from 27 Nov).
+- **Fix: sign-in screen flicker.** On a new computer the sign-in screen showed "Who is signing in?"
+  for a moment before "Which computer is this?" (while the list of PCs loaded); it now waits for the
+  list. Found by the database-down browser test, which clicked into that moment.
+
 ## Phase 03 fixes — owner testing (2026-11-26)
 
 - **Sign-in opens the right page.** After every sign-in a person starts on their own Dashboard. Their

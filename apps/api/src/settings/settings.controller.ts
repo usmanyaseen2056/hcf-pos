@@ -19,7 +19,8 @@ import { Auth, type AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { zodDto } from '../common/zod-validation.pipe.js';
 import { MAX_LOGO_BYTES } from './logo.js';
-import { SettingsService } from './settings.service.js';
+import { sendImage } from '../assets/send-image.js';
+import { SettingsService, type LogoKind } from './settings.service.js';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const optionalText = (max: number) =>
@@ -88,16 +89,20 @@ export class SettingsController {
   @Public()
   @Get('assets/logo')
   async logo(@Res() res: Response) {
-    const logo = await this.settings.logo();
+    await this.sendLogo(res, 'screen');
+  }
+
+  /** The logo for printed documents (PNG/JPG; the screen logo if none was uploaded). */
+  @Public()
+  @Get('assets/print-logo')
+  async printLogo(@Res() res: Response) {
+    await this.sendLogo(res, 'print');
+  }
+
+  private async sendLogo(res: Response, kind: LogoKind) {
+    const logo = await this.settings.logo(kind);
     if (!logo) throw new AppError('NOT_FOUND', 'No logo has been uploaded.', HttpStatus.NOT_FOUND);
-    res.setHeader('Content-Type', logo.mimeType);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-    );
-    res.setHeader('Cache-Control', 'no-cache');
-    res.send(logo.bytes);
+    sendImage(res, logo);
   }
 
   @RequirePermission('SETTINGS_MANAGE')
@@ -127,7 +132,19 @@ export class SettingsController {
     @Auth() auth: AuthContext,
   ) {
     if (!file) throw new AppError('LOGO_MISSING', 'Choose a logo file.', HttpStatus.BAD_REQUEST);
-    await this.settings.uploadLogo(file.buffer, auth);
+    await this.settings.uploadLogo(file.buffer, 'screen', auth);
+    return { saved: true };
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Post('settings/print-logo')
+  @UseInterceptors(FileInterceptor('logo', { limits: { fileSize: MAX_LOGO_BYTES + 1, files: 1 } }))
+  async uploadPrintLogo(
+    @UploadedFile() file: { buffer: Buffer } | undefined,
+    @Auth() auth: AuthContext,
+  ) {
+    if (!file) throw new AppError('LOGO_MISSING', 'Choose a logo file.', HttpStatus.BAD_REQUEST);
+    await this.settings.uploadLogo(file.buffer, 'print', auth);
     return { saved: true };
   }
 

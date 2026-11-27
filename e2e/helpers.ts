@@ -6,6 +6,7 @@ import { expect, type Page } from '@playwright/test';
 export const OWNER = { name: 'Owner', password: 'owner123' };
 export const AYESHA = { name: 'Ayesha K.', password: 'ayesha123' };
 export const BILAL = { name: 'Bilal R.', password: 'bilal123' };
+export const MARIA = { name: 'Maria S.', password: 'maria123', pin: '2468' };
 
 export const mainMenu = (page: Page) => page.getByRole('navigation', { name: 'Main menu' });
 export const signInHeading = (page: Page) =>
@@ -13,14 +14,21 @@ export const signInHeading = (page: Page) =>
 
 /** On the sign-in screen: answer "Which computer is this?" if asked, tap the tile, sign in. */
 export async function signInHere(page: Page, who: { name: string; password: string }) {
-  const pc2 = page.getByRole('button', { name: 'PC-2', exact: true });
-  await expect(pc2.or(signInHeading(page)).first()).toBeVisible();
-  if (await pc2.isVisible()) await pc2.click();
-  await expect(signInHeading(page)).toBeVisible();
+  await chooseComputer(page, 'PC-2');
   await page.getByRole('button', { name: new RegExp(`^${escape(who.name)} `) }).click();
   await page.getByLabel(/Password for/).fill(who.password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(mainMenu(page)).toBeVisible();
+}
+
+/** "Which computer is this?" → choose one, until the sign-in tiles show. */
+export async function chooseComputer(page: Page, name: 'PC-1' | 'PC-2' | 'PC-3') {
+  const button = page.getByRole('button', { name, exact: true });
+  await expect(button.or(signInHeading(page)).first()).toBeVisible();
+  await expect(async () => {
+    if (await button.isVisible()) await button.click();
+    await expect(signInHeading(page)).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
 }
 
 /** Open the app and sign in. */

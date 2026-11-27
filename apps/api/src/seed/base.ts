@@ -1,6 +1,7 @@
 /**
  * BASE seed — reference data every installation needs. Safe in production.
- * Roles, permissions, tax rates, tax categories, expense categories, locations, document counters.
+ * Roles, permissions, tax rates, tax categories, expense categories, product categories (once),
+ * locations, document counters.
  *
  * Idempotent: it only adds what is missing. It never overwrites a row that already exists, so it
  * never resets a document counter or undoes a change the Owner made in Settings.
@@ -21,6 +22,7 @@ export const PERMISSIONS = {
   EXPENSE_ADD: 'Add expenses',
   DELIVERY_MANAGE: 'Schedule deliveries and mark them done',
   STOCK_MANAGE: 'Stock adjustments, transfers and counts',
+  PRODUCTS_MANAGE: 'Add and edit products, and import them from Excel',
   PURCHASING: 'Purchase orders, goods receipts and supplier payments',
   SETTINGS_MANAGE: 'Settings, users, permissions and tax',
   REPORTS_ALL: 'All reports',
@@ -50,6 +52,71 @@ export const ROLE_TEMPLATES: Record<'Owner' | 'Manager' | 'Cashier', PermissionC
     'REPORTS_OWN',
   ],
 };
+
+const SHAPES = ['Rectangle', 'Round', 'Square', 'Oval'];
+
+/**
+ * Default categories with their category-specific fields (SRS 3.1). Added once, only while there
+ * are no categories at all, so the Owner's own changes are never undone.
+ */
+export const DEFAULT_CATEGORIES: {
+  name: string;
+  attributes: {
+    name: string;
+    type: 'TEXT' | 'NUMBER' | 'SELECT';
+    unit?: string;
+    options?: string[];
+  }[];
+}[] = [
+  {
+    name: 'Sofas',
+    attributes: [
+      { name: 'Seats', type: 'NUMBER' },
+      { name: 'Fabric', type: 'TEXT' },
+      { name: 'Dimensions', type: 'TEXT', unit: 'in' },
+    ],
+  },
+  {
+    name: 'Beds',
+    attributes: [{ name: 'Size', type: 'SELECT', options: ['Twin', 'Double', 'Queen', 'King'] }],
+  },
+  {
+    name: 'Dining',
+    attributes: [
+      { name: 'Shape', type: 'SELECT', options: SHAPES },
+      { name: 'Tabletop material', type: 'TEXT' },
+      { name: 'Seats', type: 'NUMBER' },
+    ],
+  },
+  {
+    name: 'Coffee Tables',
+    attributes: [
+      { name: 'Shape', type: 'SELECT', options: SHAPES },
+      { name: 'Tabletop material', type: 'TEXT' },
+      { name: 'Base finish', type: 'TEXT' },
+      { name: 'Width (in)', type: 'NUMBER', unit: 'in' },
+      { name: 'Depth (in)', type: 'NUMBER', unit: 'in' },
+      { name: 'Height (in)', type: 'NUMBER', unit: 'in' },
+    ],
+  },
+  {
+    name: 'Side Tables',
+    attributes: [
+      { name: 'Shape', type: 'SELECT', options: SHAPES },
+      { name: 'Tabletop material', type: 'TEXT' },
+      { name: 'Base finish', type: 'TEXT' },
+      { name: 'Diameter (in)', type: 'NUMBER', unit: 'in' },
+      { name: 'Height (in)', type: 'NUMBER', unit: 'in' },
+    ],
+  },
+  {
+    name: 'Recliners',
+    attributes: [
+      { name: 'Fabric', type: 'TEXT' },
+      { name: 'Mechanism', type: 'SELECT', options: ['Manual', 'Power'] },
+    ],
+  },
+];
 
 const COUNTER_PREFIXES: Record<CounterKey, string> = {
   INVOICE: '',
@@ -112,6 +179,25 @@ export async function seedBaseInTx(tx: Tx, options: BaseSeedOptions = {}): Promi
     ['Other', false],
   ] as const) {
     await tx.expenseCategory.upsert({ where: { name }, update: {}, create: { name, isSystem } });
+  }
+
+  if ((await tx.category.count()) === 0) {
+    for (const category of DEFAULT_CATEGORIES) {
+      await tx.category.create({
+        data: {
+          name: category.name,
+          attributes: {
+            create: category.attributes.map((attr, sortOrder) => ({
+              sortOrder,
+              name: attr.name,
+              type: attr.type,
+              unit: attr.unit ?? null,
+              options: attr.options ?? [],
+            })),
+          },
+        },
+      });
+    }
   }
 
   for (const name of ['Showroom', 'Warehouse']) {

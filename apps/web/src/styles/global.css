@@ -59,6 +59,11 @@ a:hover {
   border-bottom: 2px solid var(--gold);
 }
 
+img.sidebar__logo {
+  width: 120px;
+  height: 120px;
+  object-fit: contain;
+}
 .sidebar__logo {
   font-family: var(--font-serif);
   font-size: 40px;
@@ -302,6 +307,12 @@ a:hover {
   align-items: center;
   gap: 14px;
   justify-content: center;
+}
+img.auth-brand__logo {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  background: none;
 }
 .auth-brand__logo {
   width: 64px;
@@ -634,4 +645,58 @@ a.btn--main {
   max-height: 120px;
   display: block;
   margin-bottom: 12px;
+}
+
+/* Printing (US Letter): only the page content, with the PNG logo header. */
+.print-only {
+  display: none;
+}
+.print-header {
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+.print-header p {
+  margin: 0;
+}
+.print-header__logo {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+}
+@page {
+  size: letter;
+  margin: 0.5in;
+}
+@media print {
+  .sidebar,
+  .topbar,
+  .no-print,
+  .tabs {
+    display: none !important;
+  }
+  .print-only {
+    display: flex;
+  }
+  body,
+  .shell,
+  .main {
+    background: #fff;
+  }
+  .card {
+    border: 0;
+    padding: 0;
+  }
+  .input {
+    border: 0;
+    border-bottom: 1px solid #999;
+    border-radius: 0;
+  }
+}
+
+.table--inventory td:first-child {
+  min-width: 190px;
+}
+.table--inventory td:last-child {
+  width: 1%;
 }

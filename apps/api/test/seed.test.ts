@@ -103,10 +103,10 @@ describe('seed', () => {
     await seedDemo(prisma, {});
     expect(await counts()).toEqual(first);
 
-    expect(first.products).toBe(8);
-    expect(first.skus).toBe(22);
+    expect(first.products).toBe(7); // Gold Pedestal Side Table is added by the owner in Phase 04 step 1
+    expect(first.skus).toBe(21);
     expect(first.permissions).toBe(Object.keys(PERMISSIONS).length);
-    expect(first.levels).toEqual({ onHand: 86, damaged: 2 });
+    expect(first.levels).toEqual({ onHand: 82, damaged: 2 });
   });
 
   it('document counters start at the demo numbers and are never reset', async () => {

@@ -10,33 +10,33 @@ Har phase ki poori testing list us ki file mein neeche "Owner's test checklist" 
 | 1 | Tue 24 Nov | Phase 00 — project ka dhancha, black & gold shell (`phase-00.md`) | App khulti hai, 13 menu items, "Database: connected", `pnpm test` pass, GitHub Actions hara |
 | 1–2 | Tue/Wed | Phase 00-B — Windows readiness (`phase-00b.md`) | GitHub Actions: Ubuntu **aur** Windows dono hare |
 | 2 | Wed 25 Nov | Phase 01 — hisaab ka engine (`phase-01.md`) | Saare tests pass (1.1 … 14), coverage 100% |
-| 3 | Thu 26 Nov | Phase 02 — database rules + sample data (`phase-02.md`) | `pnpm db:reset` chale, sample products/customers dikhen. **Client sign-off.** |
-| 4–5 | Fri 27 – Sat 28 Nov | Phase 03 — sign in, users, permissions, settings (`phase-03.md`) | Cashier ko Settings na dikhen, 5 ghalat password → lock, 10 min → lock screen. **Products ki Excel aaye.** |
+| 3 | Thu 26 Nov | Phase 02 — database rules + sample data (`phase-02.md`) | `pnpm db:reset` chale, sample products/customers dikhen |
+| 4–5 | Fri 27 – Sat 28 Nov | Phase 03 — sign in, users, permissions, settings (`phase-03.md`) | Cashier ko Settings na dikhen, 5 ghalat password → lock, 10 min → lock screen |
 | 6–7 | Sun 29 – Mon 30 Nov | Phase 04 — inventory, sets, Showroom/Warehouse (`phase-04.md`) | Set add, stock transfer, stock minus na ho, cashier ko cost na dikhe, Excel import |
-| 8–11 | Tue 1 – Fri 4 Dec | Phase 05 — POS sale, payment, invoice (`phase-05.md`) | Bill 1,692.10 / 84.61 / 1,776.71; set bina sofa 1,989.46; cash 361.19 → 361.20, change 18.80; 20% discount → PIN. **Gate: pehli asal sale.** |
+| 8–11 | Tue 1 – Fri 4 Dec | Phase 05 — POS sale, payment, invoice (`phase-05.md`) | Bill 1,692.10 / 84.61 / 1,776.71; set bina sofa 1,989.46; cash 361.19 → 361.20, change 18.80; 20% discount → PIN |
 | 12–13 | Sat 5 – Sun 6 Dec | Phase 06 — estimates, quotations, deliveries (`phase-06.md`) | Estimate → quotation → invoice; delivery done → $60 expense khud |
 | 14–15 | Mon 7 – Tue 8 Dec | Phase 07 — returns, exchanges (`phase-07.md`) | Chair wapsi 795.78; exchange 68.14; window ke baad block |
 | 16–17 | Wed 9 – Thu 10 Dec | Phase 08 — purchases, suppliers (`phase-08.md`) | Average cost 740.00; supplier balance |
-| 18 | Fri 11 Dec | Phase 09 — expenses, dashboards (`phase-09.md`) | Expense add → net profit kam. **Faisla: cloud wala hissa abhi ya baad mein.** |
-| 19 | Sat 12 Dec | Phase 09 — weekly, monthly, GST, net profit reports | Report totals aapas mein milen. **Printer dukaan mein; main PC chun liya.** |
-| 20 | Sun 13 Dec | Phase 10 — backup + restore, cloud agar waqt ho (`phase-10.md`) | "Back up now" → main PC ke backup folder mein file; restore guide se data wapas |
+| 18 | Fri 11 Dec | Phase 09 — expenses, dashboards (`phase-09.md`) | Expense add → net profit kam |
+| 19 | Sat 12 Dec | Phase 09 — weekly, monthly, GST, net profit reports | Report totals aapas mein milen |
+| 20 | Sun 13 Dec | Phase 10 — backup + restore, Google Drive par reports + backup (`phase-10.md`) | "Back up now" → main PC ke folder aur Google Drive mein file; restore guide se data, photos aur logo wapas |
 | 21–22 | Mon 14 – Tue 15 Dec | Phase 11 — main PC (Windows 11) par install (`phase-11.md`) | PC restart → app khud chale; 3 PCs se aik saath sale; printer |
-| 23 | Wed 16 Dec | Asal data import + staff training | Client products/stock check kare |
+| 23 | Wed 16 Dec | Delivery: asal products Excel import + staff training | Client products/stock check kare |
 | 24 | Thu 17 Dec | Parallel run + fixes | Purane hisaab se farq zero |
-| 25 | Fri 18 Dec | Parallel run + client sign-off | **GO-LIVE** |
+| 25 | Fri 18 Dec | Parallel run | **GO-LIVE** |
 
 ## Client se kab kya chahiye
 
-| Kab tak | Kya |
+Delivery se pehle client ko **kuch nahi** bheja jata: na sign-off, na documents, na template
+(faisla 27 Nov 2026). Products ki Excel template (`docs/templates/products-import.xlsx`) delivery
+ke din istemal hogi. Accountant / lawyer ke khule sawal (srs.md "Still open") recommended default
+ke saath chalte hain; delivery par client se confirm.
+
+| Kab | Kya |
 |---|---|
-| Thu 26 Nov | SRS + screens par sign-off; GST number, business details, logo |
-| Sat 28 Nov | Products ki Excel list (colors, sets ke pieces, cost, price, Showroom/Warehouse stock) |
-| Mon 30 Nov | Accountant: costing method, GST kab report ho, records kitne saal |
-| Thu 3 Dec | Return policy text, store credit, deposit policy, delivery charge refund, set price rule |
-| Sat 5 Dec | Estimate/quotation ki legal wording; delivery people ki list |
-| Wed 9 Dec | Suppliers ki list; purane customer baqaya aur supplier bills |
-| Sat 12 Dec | printer + main PC chosen, cloud provider |
-| Mon 14 Dec | Training ke liye staff ka waqt (16 Dec) aur parallel run (17–18 Dec) |
+| Delivery ka din (16 Dec) | Products Excel (template se), business details, GST number, staff ke naam |
+| Delivery ka din | Owner apna Google account Settings mein connect kare (reports + backup) |
+| Delivery ka din | Main PC aur printer chunna; staff PCs dukaan ke network par, customers guest Wi-Fi par |
 
 ## Har phase ka tareeqa
 1. Claude Code ko: `Read CLAUDE.md, then do docs/prompts/phase-XX.md. Show me your plan first and wait for my OK.`

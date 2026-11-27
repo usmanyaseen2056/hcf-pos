@@ -1,15 +1,15 @@
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ActivityService, changedFields } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
+import { readAsset, saveAsset } from '../assets/asset-store.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
 import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { checkLogo } from './logo.js';
+
+export type LogoKind = 'screen' | 'print';
 
 export interface BusinessInput {
   businessName: string;
@@ -67,7 +67,7 @@ export class SettingsService {
     const fields: Record<string, unknown> = Object.fromEntries(
       BUSINESS_FIELDS.map((f) => [f, s[f]]),
     );
-    return { ...fields, hasLogo: !!s.logoAssetId };
+    return { ...fields, hasLogo: !!s.logoAssetId, hasPrintLogo: !!s.printLogoAssetId };
   }
 
   async saveBusiness(input: BusinessInput, by: AuthContext) {
@@ -105,7 +105,11 @@ export class SettingsService {
     return rows.map((c) => ({ key: c.key, next: `${c.prefix}${c.nextNumber}` }));
   }
 
-  async uploadLogo(bytes: Buffer, by: AuthContext) {
+  /**
+   * "screen" = sign-in screen, sidebar and settings (PNG, JPG or safe SVG);
+   * "print" = printed documents (PNG or JPG only, so every printer driver shows it the same).
+   */
+  async uploadLogo(bytes: Buffer, kind: LogoKind, by: AuthContext) {
     const settings = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
     if (!settings) {
       throw new AppError(
@@ -115,22 +119,25 @@ export class SettingsService {
       );
     }
     const type = checkLogo(bytes);
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const dir = join(this.config.values.DATA_DIR, 'assets');
-    const fileName = `logo-${sha256.slice(0, 16)}.${type.extension}`;
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, fileName), bytes);
+    if (kind === 'print' && type.mimeType === 'image/svg+xml') {
+      throw new AppError(
+        'LOGO_NOT_ALLOWED',
+        'The logo for printing must be a PNG or JPG.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
     await this.prisma.$transaction(async (tx) => {
-      const asset = await tx.asset.create({
-        data: {
-          fileName,
-          mimeType: type.mimeType,
-          sizeBytes: bytes.length,
-          sha256,
-          storagePath: join('assets', fileName),
-        },
+      const asset = await saveAsset(
+        tx,
+        this.config.values.DATA_DIR,
+        bytes,
+        type,
+        kind === 'print' ? 'print-logo' : 'logo',
+      );
+      await tx.businessSettings.update({
+        where: { id: 1 },
+        data: kind === 'print' ? { printLogoAssetId: asset.id } : { logoAssetId: asset.id },
       });
-      await tx.businessSettings.update({ where: { id: 1 }, data: { logoAssetId: asset.id } });
       await this.activity.log(
         {
           action: 'SETTINGS_CHANGED',
@@ -140,7 +147,7 @@ export class SettingsService {
           entityId: '1',
           details: {
             section: 'Business & invoice',
-            logo: { type: type.mimeType, bytes: bytes.length },
+            [kind === 'print' ? 'printLogo' : 'logo']: { type: type.mimeType, bytes: bytes.length },
           },
         },
         tx,
@@ -148,14 +155,16 @@ export class SettingsService {
     });
   }
 
-  async logo(): Promise<{ bytes: Buffer; mimeType: string } | null> {
+  /** The screen logo, or for "print" the print logo (falling back to the screen logo). */
+  async logo(kind: LogoKind = 'screen'): Promise<{ bytes: Buffer; mimeType: string } | null> {
     const s = await this.prisma.businessSettings.findUnique({
       where: { id: 1 },
-      include: { logo: true },
+      include: { logo: true, printLogo: true },
     });
-    if (!s?.logo) return null;
-    const bytes = await readFile(join(this.config.values.DATA_DIR, s.logo.storagePath));
-    return { bytes, mimeType: s.logo.mimeType };
+    const asset = kind === 'print' ? (s?.printLogo ?? s?.logo) : s?.logo;
+    if (!asset) return null;
+    const bytes = await readAsset(this.config.values.DATA_DIR, asset.storagePath);
+    return { bytes, mimeType: asset.mimeType };
   }
 
   // ── Tax ────────────────────────────────────────────────────────────────

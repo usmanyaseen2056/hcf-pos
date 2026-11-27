@@ -9,6 +9,7 @@ import {
   signIn,
   signInHeading,
   switchAwayAndBack,
+  chooseComputer,
 } from './helpers.js';
 
 /**
@@ -31,7 +32,7 @@ test('database down, then back: the pill turns red then green, and the app recov
   const otherPc = await browser.newContext();
   const counter = await otherPc.newPage();
   await counter.goto('/');
-  await counter.getByRole('button', { name: 'PC-1', exact: true }).click();
+  await chooseComputer(counter, 'PC-1');
   await expect(counter.getByRole('button', { name: /^Owner / })).toBeVisible();
 
   try {

@@ -1,13 +1,14 @@
 import { NavLink } from 'react-router';
 import { useSignOut, type Me } from '../api/session';
 import { allowed, MENU, SIGN_OUT_ICON } from '../menu';
+import { Logo } from './Logo';
 
 export function Sidebar({ me }: { me: Me }) {
   const signOut = useSignOut();
   return (
     <nav aria-label="Main menu" className="sidebar">
       <div className="sidebar__brand">
-        <span className="sidebar__logo">HCF</span>
+        <Logo className="sidebar__logo" fallback="HCF" />
         <span className="sidebar__name">
           HOME COMFORT
           <br />

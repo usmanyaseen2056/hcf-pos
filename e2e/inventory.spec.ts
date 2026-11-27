@@ -1,0 +1,231 @@
+import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
+import { AYESHA, mainMenu, MARIA, openSettingsTab, OWNER, signIn, signOut } from './helpers.js';
+
+/**
+ * Phase 04 — the owner's test checklist, clicked through as a person would
+ * (own database hcf_pos_e2e; see apps/api/test/support/e2e-stack.ts).
+ */
+
+const SAMPLE = fileURLToPath(
+  new URL('../docs/templates/sample-products-one-bad-row.xlsx', import.meta.url),
+);
+
+const openInventory = async (page: Page) => {
+  await mainMenu(page).getByRole('link', { name: 'Inventory' }).click();
+  await expect(page.getByRole('table', { name: 'Products' })).toBeVisible();
+};
+const rowOf = (page: Page, product: string, variant: string) =>
+  page
+    .getByRole('table', { name: 'Products' })
+    .getByRole('row')
+    .filter({ hasText: product })
+    .filter({ hasText: variant });
+/** The row's cells, once the row is there (the list refreshes after typing in the search box). */
+async function cells(page: Page, product: string, variant: string) {
+  const row = rowOf(page, product, variant).first();
+  await expect(row).toBeVisible();
+  return row.getByRole('cell').allInnerTexts();
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test('1. add the Gold Pedestal Side Table: 2 finishes, stock in Showroom and Warehouse', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  await openInventory(page);
+  await page.getByRole('link', { name: 'Add single item' }).click();
+  await page.getByLabel('Product name').fill('Gold Pedestal Side Table');
+  await page.getByLabel('Category').selectOption({ label: 'Side Tables' });
+  await page.getByLabel('Shape').selectOption('Round');
+  await page.getByLabel('Diameter (in)').fill('18');
+  await page.getByLabel('Purchase cost').fill('95.00');
+  await page.getByLabel('Selling price (before GST)').fill('249.00');
+  await expect(page.getByTestId('profit')).toHaveText(
+    'Profit per item $154.00 (61.8%) · Owner only',
+  );
+  await page.getByLabel('Finish 1', { exact: true }).fill('White marble / Gold');
+  await page.getByLabel('SKU White marble / Gold').fill('SIDE-WHT-GLD');
+  await page.getByLabel('Opening stock Showroom White marble / Gold').fill('1');
+  await page.getByLabel('Opening stock Warehouse White marble / Gold').fill('3');
+  await page.getByRole('button', { name: 'Add finish / colour' }).click();
+  await page.getByLabel('Finish 2', { exact: true }).fill('Black marble / Gold');
+  await page.getByLabel('Opening stock Warehouse Black marble / Gold').fill('2');
+  await page.getByRole('button', { name: 'Save product' }).click();
+
+  await expect(page.getByRole('table', { name: 'Products' })).toBeVisible();
+  await page.getByLabel('Search product, SKU or color').fill('Gold Pedestal');
+  // Product | SKU | Cost | Price | Showroom | Warehouse | Reserved | Available
+  expect(
+    (await cells(page, 'Gold Pedestal Side Table', 'White marble / Gold')).slice(1, 8),
+  ).toEqual(['SIDE-WHT-GLD', '$95.00', '$249.00', '1', '3', '0', '4']);
+  const black = await cells(page, 'Gold Pedestal Side Table', 'Black marble / Gold');
+  expect(black[1]).toMatch(/^GLD-BLC/); // made up automatically
+  expect(black.slice(4, 8)).toEqual(['0', '2', '0', '2']);
+});
+
+test('2. add a 3-piece sofa set: sets available = the lowest piece stock', async ({ page }) => {
+  await signIn(page, OWNER);
+  await openInventory(page);
+  await page.getByRole('link', { name: 'Add set' }).click();
+  await page.getByLabel('Product name').fill('Tess Sofa Set');
+  await page.getByLabel('Category').selectOption({ label: 'Sofas' });
+  await page.getByRole('button', { name: 'Add piece' }).click();
+  const pieces = [
+    ['Sofa', '900.00', '1699.99', '5'],
+    ['Loveseat', '650.00', '1299.99', '3'],
+    ['Chair', '350.00', '799.99', '4'],
+  ];
+  for (const [i, [name, cost, price]] of pieces.entries()) {
+    await page.getByLabel(`Piece ${i + 1} name`).fill(name!);
+    await page.getByLabel(`Piece ${i + 1} purchase cost`).fill(cost!);
+    await page.getByLabel(`Piece ${i + 1} individual price`).fill(price!);
+  }
+  await page.getByLabel('Set size 1 price').fill('3599.99');
+  await expect(page.getByTestId('set-figures')).toContainText(
+    'Set cost $1,900.00 · Profit $1,699.99 (47.2%)',
+  );
+  await expect(page.getByText('Customer saves vs pieces $199.98 (5.3%)')).toBeVisible();
+  await page.getByLabel('Colour 1', { exact: true }).fill('Grey');
+  for (const [name, , , qty] of pieces) {
+    await page.getByLabel(`Opening stock Warehouse Grey ${name}`).fill(qty!);
+  }
+  await expect(page.getByRole('cell', { name: '3 sets' })).toBeVisible();
+  await page.getByRole('button', { name: 'Save product' }).click();
+
+  await page.getByLabel('Search product, SKU or color').fill('Tess');
+  const row = await cells(page, 'Tess Sofa Set', 'Grey');
+  expect(row.slice(4, 8)).toEqual(['0 sets', '3 sets', '0', '3 sets']);
+});
+
+test('3–5. transfer a chair, adjust only with a PIN, never below zero', async ({ page }) => {
+  await signIn(page, OWNER);
+  await openInventory(page);
+  await page.getByRole('link', { name: 'Stock adjustment' }).click();
+  await expect(page.getByRole('region', { name: 'Stock adjustment' })).toBeVisible();
+  await page.getByLabel('Product', { exact: true }).fill('Tess');
+  await page.getByRole('button', { name: /Tess Sofa Set · Chair · Grey/ }).click();
+  await expect(page.getByTestId('adjust-warehouse')).toHaveText('4');
+
+  // 3. Warehouse → Showroom: both numbers change; the history shows the transfer.
+  await page.getByLabel('Move Warehouse → Showroom').check();
+  await page.getByLabel('Quantity').fill('1');
+  await expect(page.getByTestId('adjust-after')).toHaveText('Showroom after 1 · Warehouse after 3');
+  await page.getByRole('button', { name: 'Save adjustment' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: /Saved as transfer TR-\d+/ }),
+  ).toBeVisible();
+  await expect(page.getByTestId('adjust-showroom')).toHaveText('1');
+  await expect(page.getByTestId('adjust-warehouse')).toHaveText('3');
+  await page.getByRole('link', { name: 'History' }).click();
+  const movements = page.getByRole('table', { name: 'Movements' });
+  await expect(movements.getByRole('row').filter({ hasText: 'Transfer in' })).toContainText(
+    'Showroom',
+  );
+  await expect(movements.getByRole('row').filter({ hasText: 'Transfer out' })).toContainText(
+    'Warehouse',
+  );
+  await page.getByRole('link', { name: 'Move or adjust' }).click();
+
+  // 4. Remove 1 without a PIN → refused. With Maria's PIN → done.
+  await page.getByLabel('Remove (lost / found less)').check();
+  await page.getByLabel('Where').selectOption('Showroom');
+  await page.getByLabel('Reason').selectOption('Lost / stolen');
+  await page.getByLabel('Quantity').fill('1');
+  await page.getByRole('button', { name: 'Save adjustment' }).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'A Manager or Owner PIN is needed for this change.',
+  );
+  await expect(page.getByTestId('adjust-showroom')).toHaveText('1');
+  await page.getByLabel('Approved by').selectOption({ label: 'Maria S. (Manager)' });
+  await page.getByLabel('Manager / Owner PIN').fill(MARIA.pin);
+  await page.getByRole('button', { name: 'Save adjustment' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+  await expect(page.getByTestId('adjust-showroom')).toHaveText('0');
+
+  // 5. More than there is → refused, nothing changes.
+  await page.getByLabel('Where').selectOption('Warehouse');
+  await page.getByLabel('Quantity').fill('99');
+  await page.getByLabel('Manager / Owner PIN').fill(MARIA.pin);
+  await page.getByRole('button', { name: 'Save adjustment' }).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'Not enough stock: only 3 for sale here. Stock can never go below zero.',
+  );
+  await expect(page.getByTestId('adjust-warehouse')).toHaveText('3');
+});
+
+test('6. a cashier does not see purchase cost, and cannot add products or change stock', async ({
+  page,
+}) => {
+  await signIn(page, AYESHA);
+  await openInventory(page);
+  const table = page.getByRole('table', { name: 'Products' });
+  await expect(table.getByRole('columnheader', { name: 'Selling price' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Purchase cost' })).toHaveCount(0);
+  await expect(page.getByText('Stock value (at cost)')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Add set' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Stock adjustment' })).toHaveCount(0);
+  await page.goto('/inventory/import');
+  await expect(page.getByText('Access refused')).toBeVisible();
+});
+
+test('7. import the sample Excel file with one bad row: good rows imported, bad row explained', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  await openInventory(page);
+  await page.getByRole('link', { name: 'Import from Excel' }).click();
+  await page.getByLabel(/Excel file \(\.xlsx\) or CSV/).setInputFiles(SAMPLE);
+  await expect(page.getByTestId('import-ready')).toHaveText('5');
+  await expect(page.getByTestId('import-need-fixing')).toHaveText('1');
+  await expect(page.getByTestId('import-duplicates')).toHaveText('1');
+  await expect(page.getByRole('table', { name: 'Problems' }).getByRole('row').nth(1)).toHaveText(
+    /7\s*Category “Side Table” unknown — did you mean “Side Tables”\?/,
+  );
+  await expect(page.getByRole('table', { name: 'Skipped — already exists' })).toContainText(
+    'Milano Sofa 3-Seater · Grey (MIL-3-GRY)already exists - price and stock NOT changed',
+  );
+  // Nothing is imported until the file is clean…
+  await expect(page.getByRole('button', { name: /^Import \d+ products?$/ })).toBeDisabled();
+  // …unless the Owner chooses the good rows only.
+  await page.getByRole('button', { name: 'Import the good rows only' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toContainText(
+    'Imported 3 products: 5 SKUs, 20 units of opening stock',
+  );
+
+  await openInventory(page);
+  await page.getByLabel('Search product, SKU or color').fill('Bistro');
+  await expect(rowOf(page, 'Bistro Dining Set', 'Black')).toBeVisible();
+  await page.getByLabel('Search product, SKU or color').fill('Cleo');
+  await expect(page.getByText('No products match.')).toBeVisible();
+
+  await openSettingsTab(page, 'Activity log');
+  await expect(page.getByRole('cell', { name: 'Products imported' }).first()).toBeVisible();
+  await signOut(page);
+});
+
+test('logo: the client logo on the sign-in screen, the menu and Business settings', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByRole('img', { name: 'Home Comfort Furniture' }).first()).toBeVisible();
+  await signIn(page, OWNER);
+  await expect(mainMenu(page).getByRole('img', { name: 'Home Comfort Furniture' })).toBeVisible();
+  await openSettingsTab(page, 'Business & invoice');
+  await expect(page.getByRole('img', { name: 'Current logo', exact: true })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Current logo for printing' })).toBeVisible();
+});
+
+test('categories: Settings → Categories lists the details each category asks for', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  await openSettingsTab(page, 'Categories');
+  await expect(
+    page
+      .getByRole('table', { name: 'Categories' })
+      .getByRole('row')
+      .filter({ hasText: 'Side Tables' }),
+  ).toContainText('Shape, Tabletop material, Base finish, Diameter (in), Height (in)');
+});

@@ -41,7 +41,9 @@ export function BusinessTab() {
   const business = useQuery({
     queryKey: ['settings', 'business'],
     queryFn: () =>
-      api<(Record<keyof Input, string | null> & { hasLogo: boolean }) | null>('/settings/business'),
+      api<
+        (Record<keyof Input, string | null> & { hasLogo: boolean; hasPrintLogo: boolean }) | null
+      >('/settings/business'),
   });
   const counters = useQuery({
     queryKey: ['settings', 'counters'],
@@ -137,7 +139,8 @@ export function BusinessTab() {
         </form>
       </section>
 
-      <LogoCard hasLogo={!!business.data?.hasLogo} canUpload={!!business.data} />
+      <LogoCard kind="screen" has={!!business.data?.hasLogo} canUpload={!!business.data} />
+      <LogoCard kind="print" has={!!business.data?.hasPrintLogo} canUpload={!!business.data} />
 
       <section className="card">
         <h2 className="card__title">Document numbers</h2>
@@ -166,31 +169,64 @@ export function BusinessTab() {
   );
 }
 
-function LogoCard({ hasLogo, canUpload }: { hasLogo: boolean; canUpload: boolean }) {
+const LOGO = {
+  screen: {
+    title: 'Logo',
+    note: 'Shown on the sign-in screen and the menu.',
+    upload: '/settings/logo',
+    src: '/api/assets/logo',
+    label: 'Upload logo (PNG, JPG or SVG, up to 2 MB)',
+    accept: '.png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml',
+  },
+  print: {
+    title: 'Logo for printing',
+    note: 'Printed on invoices, receipts and reports. If empty, the logo above is used.',
+    upload: '/settings/print-logo',
+    src: '/api/assets/print-logo',
+    label: 'Upload logo for printing (PNG or JPG, up to 2 MB)',
+    accept: '.png,.jpg,.jpeg,image/png,image/jpeg',
+  },
+} as const;
+
+function LogoCard({
+  kind,
+  has: hasLogo,
+  canUpload,
+}: {
+  kind: 'screen' | 'print';
+  has: boolean;
+  canUpload: boolean;
+}) {
+  const logo = LOGO[kind];
   const qc = useQueryClient();
   const [version, setVersion] = useState(() => Date.now());
   const upload = useSave(
     (file: File) => {
       const data = new FormData();
       data.append('logo', file);
-      return api('/settings/logo', { method: 'POST', body: data });
+      return api(logo.upload, { method: 'POST', body: data });
     },
     [['settings']],
   );
   return (
-    <section className="card">
-      <h2 className="card__title">Logo</h2>
+    <section className="card" aria-label={logo.title}>
+      <h2 className="card__title">{logo.title}</h2>
+      <p className="muted small">{logo.note}</p>
       {hasLogo ? (
-        <img className="logo-preview" src={`/api/assets/logo?v=${version}`} alt="Current logo" />
+        <img
+          className="logo-preview"
+          src={`${logo.src}?v=${version}`}
+          alt={`Current ${logo.title.toLowerCase()}`}
+        />
       ) : (
-        <p className="muted">No logo yet — the client's logo will be added later.</p>
+        <p className="muted">No logo yet.</p>
       )}
       <div className="field">
-        <label htmlFor="logo-file">Upload logo (PNG, JPG or SVG, up to 2 MB)</label>
+        <label htmlFor={`logo-file-${kind}`}>{logo.label}</label>
         <input
-          id="logo-file"
+          id={`logo-file-${kind}`}
           type="file"
-          accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml"
+          accept={logo.accept}
           disabled={!canUpload || upload.isPending}
           onChange={(e) => {
             const file = e.target.files?.[0];

@@ -39,7 +39,7 @@ describe('sign-in and the session cookie', () => {
     const cookie = cookieOf(res)!;
     expect(cookie).toMatch(/HttpOnly/);
     expect(cookie).toMatch(/SameSite=Strict/);
-    expect(cookie).not.toMatch(/Secure/); // COOKIE_SECURE=https-only over plain http (tests, LAN before Phase 11)
+    expect(cookie).not.toMatch(/Secure/); // COOKIE_SECURE=https-only over plain http (the shop LAN)
     const key = cookie.split(';')[0]!.split('=')[1]!;
     expect(key.length).toBeGreaterThanOrEqual(43); // 256 bits
     // The database stores only the fingerprint, never the key.
@@ -52,7 +52,7 @@ describe('sign-in and the session cookie', () => {
     expect((await activity(user.id, 'SIGN_IN')).length).toBe(1);
   });
 
-  it('COOKIE_SECURE=always marks the cookie Secure (production)', async () => {
+  it('COOKIE_SECURE=always marks the cookie Secure (only if the shop moves to HTTPS)', async () => {
     const secure = await startTestApp({ config: { COOKIE_SECURE: 'always' } });
     try {
       const user = await createUser(secure.prisma);

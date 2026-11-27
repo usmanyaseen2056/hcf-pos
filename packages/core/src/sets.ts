@@ -83,3 +83,50 @@ export function allocateSetLine(
     remainderIndex: indexOfLargest(prices),
   });
 }
+
+export interface SetSummaryInput {
+  /** S: the set size's price. */
+  setPrice: MoneyInput;
+  pieces: readonly { individualPrice: MoneyInput; cost: MoneyInput; quantity: number }[];
+}
+
+export interface SetSummary {
+  /** SRS 3.2: set purchase cost = Σ piece cost × quantity. */
+  cost: Decimal;
+  /** F: Σ individual prices × quantity ("pieces bought alone"). */
+  individualTotal: Decimal;
+  /** S − cost, and as % of S (null when S is 0). Owner only on screen. */
+  profit: Decimal;
+  profitPct: Decimal | null;
+  /** "Customer saves vs pieces": F − S, and as % of F (null when F is 0). */
+  savings: Decimal;
+  savingsPct: Decimal | null;
+}
+
+/**
+ * The figures under a set's price (AddProductSet mock-up): Modern Sofa Set 3,599.99 with pieces
+ * 1,699.99 / 1,299.99 / 799.99 costing 900 / 650 / 350 → cost 1,900.00, profit 1,699.99 (47.22%),
+ * customer saves 199.98 (5.26%).
+ */
+export function setSummary(input: SetSummaryInput): SetSummary {
+  const S = money(input.setPrice);
+  check(!S.isNegative(), 'The set price must not be negative.');
+  check(input.pieces.length > 0, 'A set needs at least one piece.');
+  for (const piece of input.pieces) checkQuantity(piece.quantity, 'Piece quantity', 1);
+  const cost = round2(sum(input.pieces.map((p) => money(p.cost).times(p.quantity))));
+  const individualTotal = round2(
+    sum(input.pieces.map((p) => money(p.individualPrice).times(p.quantity))),
+  );
+  const profit = round2(S.minus(cost));
+  const savings = round2(individualTotal.minus(S));
+  return {
+    cost,
+    individualTotal,
+    profit,
+    profitPct: S.greaterThan(0) ? round2(profit.dividedBy(S).times(100)) : null,
+    savings,
+    savingsPct: individualTotal.greaterThan(0)
+      ? round2(savings.dividedBy(individualTotal).times(100))
+      : null,
+  };
+}

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 /** apps/api/data — files such as the logo (git-ignored). Works from src/ and dist/. */
-const DEFAULT_DATA_DIR = fileURLToPath(new URL('../data', import.meta.url));
+export const DEFAULT_DATA_DIR = fileURLToPath(new URL('../data', import.meta.url));
 
 const ConfigSchema = z
   .object({
@@ -17,9 +17,10 @@ const ConfigSchema = z
       .default('info'),
     /**
      * The ONE place that decides the session cookie's "Secure" flag:
-     *  - always:     only ever sent over HTTPS (production default; HTTPS arrives in Phase 11);
-     *  - https-only: set when the request came over HTTPS, so sign-in can still be tried from
-     *                another PC over plain http:// on the shop network before Phase 11.
+     *  - https-only: Secure only when the request came over HTTPS (default everywhere). The shop runs
+     *                plain http:// on its LAN (client decision 27 Nov 2026: no certificate, no
+     *                domain), so the cookie must not be Secure there or nobody could sign in;
+     *  - always:     only ever sent over HTTPS (only if the shop ever moves to HTTPS).
      */
     COOKIE_SECURE: z.enum(['always', 'https-only']).optional(),
     /** Folder for uploaded files (logo, later receipts). Not readable by normal users in production. */
@@ -27,7 +28,7 @@ const ConfigSchema = z
   })
   .transform((c) => ({
     ...c,
-    COOKIE_SECURE: c.COOKIE_SECURE ?? (c.NODE_ENV === 'production' ? 'always' : 'https-only'),
+    COOKIE_SECURE: c.COOKIE_SECURE ?? 'https-only',
   }));
 
 export type AppConfig = z.infer<typeof ConfigSchema>;

@@ -7,6 +7,7 @@ import {
   type ExceptionFilter,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { CalculationError } from '@hcf/core';
 import { AppError, type ErrorBody } from './app-error.js';
 
 const CODE_BY_STATUS: Record<number, string> = {
@@ -83,6 +84,13 @@ export function toErrorBody(exception: unknown): { status: number; body: ErrorBo
     const body: ErrorBody = { code: exception.code, message: exception.message };
     if (exception.details) body.details = exception.details;
     return { status: exception.getStatus(), body };
+  }
+  // A money or stock rule refused the request (e.g. STOCK_NEGATIVE): its message is for people.
+  if (exception instanceof CalculationError) {
+    return {
+      status: HttpStatus.CONFLICT,
+      body: { code: exception.code, message: exception.message },
+    };
   }
   if (exception instanceof HttpException) {
     const status = exception.getStatus();

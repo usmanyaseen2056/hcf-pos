@@ -3,6 +3,7 @@ import type { Server } from 'node:http';
 import type { DynamicModule, INestApplication, Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { vi } from 'vitest';
 import { configureApp } from '../../src/app.factory.js';
 import { AppModule } from '../../src/app.module.js';
 import { hashSecret } from '../../src/auth/passwords.js';
@@ -16,20 +17,28 @@ import { seedDemo } from '../../src/seed/demo.js';
 import { DEMO_COUNTER_STARTS } from '../../src/seed/demo-data.js';
 
 /** A clock the tests move by hand: jump 10 minutes or to 04:00 without waiting. */
+/**
+ * The shop's clock in tests. JavaScript's own Date follows it too (vi.setSystemTime), so the test
+ * browser's cookie jar judges "has this session cookie expired?" by the same time as the server.
+ * Without that, tests began to fail once the real date passed the fixed test date.
+ */
 export class TestClock extends Clock {
   private t: number;
   constructor(iso = '2026-11-26T18:00:00Z') {
     super();
     this.t = Date.parse(iso);
+    vi.setSystemTime(this.t);
   }
   override now(): Date {
     return new Date(this.t);
   }
   advance(ms: number): void {
     this.t += ms;
+    vi.setSystemTime(this.t);
   }
   set(iso: string): void {
     this.t = Date.parse(iso);
+    vi.setSystemTime(this.t);
   }
 }
 
