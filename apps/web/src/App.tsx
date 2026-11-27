@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
+import { useEffect, type ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
 import type { Me, PermissionCode } from './api/session';
 import { AuthGate } from './auth/AuthGate';
+import { rememberPage } from './auth/lastPage';
 import { AccessRefusedPage } from './auth/screens';
 import { AppShell } from './layout/AppShell';
 import { allowed, MENU } from './menu';
@@ -23,7 +24,20 @@ function Guard({
   return allowed({ anyOf }, me.permissions) ? <>{children}</> : <AccessRefusedPage />;
 }
 
+/** Remember the page this person is on (restored only for them — see auth/lastPage.ts). */
+function useRememberPage(userId: string) {
+  const { pathname, search } = useLocation();
+  useEffect(() => rememberPage(userId, pathname + search), [userId, pathname, search]);
+  // Also at the very moment the page is reloaded or closed, whatever the screen has drawn so far.
+  useEffect(() => {
+    const save = () => rememberPage(userId, window.location.pathname + window.location.search);
+    window.addEventListener('pagehide', save);
+    return () => window.removeEventListener('pagehide', save);
+  }, [userId]);
+}
+
 export function AppRoutes({ me }: { me: Me }) {
+  useRememberPage(me.user.id);
   const placeholders = MENU.filter((item) => item.path !== '/' && item.path !== '/settings');
   return (
     <Routes>

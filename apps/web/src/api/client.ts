@@ -87,3 +87,14 @@ export function errorMessage(error: unknown): string {
   if (error instanceof ServerUnreachableError) return error.message;
   return 'Something went wrong. Please try again.';
 }
+
+/**
+ * "The shop server or its database is away for now" — not a sign-out and not a mistake by the
+ * person. Screens keep what they show and re-read everything when the connection is back.
+ */
+export function isOutage(error: unknown): boolean {
+  return (
+    error instanceof ServerUnreachableError ||
+    (error instanceof ApiError && error.code === 'DATABASE_UNAVAILABLE')
+  );
+}

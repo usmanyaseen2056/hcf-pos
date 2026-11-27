@@ -31,12 +31,20 @@ export async function fetchHealth(): Promise<HealthReport> {
   throw new ServerUnreachableError();
 }
 
-/** Health of the shop server, refreshed every 15 seconds. */
+/** How often the pill checks: every 5 seconds, every 2 while something is down. */
+export const HEALTH_EVERY_MS = 5_000;
+export const HEALTH_WHILE_DOWN_MS = 2_000;
+
+/** Health of the shop server. Keeps checking while the window is behind another one. */
 export function useHealth() {
   return useQuery({
     queryKey: ['health'],
     queryFn: fetchHealth,
-    refetchInterval: 15_000,
+    refetchInterval: (query) =>
+      query.state.status === 'success' && query.state.data?.database === 'connected'
+        ? HEALTH_EVERY_MS
+        : HEALTH_WHILE_DOWN_MS,
+    refetchIntervalInBackground: true,
     retry: 1,
     retryDelay: 1_000,
   });

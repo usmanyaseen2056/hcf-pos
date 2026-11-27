@@ -1,15 +1,50 @@
+import os from 'node:os';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vitest/config';
+import { defineConfig, type Plugin } from 'vitest/config';
+
+const PORT = 5173;
+
+/** This computer's addresses on the shop network / Wi-Fi (what another PC or a phone types). */
+function networkAddresses(): string[] {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .filter((a) => a && a.family === 'IPv4' && !a.internal)
+    .map((a) => a!.address);
+}
+
+/** Print, in plain words, the address to open on this computer and on the others. */
+function printAddresses(): Plugin {
+  return {
+    name: 'hcf-print-addresses',
+    configureServer(server) {
+      server.httpServer?.once('listening', () => {
+        const lines = [
+          '',
+          '  Home Comfort POS is running.',
+          `  On this computer:                 http://localhost:${PORT}`,
+          ...networkAddresses().map(
+            (ip) => `  Other PCs / phones on this Wi-Fi: http://${ip}:${PORT}`,
+          ),
+          '',
+        ];
+        if (networkAddresses().length === 0)
+          lines.splice(3, 0, '  (Not connected to a network: other PCs cannot reach it yet.)');
+        server.config.logger.info(lines.join('\n'));
+      });
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), printAddresses()],
   server: {
-    port: 5173,
+    port: PORT,
     strictPort: true,
-    // Listen on the shop network too, so the other PCs can open http://<this-computer>:5173.
-    host: true,
-    // During development the API runs separately; in production it serves these screens itself.
-    proxy: { '/api': 'http://localhost:3000' },
+    // Every network address, so the other PCs (and phones) can open http://<this-computer>:5173.
+    host: '0.0.0.0',
+    // During development the API runs separately on this computer; the screens reach it through
+    // this same address (…:5173/api). In production the API serves these screens itself.
+    proxy: { '/api': 'http://127.0.0.1:3000' },
   },
   test: {
     include: ['src/**/*.test.{ts,tsx}'],

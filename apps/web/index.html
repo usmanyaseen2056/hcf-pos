@@ -6,7 +6,26 @@
     <title>Home Comfort POS</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Shown until the app starts, so the screen is never blank (owner bug 3). -->
+    <div id="root">
+      <p id="boot" style="font-family: sans-serif; text-align: center; margin-top: 30vh">
+        Home Comfort POS is loading…
+      </p>
+    </div>
+    <noscript>
+      <p style="font-family: sans-serif; text-align: center">
+        Please turn on JavaScript in this browser to use Home Comfort POS.
+      </p>
+    </noscript>
+    <script>
+      // Old browsers cannot run the app: say so instead of staying blank.
+      setTimeout(function () {
+        var boot = document.getElementById('boot');
+        if (boot)
+          boot.textContent =
+            'Home Comfort POS could not start in this browser. Please use an up-to-date Chrome, Edge or Safari, and check the address starts with http:// (not https://).';
+      }, 15000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

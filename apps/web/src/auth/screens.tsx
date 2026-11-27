@@ -72,7 +72,9 @@ export function SignInScreen({ notice }: { notice?: string | undefined }) {
   const signIn = useSignIn();
   const users = useQuery({
     queryKey: ['auth', 'users'],
-    queryFn: () => api<UserTile[]>('/auth/users'),
+    queryFn: () => api<UserTile[]>('/auth/users', { background: true }),
+    // Users added or made inactive on another PC appear here without a reload.
+    refetchInterval: 15_000,
   });
   const workstations = useQuery({
     queryKey: ['workstations'],

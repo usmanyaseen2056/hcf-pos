@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
+import { forgetPage, pageAfterSignIn } from '../auth/lastPage';
 import { api, ApiError } from './client';
 
 export type PermissionCode =
@@ -64,26 +66,46 @@ function useRefreshMe() {
   return () => qc.invalidateQueries({ queryKey: ['me'] });
 }
 
+/** Forget what the last person saw (everything except "who am I" and the status pill). */
+function forgetScreens(qc: ReturnType<typeof useQueryClient>) {
+  qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' && q.queryKey[0] !== 'health' });
+}
+
+/**
+ * Sign in, then open the right page straight away (owner bug 1): this person's Dashboard, or the
+ * page they were on if their own session ended by itself. Never the previous person's page.
+ */
 export function useSignIn() {
-  const refresh = useRefreshMe();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   return useMutation({
-    mutationFn: (input: { username: string; password: string; workstationId: string | null }) =>
-      api('/auth/sign-in', { method: 'POST', body: input }),
-    onSuccess: async () => {
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' && q.queryKey[0] !== 'health' });
-      await refresh();
+    mutationFn: async (input: {
+      username: string;
+      password: string;
+      workstationId: string | null;
+    }) => {
+      await api('/auth/sign-in', { method: 'POST', body: input });
+      return api<Me>('/me');
+    },
+    onSuccess: (me) => {
+      forgetScreens(qc);
+      // Both in the same render: the app first appears on the new page, not the old one.
+      void navigate(pageAfterSignIn(me), { replace: true });
+      qc.setQueryData(['me'], me);
     },
   });
 }
 
 export function useSignOut() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   return useMutation({
     mutationFn: () => api('/auth/sign-out', { method: 'POST' }),
     onSettled: () => {
       // Forget everything this person saw, and show the sign-in screen straight away.
-      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' && q.queryKey[0] !== 'health' });
+      forgetPage();
+      forgetScreens(qc);
+      void navigate('/', { replace: true });
       qc.setQueryData(['me'], null);
     },
   });

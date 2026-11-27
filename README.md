@@ -50,22 +50,22 @@ Stop the app with **Ctrl + C**. Stop the database with `pnpm db:down` (your data
 
 ## All commands
 
-| Command             | What it does                                                        |
-| ------------------- | ------------------------------------------------------------------- |
-| `pnpm install`      | Install everything (once, and after pulling new code)               |
-| `pnpm db:up`        | Start PostgreSQL in Docker                                          |
-| `pnpm db:down`      | Stop PostgreSQL (data is kept)                                      |
-| `pnpm db:migrate`   | Apply database changes                                              |
-| `pnpm db:seed`      | Load sample data (base + demo; safe to run again)                   |
-| `pnpm db:seed:base` | Load only the base data (no test users) — what a real install uses  |
-| `pnpm db:reset`     | **Erase the local database** and rebuild it with sample data        |
-| `pnpm dev`          | Start the API (port 3000) and the screens (http://localhost:5173)   |
-| `pnpm build`        | Build everything for production                                     |
-| `pnpm test`         | All tests; API tests use their own test database (Docker must run)  |
-| `pnpm test:unit`    | Only the tests that need no database                                |
-| `pnpm test:e2e`     | Browser tests (first time: `pnpm exec playwright install chromium`) |
-| `pnpm lint`         | Check code style                                                    |
-| `pnpm typecheck`    | Check TypeScript types                                              |
+| Command             | What it does                                                                    |
+| ------------------- | ------------------------------------------------------------------------------- |
+| `pnpm install`      | Install everything (once, and after pulling new code)                           |
+| `pnpm db:up`        | Start PostgreSQL in Docker                                                      |
+| `pnpm db:down`      | Stop PostgreSQL (data is kept)                                                  |
+| `pnpm db:migrate`   | Apply database changes                                                          |
+| `pnpm db:seed`      | Load sample data (base + demo; safe to run again)                               |
+| `pnpm db:seed:base` | Load only the base data (no test users) — what a real install uses              |
+| `pnpm db:reset`     | **Erase the local database** and rebuild it with sample data                    |
+| `pnpm dev`          | Start the API (port 3000) and the screens (http://localhost:5173)               |
+| `pnpm build`        | Build everything for production                                                 |
+| `pnpm test`         | All tests; API tests use their own test database (Docker must run)              |
+| `pnpm test:unit`    | Only the tests that need no database                                            |
+| `pnpm test:e2e`     | Browser tests (first time: `pnpm exec playwright install chromium`) — see below |
+| `pnpm lint`         | Check code style                                                                |
+| `pnpm typecheck`    | Check TypeScript types                                                          |
 
 ## Test logins (sample data, local testing only)
 
@@ -96,14 +96,21 @@ the app are.
   8 characters, different from the old one). Changing or resetting a password signs that person out
   on every other PC.
 - Passwords and PINs are stored only as Argon2id hashes and never written to any log.
+- **After every sign-in you start on your own Dashboard.** Only when your own session ended by itself
+  (04:00, password reset) and you sign in again on the same browser tab are you taken back to the
+  page you were on — if you may still open it. "Sign out" forgets it.
+- **If the database stops** (or the main PC's database restarts) nobody is signed out: the pill turns
+  red ("Database not connected") and, when it is back, it turns green and every screen fills in again
+  by itself within a few seconds. No reload, no restart.
 
 ## Using it from the other shop PCs (during development)
 
-1. On the Mac, run `pnpm dev`. The screens listen on the shop network too.
-2. Find the Mac's address: System Settings → Wi-Fi (or Network) → Details → IP address, e.g.
-   `192.168.1.12`.
-3. On the other PC, open Chrome or Edge at `http://192.168.1.12:5173`. If the Mac asks whether to allow
+1. On the Mac, run `pnpm dev`. When it is ready it prints the address to use, for example:
+   `Other PCs / phones on this Wi-Fi: http://192.168.1.13:5173`.
+2. On the other PC or phone (on the **same Wi-Fi**, not mobile data or a guest network), type that
+   address exactly, starting with `http://` (not `https://`). If the Mac asks whether to allow
    incoming connections for "node", click **Allow**.
+3. If the page says the app could not start, update the browser (Chrome, Edge or Safari).
 
 How the sign-in stays safe on the shop network:
 
@@ -130,6 +137,13 @@ The goal is that the other PCs need **nothing installed**:
    the shop Wi-Fi. Not recommended.
 
 On the main PC itself, `http://localhost` is treated by browsers as a secure address.
+
+## Browser tests (`pnpm test:e2e`)
+
+They use the sample data in your local database, one test at a time. One test really runs
+`pnpm db:down` and `pnpm db:up` (about a minute without the database), and the users test adds
+users named "E2E …" and makes them inactive again (users are never deleted). Run
+`pnpm db:reset` afterwards if you want a clean sample database.
 
 ## Sample data
 

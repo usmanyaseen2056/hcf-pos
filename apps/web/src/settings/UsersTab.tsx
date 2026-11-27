@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryKey } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -26,6 +26,11 @@ interface UserRow {
 }
 
 const USERS: readonly string[] = ['settings', 'users'];
+/**
+ * Everything that shows users: this table (and the Activity log's user filter), the sign-in tiles,
+ * and "who am I" — the top bar and menu change at once when the Owner edits their own user.
+ */
+export const USER_LISTS: QueryKey[] = [USERS, ['auth', 'users'], ['me']];
 
 const percent = z
   .string()
@@ -127,11 +132,11 @@ function AddUser() {
   });
   const create = useSave(
     (input: NewUserOutput) => api('/users', { method: 'POST', body: input }),
-    [USERS],
+    USER_LISTS,
   );
   const e = form.formState.errors;
   return (
-    <section className="card">
+    <section className="card" aria-label="Add user">
       <h2 className="card__title">Add user</h2>
       <form
         className="form-grid"
@@ -229,12 +234,12 @@ function EditUser({ user, me }: { user: UserRow; me: Me }) {
   });
   const save = useSave(
     (input: EditInput) => api(`/users/${user.id}`, { method: 'PATCH', body: input }),
-    [USERS],
+    USER_LISTS,
   );
   const action = useSave(
     ({ path, body }: { path: string; body?: unknown }) =>
       api(`/users/${user.id}/${path}`, { method: 'POST', body: body ?? {} }),
-    [USERS],
+    USER_LISTS,
   );
   const [tempPassword, setTempPassword] = useState('');
   const [pin, setPin] = useState('');
@@ -370,7 +375,7 @@ function PermissionsEditor({ user, me }: { user: UserRow; me: Me }) {
   const save = useSave(
     (overrides: Record<string, boolean>) =>
       api(`/users/${user.id}/permissions`, { method: 'PUT', body: { overrides } }),
-    [USERS],
+    USER_LISTS,
   );
   const codes = Object.keys(me.allPermissions) as PermissionCode[];
   const changes = Object.fromEntries(

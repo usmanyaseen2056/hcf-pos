@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { api } from '../api/client';
 import { usePublicSettings } from '../api/session';
 import { shopToday } from '../time';
-import { FormField, Status, useSave } from './common';
+import { FormField, LoadState, Status, useSave } from './common';
 
 // ── Tax ──────────────────────────────────────────────────────────────────
 
@@ -133,6 +133,14 @@ export function DiscountsTab() {
     (input: DiscountInput) => api('/settings/discounts', { method: 'PUT', body: input }),
     [['settings', 'discounts']],
   );
+  if (!current.isSuccess) {
+    return (
+      <section className="card">
+        <h2 className="card__title">Profit protection</h2>
+        <LoadState query={current} />
+      </section>
+    );
+  }
   return (
     <section className="card">
       <h2 className="card__title">Profit protection</h2>

@@ -187,3 +187,16 @@ export function allowed(
 ): boolean {
   return !item.anyOf || item.anyOf.some((code) => permissions.includes(code));
 }
+
+/** Pages that are not in the menu, with who may open them. */
+export const OTHER_PAGES: readonly Pick<MenuItem, 'path' | 'anyOf'>[] = [
+  { path: '/owner', anyOf: ['SEE_COST_PROFIT'] },
+];
+
+/** May someone with these permissions open this address? Unknown addresses: no. */
+export function pageAllowed(pathname: string, permissions: readonly PermissionCode[]): boolean {
+  const item =
+    OTHER_PAGES.find((p) => p.path === pathname || pathname.startsWith(`${p.path}/`)) ??
+    menuItemFor(pathname);
+  return !!item && allowed(item, permissions);
+}

@@ -1,5 +1,28 @@
 # Changelog
 
+## Phase 03 fixes — owner testing (2026-11-26)
+
+- **Sign-in opens the right page.** After every sign-in a person starts on their own Dashboard. Their
+  last page is restored only for the same person, only if they may open it, and only when their
+  session ended by itself; "Sign out" forgets it. (Before: Bilal signed in on the Owner's
+  Settings > Users page.)
+- **Lists refresh after every change**: the users table, the Activity log, the sign-in tiles and the
+  top bar (your own name and permissions) are re-read after add, edit, reset, unlock, inactive/active
+  and permission changes; every settings save also refreshes the Activity log. The sign-in tiles
+  re-check every 15 seconds, so a user added on another PC appears there too. API answers are sent
+  with `Cache-Control: no-store`, so no browser shows an old copy.
+- **Database down / back up**: the API now answers `503 DATABASE_UNAVAILABLE` (one short log line)
+  instead of a generic 500, so the screens no longer sign people out while the database is away. The
+  status pill checks every 5 seconds (2 while something is down), also when the window is behind
+  the Terminal, and when the connection is back every screen re-reads its data by itself — no reload,
+  no restart of `pnpm dev`. Settings forms show "Loading…" or the error instead of empty fields, so an
+  empty form can no longer be saved over the real settings.
+- **Network**: `pnpm dev` listens on `0.0.0.0` and prints the address for other PCs and phones; the
+  screens reach the API through that same address (`…:5173/api`). The page shows "loading" text
+  (and a plain message if the browser cannot run the app) instead of staying blank.
+- Tests: API `database-down.test.ts`; web `lastPage.test.ts`; Playwright `sign-in-landing`,
+  `users-list`, `settings-activity`, `database-down`, `network` (16 browser tests, one at a time).
+
 ## Phase 03 — Sign-in, users, permissions, settings, activity log (2026-11-26)
 
 - **Schema:** new `Session` table (67 tables) — owner-approved; both schema copies, the ERD index and

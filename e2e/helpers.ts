@@ -1,0 +1,88 @@
+/// <reference lib="dom" />
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import { expect, type Page } from '@playwright/test';
+
+/** Demo logins (pnpm db:seed). */
+export const OWNER = { name: 'Owner', password: 'owner123' };
+export const AYESHA = { name: 'Ayesha K.', password: 'ayesha123' };
+export const BILAL = { name: 'Bilal R.', password: 'bilal123' };
+
+export const mainMenu = (page: Page) => page.getByRole('navigation', { name: 'Main menu' });
+export const signInHeading = (page: Page) =>
+  page.getByRole('heading', { name: 'Who is signing in?' });
+
+/** On the sign-in screen: answer "Which computer is this?" if asked, tap the tile, sign in. */
+export async function signInHere(page: Page, who: { name: string; password: string }) {
+  const pc2 = page.getByRole('button', { name: 'PC-2', exact: true });
+  await expect(pc2.or(signInHeading(page)).first()).toBeVisible();
+  if (await pc2.isVisible()) await pc2.click();
+  await expect(signInHeading(page)).toBeVisible();
+  await page.getByRole('button', { name: new RegExp(`^${escape(who.name)} `) }).click();
+  await page.getByLabel(/Password for/).fill(who.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(mainMenu(page)).toBeVisible();
+}
+
+/** Open the app and sign in. */
+export async function signIn(page: Page, who: { name: string; password: string }, url = '/') {
+  await page.goto(url);
+  await signInHere(page, who);
+}
+
+export async function signOut(page: Page) {
+  await mainMenu(page).getByRole('button', { name: 'Sign out' }).click();
+  await expect(signInHeading(page)).toBeVisible();
+}
+
+/** Click through the menu and the Settings tabs, as a person would. */
+export async function openSettingsTab(page: Page, tab: string) {
+  await mainMenu(page).getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByText(tab).click();
+}
+
+/** The status pill at the top right. */
+export const pill = (page: Page) =>
+  page.getByRole('status').filter({ hasText: /Shop server|Database|Checking/ });
+
+/**
+ * What Chrome on a Mac does when the Terminal window covers it and the person then comes back:
+ * the page is hidden, then visible again (screens re-check their data at that moment).
+ */
+export async function switchAwayAndBack(page: Page) {
+  await page.evaluate(async () => {
+    const set = (state: 'hidden' | 'visible') => {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+      window.dispatchEvent(new Event('visibilitychange'));
+    };
+    set('hidden');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    set('visible');
+  });
+}
+
+/** Run a root package script (pnpm db:down …) the way the owner does; returns what it printed. */
+export function runPnpm(script: string, timeoutMs = 90_000) {
+  const started = Date.now();
+  const result = spawnSync('pnpm', [script], {
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    shell: process.platform === 'win32',
+  });
+  return {
+    status: result.status,
+    output: `${result.stdout}${result.stderr}`,
+    seconds: (Date.now() - started) / 1000,
+  };
+}
+
+/** This computer's address on the shop network / Wi-Fi (what a phone or another PC types). */
+export function lanAddress(): string | undefined {
+  return Object.values(os.networkInterfaces())
+    .flat()
+    .find((a) => a && a.family === 'IPv4' && !a.internal)?.address;
+}
+
+function escape(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

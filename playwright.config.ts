@@ -8,7 +8,11 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
+  // One test at a time: they share the development database, and one of them stops it.
+  workers: 1,
   reporter: 'list',
+  // The first page after "pnpm dev" starts can take a few seconds (Vite prepares the screens).
+  expect: { timeout: 10_000 },
   use: {
     baseURL: 'http://localhost:5173',
     trace: 'retain-on-failure',

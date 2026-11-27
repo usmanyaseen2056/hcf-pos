@@ -1,3 +1,4 @@
+import os from 'node:os';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
@@ -12,7 +13,12 @@ async function bootstrap(): Promise<void> {
   configureApp(app);
   // All network interfaces, so the other shop PCs can reach the main PC.
   await app.listen(config.API_PORT, '0.0.0.0');
-  app.get(Logger).log(`API ready on http://localhost:${config.API_PORT}/api/health`);
+  const logger = app.get(Logger);
+  logger.log(`API ready on http://localhost:${config.API_PORT}/api/health`);
+  for (const a of Object.values(os.networkInterfaces()).flat()) {
+    if (a && a.family === 'IPv4' && !a.internal)
+      logger.log(`Other PCs reach this one at http://${a.address}:${config.API_PORT}`);
+  }
 }
 
 void bootstrap();

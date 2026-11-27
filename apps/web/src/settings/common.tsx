@@ -1,15 +1,23 @@
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import type { FieldError } from 'react-hook-form';
-import { errorMessage } from '../api/client';
+import { errorMessage, isOutage } from '../api/client';
 
-/** A save button's mutation: refresh the listed queries afterwards and show a short message. */
+/** Every settings change writes an Activity log line, so the log is always refreshed too. */
+const ALWAYS_REFRESH: QueryKey[] = [['activity']];
+
+/**
+ * A save button's mutation: afterwards every list showing what changed is re-read, so the screen
+ * never needs a reload (owner bug 2), and a short message is shown.
+ */
 export function useSave<T>(fn: (input: T) => Promise<unknown>, refresh: QueryKey[]) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,
     onSuccess: async () => {
-      await Promise.all(refresh.map((queryKey) => qc.invalidateQueries({ queryKey })));
+      await Promise.all(
+        [...refresh, ...ALWAYS_REFRESH].map((queryKey) => qc.invalidateQueries({ queryKey })),
+      );
     },
   });
 }
@@ -61,4 +69,26 @@ export function FormField({
       )}
     </div>
   );
+}
+
+/**
+ * While a form's saved values are loading or could not be loaded, show that instead of an empty
+ * form — an empty form could be saved over the real settings (owner bug 4). Returns null when
+ * the data is there.
+ */
+export function LoadState({
+  query,
+}: {
+  query: { isPending: boolean; isError: boolean; error: unknown };
+}) {
+  if (query.isPending) return <p className="muted">Loading…</p>;
+  if (query.isError) {
+    return (
+      <p className="alert alert--danger" role="alert">
+        {errorMessage(query.error)}
+        {isOutage(query.error) ? ' This fills in again by itself when the connection is back.' : ''}
+      </p>
+    );
+  }
+  return null;
 }

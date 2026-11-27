@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { api } from '../api/client';
-import { FormField, Status, useSave } from './common';
+import { FormField, LoadState, Status, useSave } from './common';
 
 const optional = z
   .string()
@@ -62,6 +62,15 @@ export function BusinessTab() {
   );
   const e = form.formState.errors;
   const reg = form.register;
+
+  if (!business.isSuccess) {
+    return (
+      <section className="card">
+        <h2 className="card__title">Business details (printed on every document)</h2>
+        <LoadState query={business} />
+      </section>
+    );
+  }
 
   return (
     <div className="stack-lg">
