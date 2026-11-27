@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { lanAddress, OWNER, pill, signIn } from './helpers.js';
+import { E2E_WEB_PORT, lanAddress, OWNER, pill, signIn } from './helpers.js';
 
 /**
  * Owner bug report 3 (Phase 03): a phone on the same Wi-Fi opened http://<Mac IP>:5173 and saw
@@ -10,14 +10,14 @@ const ip = lanAddress();
 test.describe('through the network address (another PC or a phone on the same Wi-Fi)', () => {
   test.skip(!ip, 'This computer has no network address (not connected to Wi-Fi or a network).');
 
-  test('the API answers through http://<network address>:5173/api', async ({ request }) => {
-    const res = await request.get(`http://${ip}:5173/api/health`);
+  test('the API answers through http://<network address>/api', async ({ request }) => {
+    const res = await request.get(`http://${ip}:${E2E_WEB_PORT}/api/health`);
     expect(res.status()).toBe(200);
     expect(await res.json()).toMatchObject({ database: 'connected' });
   });
 
-  test('the app opens and signs in through http://<network address>:5173', async ({ page }) => {
-    await signIn(page, OWNER, `http://${ip}:5173/`);
+  test('the app opens and signs in through http://<network address>', async ({ page }) => {
+    await signIn(page, OWNER, `http://${ip}:${E2E_WEB_PORT}/`);
     expect(new URL(page.url()).hostname).toBe(ip);
     await expect(pill(page)).toHaveText('Shop server connected');
   });
@@ -29,7 +29,7 @@ test.describe('through the network address (another PC or a phone on the same Wi
       hasTouch: true,
     });
     const page = await phone.newPage();
-    await page.goto(`http://${ip}:5173/`);
+    await page.goto(`http://${ip}:${E2E_WEB_PORT}/`);
     await expect(
       page
         .getByRole('heading', { name: 'Which computer is this?' })

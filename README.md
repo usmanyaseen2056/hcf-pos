@@ -140,10 +140,12 @@ On the main PC itself, `http://localhost` is treated by browsers as a secure add
 
 ## Browser tests (`pnpm test:e2e`)
 
-They use the sample data in your local database, one test at a time. One test really runs
-`pnpm db:down` and `pnpm db:up` (about a minute without the database), and the users test adds
-users named "E2E …" and makes them inactive again (users are never deleted). Run
-`pnpm db:reset` afterwards if you want a clean sample database.
+They run their **own copy of the shop**, so they never touch your sample data or your containers:
+database `hcf_pos_e2e` (dropped, recreated and loaded with the sample data on every run), API on port
+3100 and screens on port 5174. Your `pnpm dev` (database `hcf_pos`, ports 3000 / 5173) can keep
+running. Docker's PostgreSQL must be running (`pnpm db:up`). The "database down" test does not stop
+anything: a switch between the test API and PostgreSQL cuts and refuses connections, the way a
+stopped database does.
 
 ## Sample data
 

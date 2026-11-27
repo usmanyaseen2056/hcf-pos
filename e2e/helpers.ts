@@ -1,5 +1,4 @@
 /// <reference lib="dom" />
-import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import { expect, type Page } from '@playwright/test';
 
@@ -61,20 +60,19 @@ export async function switchAwayAndBack(page: Page) {
   });
 }
 
-/** Run a root package script (pnpm db:down …) the way the owner does; returns what it printed. */
-export function runPnpm(script: string, timeoutMs = 90_000) {
-  const started = Date.now();
-  const result = spawnSync('pnpm', [script], {
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    shell: process.platform === 'win32',
-  });
-  return {
-    status: result.status,
-    output: `${result.stdout}${result.stderr}`,
-    seconds: (Date.now() - started) / 1000,
-  };
+/** The browser tests' database switch (see apps/api/test/support/e2e-stack.ts). */
+async function databaseSwitch(state: 'down' | 'up') {
+  const res = await fetch(`http://127.0.0.1:3199/database/${state}`, { method: 'POST' });
+  if (!res.ok) throw new Error(`Database switch did not answer (${res.status}).`);
 }
+
+/** "The database stopped": the e2e API's connections are cut and new ones refused. */
+export const databaseDown = () => databaseSwitch('down');
+/** "The database is back". */
+export const databaseUp = () => databaseSwitch('up');
+
+/** The screens' port in the browser tests' own setup. */
+export const E2E_WEB_PORT = 5174;
 
 /** This computer's address on the shop network / Wi-Fi (what a phone or another PC types). */
 export function lanAddress(): string | undefined {

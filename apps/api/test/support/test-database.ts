@@ -16,31 +16,42 @@ function loadRootEnv(): void {
   if (!process.env.DATABASE_URL && existsSync(ROOT_ENV)) process.loadEnvFile(ROOT_ENV);
 }
 
-/** postgresql://…/hcf_pos → postgresql://…/hcf_pos_test */
-export function testDatabaseUrl(): string {
+/** Throw-away databases: "_test" for the API tests, "_e2e" for the browser tests. */
+export type ThrowAwaySuffix = '_test' | '_e2e';
+
+/** postgresql://…/hcf_pos → postgresql://…/hcf_pos_test (or …_e2e) */
+export function throwAwayDatabaseUrl(suffix: ThrowAwaySuffix, override?: string): string {
   loadRootEnv();
-  if (process.env.TEST_DATABASE_URL) return process.env.TEST_DATABASE_URL;
+  if (override) return override;
   const base = process.env.DATABASE_URL;
   if (!base) throw new Error('DATABASE_URL is missing. Copy .env.example to .env.');
   const url = new URL(base);
   const name = url.pathname.slice(1);
-  if (!name.endsWith('_test')) url.pathname = `/${name}_test`;
+  if (!name.endsWith(suffix)) url.pathname = `/${name}${suffix}`;
   return url.toString();
 }
 
-function databaseName(url: string): string {
+export function testDatabaseUrl(): string {
+  return throwAwayDatabaseUrl('_test', process.env.TEST_DATABASE_URL);
+}
+
+function databaseName(url: string, suffix: ThrowAwaySuffix): string {
   const name = new URL(url).pathname.slice(1);
-  // Safety: only ever drop a database whose name clearly marks it as a test database.
-  if (!/^[A-Za-z0-9_]+_test$/.test(name)) {
-    throw new Error(`Refusing to recreate "${name}": test database names must end with "_test".`);
+  // Safety: only ever drop a database whose name clearly marks it as throw-away — never hcf_pos.
+  if (!new RegExp(`^[A-Za-z0-9_]+${suffix}$`).test(name)) {
+    throw new Error(`Refusing to recreate "${name}": its name must end with "${suffix}".`);
   }
   return name;
 }
 
 /** Drop and recreate the test database, then apply every migration in order. */
 export async function recreateTestDatabase(): Promise<void> {
-  const url = testDatabaseUrl();
-  const name = databaseName(url);
+  await recreateDatabase(testDatabaseUrl(), '_test');
+}
+
+/** Drop and recreate a throw-away database (name must end with `suffix`), then migrate it. */
+export async function recreateDatabase(url: string, suffix: ThrowAwaySuffix): Promise<void> {
+  const name = databaseName(url, suffix);
 
   const adminUrl = new URL(url);
   adminUrl.pathname = '/postgres';

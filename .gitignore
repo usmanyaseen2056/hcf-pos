@@ -12,3 +12,4 @@ playwright-report/
 *.log
 apps/api/data/
 apps/api/test-data/
+apps/api/e2e-data/

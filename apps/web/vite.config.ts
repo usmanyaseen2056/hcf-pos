@@ -2,7 +2,9 @@ import os from 'node:os';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vitest/config';
 
-const PORT = 5173;
+// 5173 / 3000 for "pnpm dev"; the browser tests run their own copy on other ports (HCF_*_PORT).
+const PORT = Number(process.env.HCF_WEB_PORT ?? 5173);
+const API_PORT = Number(process.env.HCF_API_PORT ?? 3000);
 
 /** This computer's addresses on the shop network / Wi-Fi (what another PC or a phone types). */
 function networkAddresses(): string[] {
@@ -44,7 +46,7 @@ export default defineConfig({
     host: '0.0.0.0',
     // During development the API runs separately on this computer; the screens reach it through
     // this same address (…:5173/api). In production the API serves these screens itself.
-    proxy: { '/api': 'http://127.0.0.1:3000' },
+    proxy: { '/api': `http://127.0.0.1:${API_PORT}` },
   },
   test: {
     include: ['src/**/*.test.{ts,tsx}'],

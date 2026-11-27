@@ -22,6 +22,10 @@
   (and a plain message if the browser cannot run the app) instead of staying blank.
 - Tests: API `database-down.test.ts`; web `lastPage.test.ts`; Playwright `sign-in-landing`,
   `users-list`, `settings-activity`, `database-down`, `network` (16 browser tests, one at a time).
+- **Browser tests have their own shop** (owner request): database `hcf_pos_e2e`, recreated every run,
+  API on 3100 and screens on 5174 (`apps/api/test/support/e2e-stack.ts`). The development database
+  `hcf_pos` and the Docker containers are never touched; "database down" is simulated by a
+  connection switch between the test API and PostgreSQL.
 
 ## Phase 03 — Sign-in, users, permissions, settings, activity log (2026-11-26)
 
