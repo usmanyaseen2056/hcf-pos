@@ -170,6 +170,15 @@ stopped database does.
   good rows only". Items that already exist are skipped and listed as "already exists - price and
   stock NOT changed". Files are treated as untrusted: .xlsx or .csv only, at most 5 MB and 5,000
   rows; formulas are never run. Each import is written in the Activity log.
+- **Inventory → Re-stock** (permission "Stock adjustments, transfers and counts"): every SKU that
+  is out, at or below its low-stock alert, or keeping a set from being sold ("Set blocked: Chair
+  (Beige) out of stock"), grouped by supplier, with the quantity to order (Re-stock to − available −
+  on order; you may change it on screen), Print / PDF and Excel. Last purchase cost only with "See
+  purchase cost and profit". Each SKU's "Re-stock to" is set in the product form or the import
+  template. The Owner dashboard shows "Re-stock needed: N items".
+- **Long lists** (Inventory, Re-stock, Users, Activity log, and every later list): the search,
+  filters and buttons stay in place, only the rows scroll, the column headings stay on top and the
+  number of rows is shown under the list. Print / PDF / Excel always contain the whole list.
 - **Reports → Stock value & low stock** (permission "All reports"): per category and location, the
   reorder list, Print / PDF (US Letter, with the printing logo) and Export Excel.
 - **Settings → Categories**: categories and the details each one asks for (text, number, pick-list).

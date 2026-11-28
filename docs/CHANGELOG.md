@@ -1,5 +1,23 @@
 # Changelog
 
+## Phase 04 follow-ups — Re-stock list and long lists (2026-11-28)
+
+- **Re-stock list** (Inventory → Re-stock; `STOCK_MANAGE`, last purchase cost only with
+  `SEE_COST_PROFIT`): out / low / blocking-a-set SKUs grouped by supplier, suggested quantity from
+  `packages/core` `restockSuggestion` (calculations.md §15, vectors 15.1–15.9), editable on screen,
+  Print / PDF and Excel (`POST /inventory/restock.xlsx` with the on-screen quantities). Owner
+  dashboard card "Re-stock needed". Notes in `phase-08.md` (purchase order from the list) and
+  `phase-10.md` (daily upload to Google Drive).
+- **Schema**: `Sku.restockLevel` ("Re-stock to", 0 = not set; CHECK ≥ 0). Migration
+  `sku_restock_level`. In the product form and the import template (column "Re-stock to"; must be
+  more than the alert, or empty).
+- **Shared `ListTable`** (`apps/web/src/components/ListTable.tsx`) for every list screen: fixed
+  menu and page header, rows scroll in their own box, sticky headings, row count; rule added to
+  `CLAUDE.md`. Inventory list: photo thumbnail, separate Status column, right-aligned tabular
+  numbers, SKU as plain text, "—" for nothing reserved.
+- Sample data: "Re-stock to" levels; the Beige Modern Sofa chair is sold out (its set shows as
+  blocked).
+
 ## Phase 04 — Inventory: products, sets, stock (2026-11-27)
 
 - **Schema** (owner-approved, both copies + `database-rules.md`): `DamagedItem` table (68 tables) for

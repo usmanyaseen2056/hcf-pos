@@ -25,6 +25,8 @@ dashboard, no separate cloud service. The Owner's remote access is **Google Driv
   uploads them to a "Home Comfort POS" folder in the Owner's Drive **every hour while online** and
   **once at closing**. Each file shows the time it was made. Re-uploading replaces the same file
   (no duplicates).
+- **Re-stock list upload**: once a day the main PC also uploads the Re-stock list (Inventory →
+  Re-stock, PDF + Excel, grouped by supplier, with the suggested quantities) to the same Drive folder.
 - **Backups (on the main PC)**: nightly `pg_dump` run by the app's own background job (pg-boss) to a
   backup folder on the main PC (a USB drive is optional), then encrypted (age or GPG) and uploaded to
   the Owner's Drive. 30 daily + monthly for 7 years (locally; in Drive as space allows). Status on

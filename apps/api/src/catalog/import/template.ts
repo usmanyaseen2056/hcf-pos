@@ -156,6 +156,14 @@ export const PRODUCT_COLUMNS = [
     example: '1',
   },
   {
+    key: 'restockTo',
+    header: 'Re-stock to',
+    required: false,
+    width: 10,
+    help: 'When it runs low, the Re-stock list suggests ordering up to this many. More than the low-stock alert, or empty.',
+    example: '4',
+  },
+  {
     key: 'details',
     header: 'Details',
     required: false,
@@ -223,6 +231,7 @@ export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
     stockShowroom: '1',
     stockWarehouse: '3',
     lowStock: '1',
+    restockTo: '4',
     details:
       'Shape: Round; Tabletop material: Marble; Base finish: Gold; Diameter (in): 18; Height (in): 22',
   },
@@ -244,6 +253,7 @@ export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
     stockShowroom: '0',
     stockWarehouse: '2',
     lowStock: '1',
+    restockTo: '4',
     details: '',
   },
   {
@@ -264,6 +274,7 @@ export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
     stockShowroom: '1',
     stockWarehouse: '4',
     lowStock: '1',
+    restockTo: '4',
     details: 'Seats: 3; Fabric: Linen',
   },
   {
@@ -284,6 +295,7 @@ export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
     stockShowroom: '1',
     stockWarehouse: '4',
     lowStock: '1',
+    restockTo: '4',
     details: '',
   },
   {
@@ -304,6 +316,7 @@ export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
     stockShowroom: '1',
     stockWarehouse: '4',
     lowStock: '1',
+    restockTo: '4',
     details: '',
   },
 ];

@@ -208,6 +208,7 @@ export class ImportService {
         price: s.price,
         ...(canSetCost ? { cost: s.cost } : {}),
         lowStockLevel: s.lowStockLevel,
+        restockLevel: s.restockLevel,
         isActive: true,
         openingShowroom: s.showroom,
         openingWarehouse: s.warehouse,
@@ -271,6 +272,7 @@ export class ImportService {
           code: s.code,
           price: s.price.toFixed(2),
           lowStockLevel: s.lowStockLevel,
+          restockLevel: s.restockLevel,
           isActive: s.isActive,
         })),
         ...p.skus.map((s) => ({
@@ -280,6 +282,7 @@ export class ImportService {
           price: s.price,
           cost: s.cost,
           lowStockLevel: s.lowStockLevel,
+          restockLevel: s.restockLevel,
           isActive: true,
           openingShowroom: s.showroom,
           openingWarehouse: s.warehouse,

@@ -6,6 +6,10 @@ Read `docs/srs.md` section 7; `docs/calculations.md` 10; screens `Purchasing`, `
 
 ## Build
 - Suppliers; purchase orders (statuses, print/email PDF, special-order lines linked to an invoice component, "add low-stock items").
+- **Create purchase order from the Re-stock list** (Inventory → Re-stock, built after Phase 04): one
+  draft PO per supplier group, with the order quantities as changed on screen. Fill the list's "On
+  order" column from open PO lines (ordered − received) — it is already in the suggested-quantity
+  formula (calculations.md §15) — and "Last purchase cost" from the latest goods receipt.
 - Goods receipt into Showroom or Warehouse, partial receipts, damaged on arrival, weighted average cost update.
 - Supplier bills (GST paid), supplier payments (e-Transfer, card, cash, cheque) with allocations, supplier ledger and balances; supplier returns with credit.
 

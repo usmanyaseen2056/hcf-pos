@@ -25,6 +25,7 @@ const row = (
   stockShowroom: '',
   stockWarehouse: '',
   lowStock: '',
+  restockTo: '',
   details: '',
   ...values,
 });
@@ -41,6 +42,7 @@ export const SAMPLE_ROWS = [
     stockShowroom: '2',
     stockWarehouse: '3',
     lowStock: '1',
+    restockTo: '4',
     details: 'Seats: 1; Fabric: Velvet',
   }),
   row({
@@ -54,6 +56,7 @@ export const SAMPLE_ROWS = [
     stockShowroom: '1',
     stockWarehouse: '2',
     lowStock: '1',
+    restockTo: '4',
   }),
   row({
     product: 'Luxe Platform Bed King',
@@ -66,6 +69,7 @@ export const SAMPLE_ROWS = [
     stockShowroom: '1',
     stockWarehouse: '2',
     lowStock: '1',
+    restockTo: '4',
     details: 'Size: King',
   }),
   row({
@@ -83,6 +87,7 @@ export const SAMPLE_ROWS = [
     stockShowroom: '1',
     stockWarehouse: '2',
     lowStock: '1',
+    restockTo: '4',
     details: 'Shape: Round; Seats: 2',
   }),
   row({
@@ -100,6 +105,7 @@ export const SAMPLE_ROWS = [
     stockShowroom: '2',
     stockWarehouse: '4',
     lowStock: '2',
+    restockTo: '5',
   }),
   // The bad row: a category that does not exist.
   row({

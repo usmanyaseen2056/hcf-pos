@@ -110,6 +110,8 @@ export interface DemoSku {
   price: string;
   cost: string;
   lowStockLevel: number;
+  /** "Re-stock to"; not set = 0. */
+  restockLevel?: number;
   stock: DemoStock;
 }
 
@@ -133,7 +135,7 @@ const modernSofaPieces = [
   { piece: 'Chair', code: 'CHR', price: '799.99', cost: '350.00' },
 ];
 
-/** Opening stock per colour, same for each piece (AddProductSet mock-up: 2 + 5 + 3 = 10 complete sets). */
+/** Opening stock per colour, same for each piece (AddProductSet mock-up), except the sold-out Beige chair. */
 const modernSofaColours = [
   { variant: 'Black', code: 'BLK', stock: { showroom: 0, warehouse: 2 } },
   { variant: 'Grey', code: 'GRY', stock: { showroom: 1, warehouse: 4 } },
@@ -172,7 +174,12 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: p.price,
         cost: p.cost,
         lowStockLevel: 1,
-        stock: colour.stock,
+        restockLevel: 4,
+        // The Beige chair is sold out, so the Beige set shows on the Re-stock list as blocked.
+        stock:
+          colour.variant === 'Beige' && p.piece === 'Chair'
+            ? { showroom: 0, warehouse: 0 }
+            : colour.stock,
       })),
     ),
   },
@@ -213,6 +220,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '799.00',
         cost: '560.00',
         lowStockLevel: 1,
+        restockLevel: 3,
         stock: { showroom: 1, warehouse: 2 },
       },
       {
@@ -222,6 +230,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '149.00',
         cost: '62.50',
         lowStockLevel: 4,
+        restockLevel: 12,
         stock: { showroom: 6, warehouse: 10 },
       },
       {
@@ -231,6 +240,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '799.00',
         cost: '560.00',
         lowStockLevel: 1,
+        restockLevel: 3,
         stock: { showroom: 0, warehouse: 1 },
       },
       {
@@ -240,6 +250,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '149.00',
         cost: '62.50',
         lowStockLevel: 4,
+        restockLevel: 12,
         stock: { showroom: 4, warehouse: 4 },
       },
     ],
@@ -259,6 +270,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '1299.00',
         cost: '720.00',
         lowStockLevel: 1,
+        restockLevel: 4,
         stock: { showroom: 2, warehouse: 3 },
       },
       {
@@ -268,6 +280,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '1299.00',
         cost: '720.00',
         lowStockLevel: 1,
+        restockLevel: 4,
         stock: { showroom: 0, warehouse: 1 },
       },
       // Beige price from the quotation mock-up; cost is a sample (same as other colours).
@@ -278,6 +291,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '1349.00',
         cost: '720.00',
         lowStockLevel: 1,
+        restockLevel: 4,
         stock: { showroom: 0, warehouse: 2 },
       },
     ],
@@ -297,6 +311,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '349.00',
         cost: '190.00',
         lowStockLevel: 2,
+        restockLevel: 5,
         stock: { showroom: 1, warehouse: 1 },
       },
       // Oak price from vector 8.1; cost is a sample.
@@ -307,6 +322,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '379.00',
         cost: '210.00',
         lowStockLevel: 1,
+        restockLevel: 4,
         stock: { showroom: 1, warehouse: 2 },
       },
     ],
@@ -325,6 +341,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         price: '149.00',
         cost: '82.00',
         lowStockLevel: 3,
+        restockLevel: 8,
         stock: {
           showroom: 2,
           warehouse: 0,

@@ -205,6 +205,21 @@ describe('every bad row is listed with its row number and the reason', () => {
     );
   });
 
+  it('reads "Re-stock to": more than the low-stock alert, or empty (calculations §15.9)', async () => {
+    const r = await check([
+      side({ lowStock: '2', restockTo: '2' }),
+      side({ product: 'Good Side Table', lowStock: '1', restockTo: '5' }),
+      side({ product: 'Plain Side Table', lowStock: '1', restockTo: '' }),
+    ]);
+    expect(messages(r)).toEqual([
+      '2: Re-stock to (2) must be more than the low-stock alert (2), or empty.',
+    ]);
+    expect(r.plan.map((p) => [p.name, p.skus[0]!.restockLevel])).toEqual([
+      ['Good Side Table', 5],
+      ['Plain Side Table', 0],
+    ]);
+  });
+
   it('a set is imported whole or not at all: one bad piece blocks its other rows', async () => {
     const r = await check([sofa('Sofa'), sofa('Loveseat', { price: '' }), sofa('Chair'), side()]);
     expect(messages(r)).toEqual([

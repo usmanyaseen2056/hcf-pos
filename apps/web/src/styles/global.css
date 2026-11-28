@@ -613,6 +613,7 @@ a.btn--main {
 .table th {
   background: var(--table-head);
   text-align: left;
+  white-space: nowrap;
   font-size: 13px;
   color: var(--muted);
   padding: 10px 12px;
@@ -622,8 +623,11 @@ a.btn--main {
   border-top: 1px solid var(--line);
   vertical-align: top;
 }
-.num {
+.num,
+.table th.num,
+.table td.num {
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .filters {
   margin-bottom: 12px;
@@ -687,6 +691,19 @@ a.btn--main {
     border: 0;
     padding: 0;
   }
+  .shell,
+  .content {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .list-box {
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0;
+  }
+  .list-table thead th {
+    position: static;
+  }
   .input {
     border: 0;
     border-bottom: 1px solid #999;
@@ -694,9 +711,191 @@ a.btn--main {
   }
 }
 
-.table--inventory td:first-child {
-  min-width: 190px;
+/* Smaller screens (1366 × 768 PCs): a narrower menu and margins leave room for the lists. */
+@media (max-width: 1500px) {
+  .sidebar {
+    flex-basis: 192px;
+    min-width: 192px;
+    max-width: 192px;
+    padding: 18px 10px;
+  }
+  img.sidebar__logo {
+    width: 104px;
+    height: 104px;
+  }
+  .sidebar__link {
+    padding: 0 10px;
+    gap: 10px;
+  }
+  .main {
+    padding: 20px 18px 28px;
+  }
+  .topbar {
+    padding: 16px 18px;
+  }
 }
-.table--inventory td:last-child {
+/* Long lists (components/ListTable.tsx): the rows scroll inside the box, the headings stay. */
+@media (min-width: 900px) {
+  .shell {
+    height: 100vh;
+    flex-wrap: nowrap;
+  }
+  .sidebar {
+    overflow-y: auto;
+  }
+  .content {
+    overflow-y: auto;
+  }
+}
+.list-box {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.list-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.list-table td {
+  vertical-align: middle;
+}
+.list-table tr:first-child td {
+  border-top: 0;
+}
+.list-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.list-count {
+  margin: 0;
+  flex: 1;
+}
+.list-group td {
+  background: var(--table-head);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+/* Inventory list: one height for every row, nothing wraps. */
+.table--inventory {
+  font-size: 14px;
+}
+.table--inventory td {
+  height: 60px;
+  padding: 6px 6px;
+  white-space: nowrap;
+}
+.table--inventory th {
+  padding: 10px 6px;
+  font-size: 12px;
+}
+.table--inventory .list-group td {
+  height: 40px;
+}
+.table--inventory .col-thumb {
+  width: 46px;
+  padding-right: 0;
+}
+.thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  object-fit: cover;
+  display: block;
+  background: var(--table-head);
+}
+.thumb--empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.table--inventory .col-product {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.table--restock .col-product {
+  max-width: 250px;
+}
+.table--inventory .col-narrow {
   width: 1%;
+}
+.cell-sub {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cell-sub--alert {
+  color: var(--danger);
+  font-weight: 600;
+}
+/* Several set sizes: alternatives on two short lines, the second starting with "or". */
+.alternatives {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.pills {
+  display: inline-flex;
+  gap: 4px;
+  white-space: nowrap;
+}
+.pills .pill {
+  padding: 4px 9px;
+}
+.table--inventory .btn--small {
+  height: 32px;
+  padding: 0 10px;
+}
+@media (max-width: 1400px) {
+  .table--inventory td,
+  .table--inventory th {
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+  .table--inventory .col-product {
+    max-width: 150px;
+  }
+}
+/* A card that holds a long list: a little less padding, more room for columns. */
+.card--list {
+  padding: 16px 14px;
+}
+/* Buttons never look like links, even when they are <a>. */
+a.btn {
+  text-decoration: none;
+}
+.toggle-button {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--ink);
+}
+.qty-input {
+  width: 64px;
+  height: 36px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }

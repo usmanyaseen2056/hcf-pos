@@ -196,6 +196,7 @@ export const OTHER_PAGES: readonly Pick<MenuItem, 'path' | 'anyOf'>[] = [
   { path: '/inventory/import', anyOf: ['PRODUCTS_MANAGE'] },
   { path: '/inventory/adjust', anyOf: ['STOCK_MANAGE'] },
   { path: '/inventory/damaged', anyOf: ['STOCK_MANAGE'] },
+  { path: '/inventory/restock', anyOf: ['STOCK_MANAGE'] },
   { path: '/inventory/count', anyOf: ['STOCK_MANAGE'] },
   { path: '/reports/stock', anyOf: ['REPORTS_ALL'] },
 ];

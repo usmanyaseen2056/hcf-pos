@@ -2,7 +2,11 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../api/client';
 import { usePublicSettings } from '../api/session';
+import { ListTable } from '../components/ListTable';
 import { formatLogTime } from '../time';
+
+/** Entries per page, as the API sends them. */
+const PAGE_SIZE = 50;
 
 interface Entry {
   id: string;
@@ -106,7 +110,7 @@ export function ActivityTab() {
   });
 
   return (
-    <section className="card">
+    <section className="card card--list">
       <h2 className="card__title">Activity log</h2>
       <div className="row filters">
         <input
@@ -137,48 +141,55 @@ export function ActivityTab() {
           ))}
         </select>
       </div>
-      <div className="table-scroll">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>User</th>
-              <th>PC</th>
-              <th>Action</th>
-              <th>Details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {log.data?.entries.map((e) => (
-              <tr key={e.id}>
-                <td className="nowrap">{formatLogTime(new Date(e.at), timeZone)}</td>
-                <td>{e.user ?? 'unknown'}</td>
-                <td>{e.workstation ?? '—'}</td>
-                <td>{ACTION_LABEL[e.action] ?? e.action}</td>
-                <td>{describeDetails(e.details)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="row" style={{ marginTop: 12 }}>
-        <button
-          type="button"
-          className="btn"
-          disabled={page === 1}
-          onClick={() => setPage(page - 1)}
-        >
-          Newer
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={!log.data?.hasMore}
-          onClick={() => setPage(page + 1)}
-        >
-          Older
-        </button>
-      </div>
+      <ListTable
+        label="Activity log"
+        countText={
+          log.data
+            ? log.data.entries.length === 0
+              ? 'No entries'
+              : `Entries ${(page - 1) * PAGE_SIZE + 1}–${(page - 1) * PAGE_SIZE + log.data.entries.length}${log.data.hasMore ? ' (older entries on the next pages)' : ''}`
+            : undefined
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn--small"
+              disabled={page === 1}
+              onClick={() => setPage(page - 1)}
+            >
+              Newer
+            </button>
+            <button
+              type="button"
+              className="btn btn--small"
+              disabled={!log.data?.hasMore}
+              onClick={() => setPage(page + 1)}
+            >
+              Older
+            </button>
+          </>
+        }
+        head={
+          <tr>
+            <th>Time</th>
+            <th>User</th>
+            <th>PC</th>
+            <th>Action</th>
+            <th>Details</th>
+          </tr>
+        }
+      >
+        {log.data?.entries.map((e) => (
+          <tr key={e.id}>
+            <td className="nowrap">{formatLogTime(new Date(e.at), timeZone)}</td>
+            <td>{e.user ?? 'unknown'}</td>
+            <td>{e.workstation ?? '—'}</td>
+            <td>{ACTION_LABEL[e.action] ?? e.action}</td>
+            <td>{describeDetails(e.details)}</td>
+          </tr>
+        ))}
+      </ListTable>
       <p className="muted small">The activity log cannot be edited or deleted.</p>
     </section>
   );

@@ -83,6 +83,12 @@ describe('pageAllowed', () => {
     expect(pageAllowed('/reports/stock', ['REPORTS_OWN'])).toBe(false);
     expect(pageAllowed('/reports/stock', ['REPORTS_ALL'])).toBe(true);
   });
+
+  it('the Re-stock list needs STOCK_MANAGE (Owner, or a Manager who was given it)', () => {
+    expect(pageAllowed('/inventory/restock', ['STOCK_MANAGE'])).toBe(true);
+    expect(pageAllowed('/inventory/restock', ['SEE_COST_PROFIT', 'SALE_CREATE'])).toBe(false);
+    expect(pageAllowed('/inventory/restock', ['SALE_CREATE', 'REPORTS_OWN'])).toBe(false);
+  });
 });
 
 describe('isOutage (owner bug 4)', () => {

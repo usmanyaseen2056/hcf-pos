@@ -1,7 +1,8 @@
-import { formatMoney } from '@hcf/core';
+import { formatMoney, money } from '@hcf/core';
 import { Fragment, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, NavLink } from 'react-router';
 import type { Me } from '../api/session';
+import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
 import { useInventory, type Filter, type InventoryRow, type StockState } from './api';
 
@@ -19,6 +20,46 @@ export function StatePill({ state }: { state: StockState }) {
   return null;
 }
 
+/** Products & stock | Re-stock. The Re-stock tab needs STOCK_MANAGE (the API refuses the rest). */
+export function InventoryTabs({ me }: { me: Me }) {
+  if (!me.permissions.includes('STOCK_MANAGE')) return null;
+  return (
+    <nav className="tabs no-print" aria-label="Inventory sections">
+      <NavLink end to="/inventory" className="tabs__tab">
+        Products &amp; stock
+      </NavLink>
+      <NavLink to="/inventory/restock" className="tabs__tab">
+        Re-stock
+      </NavLink>
+    </nav>
+  );
+}
+
+/** The product photo, or a plain placeholder when there is none yet. */
+export function Thumb({ productId, hasPhoto }: { productId: string; hasPhoto: boolean }) {
+  if (hasPhoto)
+    return <img className="thumb" src={`/api/products/${productId}/photo`} alt="" loading="lazy" />;
+  return (
+    <span className="thumb thumb--empty" aria-hidden="true">
+      <svg
+        width="22"
+        height="22"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      >
+        <rect x="3" y="5" width="18" height="14" rx="2" />
+        <circle cx="9" cy="10" r="1.8" />
+        <path d="M21 16l-5-5-8 8" />
+      </svg>
+    </span>
+  );
+}
+
+/** "—" for nothing, so a 0 does not catch the eye. */
+const dash = (n: number) => (n === 0 ? '—' : String(n));
+
 /** Products & Stock (docs/screens/Products.dc.html). */
 export function InventoryPage({ me }: { me: Me }) {
   const [search, setSearch] = useState('');
@@ -27,10 +68,13 @@ export function InventoryPage({ me }: { me: Me }) {
   const list = useInventory(search.trim(), filter);
   const can = (p: Me['permissions'][number]) => me.permissions.includes(p);
   const seeCost = can('SEE_COST_PROFIT');
+  const canEdit = can('PRODUCTS_MANAGE');
   const summary = list.data?.summary;
+  const columns = 9 + (seeCost ? 1 : 0) + (canEdit ? 1 : 0);
 
   return (
     <div className="stack-lg">
+      <InventoryTabs me={me} />
       <div className="row">
         <input
           className="input"
@@ -50,7 +94,7 @@ export function InventoryPage({ me }: { me: Me }) {
             </Link>
           </>
         )}
-        {can('PRODUCTS_MANAGE') && (
+        {canEdit && (
           <>
             <Link className="btn" to="/inventory/import">
               Import from Excel
@@ -99,7 +143,7 @@ export function InventoryPage({ me }: { me: Me }) {
         </div>
       </div>
 
-      <section className="card">
+      <section className="card card--list">
         <div className="row filters" role="group" aria-label="Show">
           {FILTERS.map((f) => (
             <button
@@ -116,57 +160,67 @@ export function InventoryPage({ me }: { me: Me }) {
         {!list.data ? (
           <LoadState query={list} />
         ) : (
-          <div className="table-scroll">
-            <table className="table table--inventory" aria-label="Products">
-              <thead>
-                <tr>
-                  <th>Product</th>
-                  <th>SKU</th>
-                  {seeCost && <th className="num">Purchase cost</th>}
-                  <th className="num">Selling price</th>
-                  <th className="num">Showroom</th>
-                  <th className="num">Warehouse</th>
-                  <th className="num">Reserved</th>
-                  <th className="num">Available</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {list.data.rows.length === 0 && (
-                  <tr>
-                    <td colSpan={9} className="muted">
-                      No products match.
-                    </td>
-                  </tr>
+          <ListTable
+            label="Products"
+            className="table--inventory"
+            count={list.data.rows.length}
+            head={
+              <tr>
+                <th className="col-thumb">
+                  <span className="visually-hidden">Photo</span>
+                </th>
+                <th>Product</th>
+                <th>SKU</th>
+                {seeCost && <th className="num">Purchase cost</th>}
+                <th className="num">Selling price</th>
+                <th className="num">Showroom</th>
+                <th className="num">Warehouse</th>
+                <th className="num col-narrow">Reserved</th>
+                <th className="num">Available</th>
+                <th className="col-narrow">Status</th>
+                {canEdit && (
+                  <th className="col-narrow">
+                    <span className="visually-hidden">Edit</span>
+                  </th>
                 )}
-                {list.data.rows.map((row) => (
-                  <ProductRows
-                    key={`${row.productId}|${row.variantId}`}
-                    row={row}
-                    seeCost={seeCost}
-                    canEdit={can('PRODUCTS_MANAGE')}
-                    open={open === `${row.productId}|${row.variantId}`}
-                    onToggle={() =>
-                      setOpen((o) =>
-                        o === `${row.productId}|${row.variantId}`
-                          ? null
-                          : `${row.productId}|${row.variantId}`,
-                      )
-                    }
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
+              </tr>
+            }
+          >
+            {list.data.rows.length === 0 && (
+              <tr>
+                <td colSpan={columns} className="muted">
+                  No products match.
+                </td>
+              </tr>
+            )}
+            {list.data.rows.map((row) => {
+              const key = `${row.productId}|${row.variantId}`;
+              return (
+                <ProductRows
+                  key={key}
+                  row={row}
+                  seeCost={seeCost}
+                  canEdit={canEdit}
+                  open={open === key}
+                  onToggle={() => setOpen((o) => (o === key ? null : key))}
+                />
+              );
+            })}
+          </ListTable>
         )}
         <p className="muted small">
-          Available = Showroom + Warehouse − Reserved. Sets are counted from their pieces: a set is
-          available only when every piece is in stock.
+          Available = Showroom + Warehouse − Reserved; damaged stock is never in it. Sets are
+          counted from their pieces: a set is available only when every piece is in stock.
           {seeCost ? ' Purchase cost is visible to the Owner only.' : ''}
         </p>
       </section>
     </div>
   );
+}
+
+/** Lowest of several amounts ("from $…"). */
+function lowest(amounts: string[]): string {
+  return amounts.reduce((a, b) => (money(b).lessThan(money(a)) ? b : a));
 }
 
 function ProductRows({
@@ -185,72 +239,94 @@ function ProductRows({
   const isSet = row.sellAs === 'SET';
   const single = row.skus[0];
   const sets = (n: number) => (isSet ? `${n} set${n === 1 ? '' : 's'}` : String(n));
+  const manySizes = isSet && row.setSizes.length > 1;
+  const sizeCosts = row.setSizes.flatMap((s) => (s.cost ? [s.cost] : []));
+  const cost =
+    manySizes && sizeCosts.length
+      ? `from ${formatMoney(lowest(sizeCosts))}`
+      : row.cost
+        ? formatMoney(row.cost)
+        : '';
   return (
     <Fragment>
       <tr className={row.active ? undefined : 'muted'}>
-        <td>
+        <td className="col-thumb">
+          <Thumb productId={row.productId} hasPhoto={row.hasPhoto} />
+        </td>
+        <td className="col-product" title={`${row.product} · ${row.variant}`}>
           <span className="strong">{row.product}</span>
-          <br />
-          <span className="muted small">
+          <span className="cell-sub">
             {row.variant}
             {row.contents ? ` · ${row.contents}` : ''}
             {row.active ? '' : ' · inactive'}
           </span>
         </td>
-        <td className="nowrap">
+        <td>
           {isSet ? (
-            <button type="button" className="link-button" aria-expanded={open} onClick={onToggle}>
+            <button type="button" className="toggle-button" aria-expanded={open} onClick={onToggle}>
               {open ? 'Hide pieces' : `${row.skus.length} pieces`}
             </button>
           ) : (
-            single && <Link to={`/inventory/skus/${single.skuId}`}>{single.code}</Link>
+            single?.code
           )}
         </td>
-        {seeCost && <td className="num">{row.cost ? formatMoney(row.cost) : ''}</td>}
-        <td className="num nowrap">
+        {seeCost && <td className="num">{cost}</td>}
+        <td className="num">
           {row.priceFrom ? 'from ' : ''}
           {formatMoney(row.price)}
         </td>
         <td className="num">{sets(row.showroom)}</td>
         <td className="num">{sets(row.warehouse)}</td>
-        <td className="num">{row.reserved}</td>
-        <td className="num nowrap">
-          {isSet && row.setSizes.length > 1 ? (
-            row.setSizes.map((size) => (
-              <span key={size.id} className="block small">
-                {size.available} × {size.name}
-              </span>
-            ))
+        <td className="num col-narrow">{dash(row.reserved)}</td>
+        <td className="num">
+          {manySizes ? (
+            <span className="alternatives">
+              {row.setSizes.map((size, i) => (
+                <span key={size.id}>
+                  {i > 0 && <span className="muted">or </span>}
+                  {size.name}: <span className="strong">{size.available}</span>
+                </span>
+              ))}
+            </span>
           ) : (
-            <>{sets(row.available)} </>
+            sets(row.available)
           )}
-          <StatePill state={row.state} />
-          {row.damaged > 0 && <span className="pill pill--muted">{row.damaged} damaged</span>}
         </td>
-        <td>
-          {canEdit && (
+        <td className="col-narrow">
+          <span className="pills">
+            <StatePill state={row.state} />
+            {row.damaged > 0 && <span className="pill pill--muted">{row.damaged} damaged</span>}
+          </span>
+        </td>
+        {canEdit && (
+          <td className="col-narrow">
             <Link className="btn btn--small" to={`/inventory/products/${row.productId}`}>
               Edit
             </Link>
-          )}
-        </td>
+          </td>
+        )}
       </tr>
       {open &&
         row.skus.map((s) => (
           <tr key={s.skuId} className="small">
-            <td style={{ paddingLeft: 28 }}>{s.piece}</td>
-            <td>
-              <Link to={`/inventory/skus/${s.skuId}`}>{s.code}</Link>
+            <td className="col-thumb" />
+            <td className="col-product" style={{ paddingLeft: 24 }}>
+              {s.piece}
             </td>
+            <td>{s.code}</td>
             {seeCost && <td className="num">{s.cost ? formatMoney(s.cost) : ''}</td>}
             <td className="num">{formatMoney(s.price)}</td>
             <td className="num">{s.showroom}</td>
             <td className="num">{s.warehouse}</td>
-            <td className="num">{s.reserved}</td>
-            <td className="num">
-              {s.available} <StatePill state={s.state} />
+            <td className="num col-narrow">{dash(s.reserved)}</td>
+            <td className="num">{s.available}</td>
+            <td className="col-narrow">
+              <span className="pills">
+                <StatePill state={s.state} />
+                {s.damaged > 0 && <span className="pill pill--muted">{s.damaged} damaged</span>}
+              </span>
             </td>
-            <td />
+            {canEdit && <td className="col-narrow" />}
           </tr>
         ))}
     </Fragment>

@@ -248,3 +248,31 @@ Totals are rounded to cents at the end.
 | # | Case | Expected |
 |---|---|---|
 | 14.1 *(added in Phase 01)* | invoice 3.1 (subtotal 1,692.10; Milano cost 720.00, Oslo cost 190.00), Oslo returned (credit note 314.10, cost 190.00); expenses: delivery payment 60.00 (GST 0.00), fuel 52.50 incl. GST 2.50, one **voided** expense 100.00 | sales 1,692.10 − 314.10 = **1,378.00**; cost 910.00 − 190.00 = **720.00**; gross profit **658.00**; expenses 60.00 + (52.50 − 2.50) = **110.00** (void ignored); net profit **548.00** |
+
+## 15. Re-stock list *(added after Phase 04, owner review)*
+
+```
+on the list  = available ≤ 0  (Out)
+             or available ≤ lowStockLevel  (Low; only when the alert is set, > 0)
+             or, for a set piece, available < setNeed  (the piece blocks a set size)
+level        = restockLevel ("Re-stock to") — or lowStockLevel + 1 when it is not set (0)
+target       = max(level, setNeed)
+suggested    = max(0, target − available − onOrder)
+```
+`available` is §11 (Showroom + Warehouse − Reserved); damaged stock is never in it. `setNeed` is the
+largest quantity of that piece in any active set size (6 for "Table + 6 chairs"; 0 for single items).
+`onOrder` = units on purchase orders not received yet (0 until Phase 08). "Re-stock to" must be empty or
+more than the alert. Only the pieces that are low, out or blocking are listed, so a set's other pieces
+are never suggested. The suggestion can be changed on screen before printing or ordering.
+
+| # | Case | Expected |
+|---|---|---|
+| 15.1 | available 1, alert 1, Re-stock to 5, on order 0 | on the list (Low), suggested **4** |
+| 15.2 | available 0, alert 1, Re-stock to 5, on order 2 | on the list (Out), suggested **3** |
+| 15.3 | available 2, alert 1, Re-stock to 5 | not on the list |
+| 15.4 | available 0, alert 2, Re-stock to not set | on the list (Out), target 3, suggested **3** |
+| 15.5 | available 0, alert 0, Re-stock to not set | on the list (Out), suggested **1** |
+| 15.6 | available 1, alert 1, Re-stock to 5, on order 6 | on the list (Low), suggested **0** (never negative) |
+| 15.7 | Modern Sofa Set Grey: Sofa 2, Loveseat 2, Chair 0 (alert 1 each, Re-stock to 4) | only the Chair is listed (Out, blocks the set), suggested **4**; Sofa and Loveseat not listed |
+| 15.8 | Ria Chair Grey: available 4, alert 2, Re-stock to 0, sizes "Table + 4 chairs" and "Table + 6 chairs" (setNeed 6) | on the list (blocks "Table + 6 chairs"), target 6, suggested **2** |
+| 15.9 | Re-stock to 1 with alert 1 | refused: "Re-stock to (1) must be more than the low-stock alert (1), or empty." |

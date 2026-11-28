@@ -98,3 +98,32 @@ export function isOutage(error: unknown): boolean {
     (error instanceof ApiError && error.code === 'DATABASE_UNAVAILABLE')
   );
 }
+
+/** POST and save the answer as a file (Excel exports that carry what is on screen). */
+export async function downloadFile(path: string, body: unknown, filename: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'X-HCF-Request': '1' },
+      body: JSON.stringify(body),
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new ServerUnreachableError();
+  }
+  if (!res.ok) {
+    const e = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
+    throw new ApiError(
+      res.status,
+      e.code ?? `HTTP_${res.status}`,
+      e.message ?? 'Something went wrong.',
+    );
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

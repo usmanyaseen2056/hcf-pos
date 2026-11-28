@@ -14,6 +14,10 @@ export interface SkuStock {
   price: string;
   avgCost: string;
   lowStockLevel: number;
+  /** "Re-stock to"; 0 = not set. */
+  restockLevel: number;
+  /** Set pieces: the most of this piece any active set size needs; 0 for single items. */
+  setNeed: number;
   isActive: boolean;
   showroom: number;
   warehouse: number;
@@ -31,6 +35,9 @@ export interface InventoryRow {
   product: string;
   variant: string;
   category: string;
+  supplier: string | null;
+  /** The product photo, for the thumbnail (GET /products/:id/photo). */
+  hasPhoto: boolean;
   sellAs: 'SINGLE' | 'SET';
   /** "Set: sofa + loveseat + chair" / "Table + chairs". */
   contents: string | null;
@@ -44,7 +51,14 @@ export interface InventoryRow {
   available: number;
   damaged: number;
   state: StockState;
-  setSizes: { id: string; name: string; price: string; available: number; cost: string }[];
+  setSizes: {
+    id: string;
+    name: string;
+    price: string;
+    available: number;
+    cost: string;
+    components: { pieceId: string; quantity: number }[];
+  }[];
   /** Single: the item's price. Sets: the lowest set size price ("from …" when several). */
   price: string;
   priceFrom: boolean;
@@ -61,6 +75,7 @@ export function stockState(available: number, lowStockLevel: number): StockState
 
 const productInclude = {
   category: true,
+  supplier: true,
   pieces: { orderBy: { sortOrder: 'asc' } },
   variants: { orderBy: { name: 'asc' } },
   skus: { include: { stockLevels: { include: { location: true } } } },
@@ -103,6 +118,15 @@ export async function loadInventory(
         const warehouse = at('Warehouse')?.onHand ?? 0;
         const reserved = reservedBy.get(s.id) ?? 0;
         const available = availableQuantity([showroom, warehouse], reserved);
+        const setNeed =
+          p.sellAs === 'SET'
+            ? Math.max(
+                0,
+                ...p.setSizes.flatMap((size) =>
+                  size.components.filter((c) => c.pieceId === piece.id).map((c) => c.quantity),
+                ),
+              )
+            : 0;
         return [
           {
             skuId: s.id,
@@ -112,6 +136,8 @@ export async function loadInventory(
             price: s.price.toFixed(2),
             avgCost: s.avgCost.toFixed(2),
             lowStockLevel: s.lowStockLevel,
+            restockLevel: s.restockLevel,
+            setNeed,
             isActive: s.isActive,
             showroom,
             warehouse,
@@ -134,6 +160,8 @@ export async function loadInventory(
           product: p.name,
           variant: v.name,
           category: p.category.name,
+          supplier: p.supplier?.name ?? null,
+          hasPhoto: p.mainImageId !== null,
           sellAs: 'SINGLE',
           contents: null,
           productActive: p.isActive,
@@ -180,6 +208,7 @@ export async function loadInventory(
           showroom: count((s) => s.showroom),
           warehouse: count((s) => s.warehouse),
           cost: cost.toFixed(2),
+          components: size.components.map((c) => ({ pieceId: c.pieceId, quantity: c.quantity })),
         };
       });
       const first = sets[0];
@@ -196,6 +225,8 @@ export async function loadInventory(
         product: p.name,
         variant: v.name,
         category: p.category.name,
+        supplier: p.supplier?.name ?? null,
+        hasPhoto: p.mainImageId !== null,
         sellAs: 'SET',
         contents: `Set: ${p.pieces.map((x) => x.name.toLowerCase()).join(' + ')}`,
         productActive: p.isActive,
@@ -207,12 +238,13 @@ export async function loadInventory(
         available: first?.available ?? 0,
         damaged,
         state: setState,
-        setSizes: sets.map(({ id, name, price, available, cost }) => ({
+        setSizes: sets.map(({ id, name, price, available, cost, components }) => ({
           id,
           name,
           price,
           available,
           cost,
+          components,
         })),
         price: lowest,
         priceFrom: sets.length > 1,

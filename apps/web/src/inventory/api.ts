@@ -13,6 +13,8 @@ export interface SkuStock {
   /** Only with SEE_COST_PROFIT. */
   cost?: string;
   lowStockLevel: number;
+  restockLevel: number;
+  setNeed: number;
   isActive: boolean;
   showroom: number;
   warehouse: number;
@@ -28,6 +30,8 @@ export interface InventoryRow {
   product: string;
   variant: string;
   category: string;
+  supplier: string | null;
+  hasPhoto: boolean;
   sellAs: 'SINGLE' | 'SET';
   contents: string | null;
   active: boolean;
@@ -38,7 +42,13 @@ export interface InventoryRow {
   available: number;
   damaged: number;
   state: StockState;
-  setSizes: { id: string; name: string; price: string; available: number; cost?: string }[];
+  setSizes: {
+    id: string;
+    name: string;
+    price: string;
+    available: number;
+    cost?: string;
+  }[];
   price: string;
   priceFrom: boolean;
   cost?: string;
@@ -74,6 +84,44 @@ export interface Category {
  * again, so no screen ever needs a reload.
  */
 export const STOCK_LISTS: QueryKey[] = [['inventory'], ['products'], ['reports'], ['dashboard']];
+
+export type RestockReason = 'out' | 'low' | 'blocks-set';
+
+export interface RestockLine {
+  skuId: string;
+  code: string;
+  productId: string;
+  product: string;
+  variant: string;
+  piece: string | null;
+  supplier: string | null;
+  showroom: number;
+  warehouse: number;
+  reserved: number;
+  available: number;
+  lowStockLevel: number;
+  restockLevel: number;
+  target: number;
+  soldLast30Days: number;
+  onOrder: number | null;
+  suggested: number;
+  reasons: RestockReason[];
+  blocked: string[];
+  /** Only with SEE_COST_PROFIT. */
+  lastCost?: string;
+}
+
+export interface RestockList {
+  asOf: string;
+  count: number;
+  groups: { supplier: string | null; lines: RestockLine[] }[];
+}
+
+export const useRestock = () =>
+  useQuery({
+    queryKey: ['inventory', 'restock'],
+    queryFn: () => api<RestockList>('/inventory/restock'),
+  });
 
 export const useInventory = (search: string, filter: Filter) =>
   useQuery({

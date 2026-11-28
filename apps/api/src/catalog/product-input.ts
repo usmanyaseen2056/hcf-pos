@@ -1,3 +1,4 @@
+import { restockLevelProblem } from '@hcf/core';
 import { z } from 'zod';
 
 /** An amount before GST, as typed: "249", "249.5" or "249.00". Never a JavaScript number. */
@@ -55,21 +56,28 @@ export const ProductInputSchema = z.object({
     .max(60),
   skus: z
     .array(
-      z.object({
-        id: z.uuid().optional(),
-        variantKey: key,
-        pieceKey: key,
-        /** Empty = make one automatically (e.g. MOD-SOF-GRY). */
-        code: z.string().trim().max(40),
-        price: moneyText,
-        /** Only accepted from people with SEE_COST_PROFIT. */
-        cost: moneyText.optional(),
-        lowStockLevel: quantity,
-        isActive: z.boolean(),
-        /** Only for new SKUs. */
-        openingShowroom: quantity.optional(),
-        openingWarehouse: quantity.optional(),
-      }),
+      z
+        .object({
+          id: z.uuid().optional(),
+          variantKey: key,
+          pieceKey: key,
+          /** Empty = make one automatically (e.g. MOD-SOF-GRY). */
+          code: z.string().trim().max(40),
+          price: moneyText,
+          /** Only accepted from people with SEE_COST_PROFIT. */
+          cost: moneyText.optional(),
+          lowStockLevel: quantity,
+          /** "Re-stock to": 0 = not set. */
+          restockLevel: quantity.default(0),
+          isActive: z.boolean(),
+          /** Only for new SKUs. */
+          openingShowroom: quantity.optional(),
+          openingWarehouse: quantity.optional(),
+        })
+        .superRefine((s, ctx) => {
+          const problem = restockLevelProblem(s.lowStockLevel, s.restockLevel);
+          if (problem) ctx.addIssue({ code: 'custom', path: ['restockLevel'], message: problem });
+        }),
     )
     .max(1000),
   setSizes: z

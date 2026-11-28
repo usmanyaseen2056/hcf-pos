@@ -1,4 +1,11 @@
-import { formatMoney, money, setAvailableQuantity, setSummary, suggestSkuCode } from '@hcf/core';
+import {
+  formatMoney,
+  money,
+  restockLevelProblem,
+  setAvailableQuantity,
+  setSummary,
+  suggestSkuCode,
+} from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -29,6 +36,8 @@ interface Sku {
   price: string;
   cost: string;
   lowStockLevel: string;
+  /** "Re-stock to": empty = not set. */
+  restockLevel: string;
   isActive: boolean;
   openingShowroom: string;
   openingWarehouse: string;
@@ -88,6 +97,7 @@ interface ProductDetail {
     price: string;
     cost?: string;
     lowStockLevel: number;
+    restockLevel: number;
     isActive: boolean;
     stock: { showroom: number; warehouse: number; available: number };
   }[];
@@ -107,6 +117,7 @@ const emptySku = (price = '', cost = ''): Sku => ({
   price,
   cost,
   lowStockLevel: '1',
+  restockLevel: '',
   isActive: true,
   openingShowroom: '0',
   openingWarehouse: '0',
@@ -181,6 +192,7 @@ function fromDetail(d: ProductDetail): FormState {
       price: s.price,
       cost: s.cost ?? '',
       lowStockLevel: String(s.lowStockLevel),
+      restockLevel: s.restockLevel > 0 ? String(s.restockLevel) : '',
       isActive: s.isActive,
       openingShowroom: '0',
       openingWarehouse: '0',
@@ -445,6 +457,7 @@ function ProductForm({
             price: s.price.trim(),
             ...(seeCost ? { cost: s.cost.trim() || '0' } : {}),
             lowStockLevel: whole(s.lowStockLevel),
+            restockLevel: whole(s.restockLevel),
             isActive: s.isActive && v.isActive,
             ...(s.id
               ? {}
@@ -953,6 +966,7 @@ function ProductForm({
                 <th className="num">Showroom</th>
                 <th className="num">Warehouse</th>
                 <th className="num">Low-stock alert</th>
+                <th className="num">Re-stock to</th>
                 {isSet && <th className="num">Sets available</th>}
                 <th />
               </tr>
@@ -1086,6 +1100,26 @@ function ProductForm({
                           value={s.lowStockLevel}
                           onChange={(e) => setSku(v.key, p.key, { lowStockLevel: e.target.value })}
                         />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={`Re-stock to ${label}`}
+                          className="input"
+                          inputMode="numeric"
+                          placeholder="—"
+                          value={s.restockLevel}
+                          aria-invalid={
+                            restockLevelProblem(whole(s.lowStockLevel), whole(s.restockLevel))
+                              ? true
+                              : undefined
+                          }
+                          onChange={(e) => setSku(v.key, p.key, { restockLevel: e.target.value })}
+                        />
+                        {restockLevelProblem(whole(s.lowStockLevel), whole(s.restockLevel)) && (
+                          <span className="field__error small block">
+                            More than the alert, or empty
+                          </span>
+                        )}
                       </td>
                       {isSet && (
                         <td className="num">

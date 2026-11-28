@@ -14,6 +14,7 @@ import { checkLinePrice, lowestAllowedPrice, marginPct } from './profit.js';
 import { profitReport } from './profitReport.js';
 import { creditNote, exchangeDifference, type ReturnComponent } from './returns.js';
 import { allocateSetLine, setPrice, type SetPiece } from './sets.js';
+import { restockLevelProblem, restockSuggestion } from './restock.js';
 import { availableQuantity, setAvailableQuantity } from './stock.js';
 import { documentTotals, taxRateOn } from './totals.js';
 import { invoiceBalance } from './balance.js';
@@ -617,5 +618,81 @@ describe('§14 net profit', () => {
     expect(c(report.grossProfit)).toBe('658.00');
     expect(c(report.expensesNet)).toBe('110.00');
     expect(c(report.netProfit)).toBe('548.00');
+  });
+});
+
+describe('§15 re-stock list', () => {
+  const r = (
+    available: number,
+    lowStockLevel: number,
+    restockLevel: number,
+    onOrder = 0,
+    setNeed = 0,
+  ) => restockSuggestion({ available, lowStockLevel, restockLevel, onOrder, setNeed });
+
+  it('15.1 available 1, alert 1, Re-stock to 5 → Low, suggested 4', () => {
+    expect(r(1, 1, 5)).toEqual({ needed: true, reasons: ['low'], target: 5, suggested: 4 });
+  });
+
+  it('15.2 available 0, alert 1, Re-stock to 5, on order 2 → Out, suggested 3', () => {
+    expect(r(0, 1, 5, 2)).toEqual({ needed: true, reasons: ['out'], target: 5, suggested: 3 });
+  });
+
+  it('15.3 available 2, alert 1 → not on the list', () => {
+    expect(r(2, 1, 5).needed).toBe(false);
+  });
+
+  it('15.4 available 0, alert 2, Re-stock to not set → target 3, suggested 3', () => {
+    expect(r(0, 2, 0)).toEqual({ needed: true, reasons: ['out'], target: 3, suggested: 3 });
+  });
+
+  it('15.5 available 0, no alert, Re-stock to not set → suggested 1', () => {
+    expect(r(0, 0, 0)).toEqual({ needed: true, reasons: ['out'], target: 1, suggested: 1 });
+  });
+
+  it('15.6 on order already covers it → suggested 0, never negative', () => {
+    expect(r(1, 1, 5, 6)).toEqual({ needed: true, reasons: ['low'], target: 5, suggested: 0 });
+  });
+
+  it('15.7 Modern Sofa Set: only the out-of-stock Chair is listed, suggested 4', () => {
+    const sofa = r(2, 1, 4, 0, 1);
+    const loveseat = r(2, 1, 4, 0, 1);
+    const chair = r(0, 1, 4, 0, 1);
+    expect(sofa.needed).toBe(false);
+    expect(loveseat.needed).toBe(false);
+    expect(chair).toEqual({
+      needed: true,
+      reasons: ['out', 'blocks-set'],
+      target: 4,
+      suggested: 4,
+    });
+  });
+
+  it('15.8 Ria Chair 4 left blocks "Table + 6 chairs" → target 6, suggested 2', () => {
+    expect(r(4, 2, 0, 0, 6)).toEqual({
+      needed: true,
+      reasons: ['blocks-set'],
+      target: 6,
+      suggested: 2,
+    });
+  });
+
+  it('15.9 Re-stock to must be more than the alert, or empty', () => {
+    expect(restockLevelProblem(1, 1)).toBe(
+      'Re-stock to (1) must be more than the low-stock alert (1), or empty.',
+    );
+    expect(restockLevelProblem(1, 0)).toBeNull();
+    expect(restockLevelProblem(1, 2)).toBeNull();
+  });
+
+  it('single items need no set figure', () => {
+    expect(
+      restockSuggestion({ available: 0, onOrder: 0, lowStockLevel: 1, restockLevel: 3 }).suggested,
+    ).toBe(3);
+  });
+
+  it('refuses parts that are not whole numbers', () => {
+    expectError(() => r(1.5, 1, 5), 'INVALID_INPUT');
+    expectError(() => r(1, -1, 5), 'INVALID_INPUT');
   });
 });

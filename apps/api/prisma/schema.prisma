@@ -570,6 +570,7 @@ model Sku {
   price         Decimal @db.Decimal(12, 2) // individual selling price before GST
   avgCost       Decimal @default(0) @db.Decimal(12, 4) // weighted average purchase cost
   lowStockLevel Int     @default(0)
+  restockLevel  Int     @default(0) // "Re-stock to": target level for the Re-stock list; 0 = not set
   isActive      Boolean @default(true)
 
   product      Product                @relation(fields: [productId], references: [id])

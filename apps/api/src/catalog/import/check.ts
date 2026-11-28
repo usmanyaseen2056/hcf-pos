@@ -5,7 +5,7 @@
  *  - the plan: what would be created, product by product. A product is created only when ALL of
  *    its rows are good, so a set never arrives with a piece missing.
  */
-import { money, normalizeSkuCode, SKU_CODE_PATTERN } from '@hcf/core';
+import { money, normalizeSkuCode, restockLevelProblem, SKU_CODE_PATTERN } from '@hcf/core';
 import {
   checkAttributes,
   parseDetails,
@@ -52,6 +52,7 @@ export interface PlannedSku {
   price: string;
   cost: string;
   lowStockLevel: number;
+  restockLevel: number;
   showroom: number;
   warehouse: number;
 }
@@ -244,10 +245,16 @@ export function checkImport(
       ['stockShowroom', 'Opening stock Showroom'],
       ['stockWarehouse', 'Opening stock Warehouse'],
       ['lowStock', 'Low-stock alert'],
+      ['restockTo', 'Re-stock to'],
     ] as const) {
       const q = quantityCell(r.get(key), label);
       if (q.problem) flag(r.row, q.problem);
     }
+    const levels = restockLevelProblem(
+      quantityCell(r.get('lowStock'), '').value,
+      quantityCell(r.get('restockTo'), '').value,
+    );
+    if (levels) flag(r.row, levels);
     const skuText = r.get('sku');
     if (skuText) {
       const code = normalizeSkuCode(skuText);
@@ -543,6 +550,7 @@ export function checkImport(
         price: moneyCell(r.get('price'), '', true).value!,
         cost: moneyCell(r.get('cost'), '', false).value ?? '0.00',
         lowStockLevel: quantityCell(r.get('lowStock'), '').value,
+        restockLevel: quantityCell(r.get('restockTo'), '').value,
         showroom: quantityCell(r.get('stockShowroom'), '').value,
         warehouse: quantityCell(r.get('stockWarehouse'), '').value,
       })),

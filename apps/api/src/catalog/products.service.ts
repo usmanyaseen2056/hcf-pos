@@ -74,6 +74,7 @@ export class ProductsService {
         price: s.price.toFixed(2),
         ...(seeCost ? { cost: s.avgCost.toFixed(2) } : {}),
         lowStockLevel: s.lowStockLevel,
+        restockLevel: s.restockLevel,
         isActive: s.isActive,
         stock: {
           showroom,
@@ -432,6 +433,7 @@ export class ProductsService {
         code,
         price: s.price,
         lowStockLevel: s.lowStockLevel,
+        restockLevel: s.restockLevel,
         isActive: s.isActive,
         ...(seeCost && s.cost !== undefined ? { avgCost: s.cost } : {}),
       };

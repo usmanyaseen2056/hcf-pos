@@ -8,13 +8,16 @@ import {
   Post,
   Put,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { RequirePermission, SignedIn } from '../auth/access.js';
 import { Auth, type AuthContext } from '../auth/auth-context.js';
 import { zodDto } from '../common/zod-validation.pipe.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ADJUSTMENT_REASONS, InventoryService, type InventoryFilter } from './inventory.service.js';
+import { RestockService } from './restock.service.js';
 
 const qty = z.number().int().min(1).max(100_000);
 const pin = {
@@ -72,6 +75,12 @@ class StartCountDto extends zodDto(
 ) {}
 class SaveCountDto extends zodDto(z.object({ lines: countLines })) {}
 class ApproveCountDto extends zodDto(z.object({ lines: countLines, ...pin })) {}
+class RestockExcelDto extends zodDto(
+  z.object({
+    /** Order quantities as changed on screen, by SKU id. */
+    quantities: z.record(z.uuid(), z.number().int().min(0).max(100_000)).default({}),
+  }),
+) {}
 
 const FILTERS: InventoryFilter[] = ['all', 'low', 'out', 'damaged', 'inactive'];
 
@@ -80,6 +89,7 @@ export class InventoryController {
   constructor(
     private readonly inventory: InventoryService,
     private readonly prisma: PrismaService,
+    private readonly restock: RestockService,
   ) {}
 
   /** Everyone signed in may look at stock; purchase cost only with SEE_COST_PROFIT. */
@@ -120,6 +130,30 @@ export class InventoryController {
   @Post('adjustments')
   adjust(@Body() body: AdjustmentDto, @Auth() auth: AuthContext) {
     return this.inventory.adjust(body, auth);
+  }
+
+  /** Re-stock list: Owner, and anyone granted STOCK_MANAGE. Cost only with SEE_COST_PROFIT. */
+  @RequirePermission('STOCK_MANAGE')
+  @Get('restock')
+  restockList(@Auth() auth: AuthContext) {
+    return this.restock.list(auth);
+  }
+
+  @RequirePermission('STOCK_MANAGE')
+  @Post('restock.xlsx')
+  @HttpCode(200)
+  async restockExcel(
+    @Body() body: RestockExcelDto,
+    @Auth() auth: AuthContext,
+    @Res() res: Response,
+  ) {
+    const bytes = await this.restock.excel(auth, body.quantities);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', 'attachment; filename="re-stock.xlsx"');
+    res.send(bytes);
   }
 
   @RequirePermission('STOCK_MANAGE')

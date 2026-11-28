@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { api } from '../api/client';
 import { usePublicSettings, type Me, type PermissionCode } from '../api/session';
 import { formatDateTime } from '../time';
+import { ListTable } from '../components/ListTable';
 import { FormField, Status, useSave } from './common';
 
 interface UserRow {
@@ -66,51 +67,55 @@ export function UsersTab({ me }: { me: Me }) {
     <div className="stack-lg">
       <section className="card">
         <h2 className="card__title">Users</h2>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Role</th>
-              <th>Last sign-in</th>
-              <th>Status</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            {users.data?.map((u) => (
-              <tr key={u.id}>
-                <td>
-                  <span className="strong">{u.fullName}</span>
-                  <span className="muted small block">{u.username}</span>
-                </td>
-                <td>{u.role}</td>
-                <td>
-                  {u.lastLoginAt ? formatDateTime(new Date(u.lastLoginAt), timeZone) : 'Never'}
-                  {u.lastWorkstation ? ` · ${u.lastWorkstation}` : ''}
-                </td>
-                <td>
-                  <span
-                    className={`pill ${!u.isActive ? 'pill--muted' : u.locked ? 'pill--danger' : 'pill--ok'}`}
-                  >
-                    {!u.isActive ? 'Inactive' : u.locked ? 'Locked' : 'Active'}
-                  </span>
-                  {u.mustChangePassword && (
-                    <span className="muted small block">Must change password</span>
-                  )}
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    className="btn btn--small"
-                    onClick={() => setOpen(open === u.id ? null : u.id)}
-                  >
-                    {open === u.id ? 'Close' : 'Edit'}
-                  </button>
-                </td>
+        <ListTable
+          label="Users"
+          count={users.data?.length}
+          noun="user"
+          head={
+            <>
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Last sign-in</th>
+                <th>Status</th>
+                <th />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </>
+          }
+        >
+          {users.data?.map((u) => (
+            <tr key={u.id}>
+              <td>
+                <span className="strong">{u.fullName}</span>
+                <span className="muted small block">{u.username}</span>
+              </td>
+              <td>{u.role}</td>
+              <td>
+                {u.lastLoginAt ? formatDateTime(new Date(u.lastLoginAt), timeZone) : 'Never'}
+                {u.lastWorkstation ? ` · ${u.lastWorkstation}` : ''}
+              </td>
+              <td>
+                <span
+                  className={`pill ${!u.isActive ? 'pill--muted' : u.locked ? 'pill--danger' : 'pill--ok'}`}
+                >
+                  {!u.isActive ? 'Inactive' : u.locked ? 'Locked' : 'Active'}
+                </span>
+                {u.mustChangePassword && (
+                  <span className="muted small block">Must change password</span>
+                )}
+              </td>
+              <td>
+                <button
+                  type="button"
+                  className="btn btn--small"
+                  onClick={() => setOpen(open === u.id ? null : u.id)}
+                >
+                  {open === u.id ? 'Close' : 'Edit'}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </ListTable>
         <p className="muted small">
           Users are never deleted — they are made inactive so their past sales stay in the records.
         </p>

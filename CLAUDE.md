@@ -62,6 +62,16 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 4. At the end: update `README.md` and `docs/CHANGELOG.md`, commit with a clear message, push to GitHub.
 5. Finish with a **"How to test this phase"** section in plain English: exact commands to start the app, the login to use, and 5–10 numbered things to click and the expected result.
 
+## List screens
+
+Every list screen (Inventory, Re-stock, Users, Activity log, and later Customers, Invoices, Expenses
+and the rest) uses the shared `ListTable` component (`apps/web/src/components/ListTable.tsx`): the
+page header, search, filters and buttons stay in place and only the rows scroll, inside a box that
+fills the rest of the screen, with sticky column headings and the row count under it ("48 items").
+Very long lists (Activity log) come in pages from the API, never thousands of rows at once.
+Print / PDF / Excel always contain the whole list, not only the rows on screen. Numbers are
+right-aligned (heading too); buttons never look like links.
+
 ## Commands the owner will use (keep these working)
 
 ```

@@ -218,6 +218,7 @@ async function seedProduct(tx: Tx, p: DemoProduct, ownerId: string): Promise<voi
         price: s.price,
         avgCost: s.cost,
         lowStockLevel: s.lowStockLevel,
+        restockLevel: s.restockLevel ?? 0,
       },
     });
 

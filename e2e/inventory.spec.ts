@@ -56,13 +56,13 @@ test('1. add the Gold Pedestal Side Table: 2 finishes, stock in Showroom and War
 
   await expect(page.getByRole('table', { name: 'Products' })).toBeVisible();
   await page.getByLabel('Search product, SKU or color').fill('Gold Pedestal');
-  // Product | SKU | Cost | Price | Showroom | Warehouse | Reserved | Available
+  // Photo | Product | SKU | Cost | Price | Showroom | Warehouse | Reserved | Available | Status
   expect(
-    (await cells(page, 'Gold Pedestal Side Table', 'White marble / Gold')).slice(1, 8),
-  ).toEqual(['SIDE-WHT-GLD', '$95.00', '$249.00', '1', '3', '0', '4']);
+    (await cells(page, 'Gold Pedestal Side Table', 'White marble / Gold')).slice(2, 9),
+  ).toEqual(['SIDE-WHT-GLD', '$95.00', '$249.00', '1', '3', '—', '4']);
   const black = await cells(page, 'Gold Pedestal Side Table', 'Black marble / Gold');
-  expect(black[1]).toMatch(/^GLD-BLC/); // made up automatically
-  expect(black.slice(4, 8)).toEqual(['0', '2', '0', '2']);
+  expect(black[2]).toMatch(/^GLD-BLC/); // made up automatically
+  expect(black.slice(5, 9)).toEqual(['0', '2', '—', '2']);
 });
 
 test('2. add a 3-piece sofa set: sets available = the lowest piece stock', async ({ page }) => {
@@ -96,7 +96,7 @@ test('2. add a 3-piece sofa set: sets available = the lowest piece stock', async
 
   await page.getByLabel('Search product, SKU or color').fill('Tess');
   const row = await cells(page, 'Tess Sofa Set', 'Grey');
-  expect(row.slice(4, 8)).toEqual(['0 sets', '3 sets', '0', '3 sets']);
+  expect(row.slice(5, 9)).toEqual(['0 sets', '3 sets', '—', '3 sets']);
 });
 
 test('3–5. transfer a chair, adjust only with a PIN, never below zero', async ({ page }) => {
@@ -228,4 +228,83 @@ test('categories: Settings → Categories lists the details each category asks f
       .getByRole('row')
       .filter({ hasText: 'Side Tables' }),
   ).toContainText('Shape, Tabletop material, Base finish, Diameter (in), Height (in)');
+});
+
+/** Screenshots for the owner's review: SCREENSHOT_DIR=… pnpm test:e2e. */
+async function snap(page: Page, name: string) {
+  const dir = process.env.SCREENSHOT_DIR;
+  if (!dir) return;
+  await page.screenshot({ path: `${dir}/${name}.png` });
+  // Also on a common small office screen.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.screenshot({ path: `${dir}/${name}-1366.png` });
+  if (size) await page.setViewportSize(size);
+}
+
+test('8. long list: only the rows scroll; the search, buttons and headings stay in view', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, OWNER);
+  await openInventory(page);
+  const table = page.getByRole('table', { name: 'Products' });
+  await expect(page.getByRole('status').filter({ hasText: /^\d+ items$/ })).toBeVisible();
+  await snap(page, 'inventory-owner');
+  await page.locator('.list-box').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(page.getByLabel('Search product, SKU or color')).toBeInViewport();
+  await expect(table.getByRole('columnheader', { name: 'Product' })).toBeInViewport();
+  await expect(mainMenu(page)).toBeInViewport();
+  // Several set sizes are alternatives, never stacked like a sum.
+  await page.getByLabel('Search product, SKU or color').fill('Ria Dining');
+  expect((await cells(page, 'Ria Dining Collection', 'Beige'))[8]).toBe(
+    'Table + 4 chairs: 3\nor Table + 6 chairs: 2',
+  );
+  await signOut(page);
+  await signIn(page, AYESHA);
+  await openInventory(page);
+  await expect(page.getByRole('link', { name: 'Re-stock' })).toHaveCount(0);
+  await snap(page, 'inventory-cashier');
+});
+
+test('9. Re-stock: the sold-out Beige chair blocks its set; change the order qty; Owner dashboard card', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, OWNER);
+  await page.goto('/owner');
+  const card = page.getByTestId('restock-needed');
+  await expect(card).toHaveText(/^\d+ items?$/);
+  await page.getByRole('link', { name: 'Open the Re-stock list' }).click();
+  const table = page.getByRole('table', { name: 'Re-stock' });
+  const chair = table.getByRole('row').filter({ hasText: 'Modern Sofa Set · Chair' }).filter({
+    hasText: 'Beige',
+  });
+  await expect(chair).toContainText('Set blocked: Chair (Beige) out of stock');
+  await expect(chair.getByRole('textbox')).toHaveValue('4');
+  await expect(
+    table
+      .getByRole('row')
+      .filter({ hasText: 'Modern Sofa Set · Sofa' })
+      .filter({ hasText: 'Beige' }),
+  ).toHaveCount(0);
+  await expect(table.getByRole('row', { name: /^\[Supplier A\]/ })).toBeVisible();
+  await chair.getByRole('textbox').fill('6');
+  await expect(page.getByRole('button', { name: 'Back to suggested' })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Last purchase cost' })).toBeVisible();
+  await snap(page, 'restock-owner');
+  if (process.env.SCREENSHOT_DIR) {
+    await openSettingsTab(page, 'Activity log');
+    await expect(page.getByRole('status').filter({ hasText: /^Entries 1–/ })).toBeVisible();
+    await snap(page, 'activity-log');
+    await openSettingsTab(page, 'Users & permissions');
+    await expect(page.getByRole('status').filter({ hasText: /^\d+ users$/ })).toBeVisible();
+    await snap(page, 'users');
+  }
+
+  // The cashier has no Re-stock list at all (refused by the API too).
+  await signOut(page);
+  await signIn(page, AYESHA);
+  await page.goto('/inventory/restock');
+  await expect(page.getByText('Access refused')).toBeVisible();
 });
