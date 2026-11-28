@@ -325,13 +325,11 @@ function ProductForm({
   const isSet = sellAs === 'SET';
   const seeCost = me.permissions.includes('SEE_COST_PROFIT');
   const [f, setF] = useState<FormState>(initial);
-  const fRef = useRef(f);
-  fRef.current = f;
   // A message about the form as it was: it disappears as soon as anything is changed.
   const [problem, setProblem] = useState<{ message: string; form: FormState } | null>(null);
   const error = problem && problem.form === f ? problem.message : null;
   const setError = (message: string | null) =>
-    setProblem(message ? { message, form: fRef.current } : null);
+    setProblem(message ? { message, form: f } : null);
   const [saving, setSaving] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
   const categories = useCategories();

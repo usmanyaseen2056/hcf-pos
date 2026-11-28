@@ -10,7 +10,7 @@ export function titleCase(name: string): string {
     .trim()
     .replace(/\s+/g, ' ')
     .replace(
-      /(^|[\s/(\-])(\p{Ll})/gu,
+      /(^|[\s/(-])(\p{Ll})/gu,
       (_, before: string, letter: string) => before + letter.toUpperCase(),
     );
 }
