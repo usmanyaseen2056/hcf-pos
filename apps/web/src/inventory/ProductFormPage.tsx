@@ -328,8 +328,7 @@ function ProductForm({
   // A message about the form as it was: it disappears as soon as anything is changed.
   const [problem, setProblem] = useState<{ message: string; form: FormState } | null>(null);
   const error = problem && problem.form === f ? problem.message : null;
-  const setError = (message: string | null) =>
-    setProblem(message ? { message, form: f } : null);
+  const setError = (message: string | null) => setProblem(message ? { message, form: f } : null);
   const [saving, setSaving] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
   const categories = useCategories();

@@ -244,7 +244,8 @@ describe('passwords', () => {
     const everything = JSON.stringify(await t.prisma.activityLog.findMany(), (_k, v: unknown) =>
       typeof v === 'bigint' ? v.toString() : v,
     );
-    for (const leaked of [secret, 'Shh-1', '9753', user.password])
-      expect(everything).not.toContain(leaked);
+    for (const leaked of [secret, 'Shh-1', user.password]) expect(everything).not.toContain(leaked);
+    // The PIN is digits only, which can also occur inside a random id: look for it as a value.
+    expect(everything).not.toMatch(/["':]\s*9753\b/);
   });
 });
