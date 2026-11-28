@@ -1,5 +1,18 @@
 # Changelog
 
+## Phase 04 fixes from owner testing (2026-11-28)
+
+- **Inventory list**: Showroom/Warehouse count every unit there (damaged too), Available only what can
+  be sold (vector 11.6); sets show "—" per location and are counted in Available from each piece's
+  total (vector 11.7); several set sizes as alternatives on one line ("4-chair set: 3 or 6-chair set:
+  2"), with cost and price per size; badges never wrap. Demo: Milano Beige 1,299.00; Ria sizes
+  "4-chair set" / "6-chair set"; the damaged demo units are part of the Showroom numbers.
+- **Add / edit product**: SKU made from the finish while typing; defaults only for new finishes;
+  unnamed / twin finishes and twin SKUs refused before saving; number fields; saved stock read-only
+  with "Adjust / transfer"; finish names in Title Case; dimensions as width × depth × height in inches;
+  required category fields (schema: `CategoryAttribute.isRequired`).
+- **CLAUDE.md**: speed rules; `docs/AFTER-GO-LIVE.md` for ideas.
+
 ## Phase 04 follow-ups — Re-stock list and long lists (2026-11-28)
 
 - **Re-stock list** (Inventory → Re-stock; `STOCK_MANAGE`, last purchase cost only with

@@ -62,6 +62,21 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 4. At the end: update `README.md` and `docs/CHANGELOG.md`, commit with a clear message, push to GitHub.
 5. Finish with a **"How to test this phase"** section in plain English: exact commands to start the app, the login to use, and 5–10 numbered things to click and the expected result.
 
+### Speed rules (owner, 2026-11-28)
+
+1. Make small decisions yourself and list them under **"Decisions I made"** in the report. Stop and
+   ask only about money, stored data, security, permissions, or what the client sees on printed
+   documents.
+2. Plans: wait for the owner's OK only for **Phases 05 and 07**. For other phases, put the plan in the
+   report and start.
+3. When a phase is green (tests + CI), start the next one. Fixes from the owner's testing go in small
+   separate `fix:` commits.
+4. While building, run only the tests for what you changed; run the full suite once at the end.
+5. No new features before go-live unless the owner approves; ideas go in `docs/AFTER-GO-LIVE.md`.
+
+Quality rules are unchanged: every money/stock rule tested, 100% `packages/core` coverage, CI green on
+Ubuntu and Windows.
+
 ## List screens
 
 Every list screen (Inventory, Re-stock, Users, Activity log, and later Customers, Invoices, Expenses
