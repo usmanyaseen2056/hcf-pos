@@ -393,6 +393,26 @@ test('11. add set: quantity per piece per set size, one row per colour × piece,
     await page.getByLabel(`Piece ${i + 1} purchase cost`).fill(cost!);
     await page.getByLabel(`Piece ${i + 1} individual price`).fill(price!);
   }
+  // Each money column: the heading and its inputs end at the same right edge (within 2 px).
+  const contents = page.getByRole('table', { name: 'Set contents' });
+  for (const [heading, input] of [
+    ['Purchase cost', 'Piece 1 purchase cost'],
+    ['Individual price', 'Piece 1 individual price'],
+  ] as const) {
+    const th = await contents.getByRole('columnheader', { name: heading }).boundingBox();
+    const box = await page.getByLabel(input).boundingBox();
+    const thText = await contents.getByRole('columnheader', { name: heading }).evaluate((el) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      return r.getBoundingClientRect().right;
+    });
+    expect(Math.abs(thText - (box!.x + box!.width))).toBeLessThanOrEqual(2);
+    expect(th).not.toBeNull();
+  }
+  await expect(page.getByLabel('Piece 1 individual price')).toHaveCSS('text-align', 'right');
+  await snapFull(page, 'add-set-3-pieces');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   // Bug 4: one quantity per piece, default 1.
   const sizes = page.getByRole('table', { name: 'Set sizes' });
   await expect(sizes.getByRole('columnheader', { name: 'Table (qty)' })).toBeVisible();

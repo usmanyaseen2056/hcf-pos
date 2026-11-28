@@ -943,3 +943,17 @@ input[type='radio'] {
   font-weight: 600;
   font-size: 14px;
 }
+
+/* Tables inside forms (product form): every input fills its column, so the heading, the inputs
+   and the total line up; number columns are right-aligned from heading to total. */
+.form-table .input {
+  box-sizing: border-box;
+  width: 100%;
+}
+.form-table td.num .input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.form-table td.num .qty-input {
+  min-width: 64px;
+}

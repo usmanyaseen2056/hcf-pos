@@ -866,7 +866,7 @@ function ProductForm({
         <section className="card stack" aria-label="Set contents & individual pricing">
           <h2 className="card__title">Set contents &amp; individual pricing</h2>
           <div className="table-scroll">
-            <table className="table">
+            <table className="table form-table" aria-label="Set contents">
               <thead>
                 <tr>
                   <th>Piece</th>
@@ -904,7 +904,7 @@ function ProductForm({
                       />
                     </td>
                     {seeCost && (
-                      <td>
+                      <td className="num">
                         <input
                           aria-label={`Piece ${i + 1} purchase cost`}
                           className="input"
@@ -914,7 +914,7 @@ function ProductForm({
                         />
                       </td>
                     )}
-                    <td>
+                    <td className="num">
                       <input
                         aria-label={`Piece ${i + 1} individual price`}
                         className="input"
@@ -955,7 +955,7 @@ function ProductForm({
 
           <h3 className="subhead">Set sizes and prices</h3>
           <div className="table-scroll">
-            <table className="table" aria-label="Set sizes">
+            <table className="table form-table" aria-label="Set sizes">
               <thead>
                 <tr>
                   <th>Set size</th>
@@ -996,7 +996,7 @@ function ProductForm({
                         </label>
                       </td>
                       {f.pieces.map((p) => (
-                        <td key={p.key}>
+                        <td key={p.key} className="num">
                           <input
                             aria-label={`${size.name || 'Set size'}: how many ${p.name || 'pieces'}`}
                             className="input qty-input"
@@ -1008,7 +1008,7 @@ function ProductForm({
                           />
                         </td>
                       ))}
-                      <td>
+                      <td className="num">
                         <input
                           aria-label={`Set size ${i + 1} price`}
                           className="input"
@@ -1118,7 +1118,10 @@ function ProductForm({
           </p>
         )}
         <div className="table-scroll">
-          <table className="table" aria-label={isSet ? 'Colours and pieces' : 'Finishes'}>
+          <table
+            className="table form-table"
+            aria-label={isSet ? 'Colours and pieces' : 'Finishes'}
+          >
             <thead>
               <tr>
                 <th>{isSet ? 'Colour' : 'Finish'}</th>
@@ -1242,7 +1245,7 @@ function ProductForm({
                         )}
                       </td>
                       {!isSet && seeCost && (
-                        <td>
+                        <td className="num">
                           <input
                             aria-label={`Cost ${label}`}
                             className="input"
@@ -1255,7 +1258,7 @@ function ProductForm({
                         </td>
                       )}
                       {!isSet && (
-                        <td>
+                        <td className="num">
                           <input
                             aria-label={`Price ${label}`}
                             className="input"
@@ -1274,7 +1277,7 @@ function ProductForm({
                         </>
                       ) : (
                         <>
-                          <td>
+                          <td className="num">
                             <input
                               aria-label={`Opening stock Showroom ${label}`}
                               className="input"
@@ -1285,7 +1288,7 @@ function ProductForm({
                               }
                             />
                           </td>
-                          <td>
+                          <td className="num">
                             <input
                               aria-label={`Opening stock Warehouse ${label}`}
                               className="input"
@@ -1298,7 +1301,7 @@ function ProductForm({
                           </td>
                         </>
                       )}
-                      <td>
+                      <td className="num">
                         <input
                           aria-label={`Low-stock alert ${label}`}
                           className="input"
@@ -1309,7 +1312,7 @@ function ProductForm({
                           onChange={(e) => setSku(v.key, p.key, { lowStockLevel: e.target.value })}
                         />
                       </td>
-                      <td>
+                      <td className="num">
                         <input
                           aria-label={`Re-stock to ${label}`}
                           className="input"
