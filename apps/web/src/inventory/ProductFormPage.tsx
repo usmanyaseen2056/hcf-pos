@@ -1,10 +1,14 @@
 import {
+  formatDimensions,
   formatMoney,
+  isInches,
   money,
+  parseDimensions,
   restockLevelProblem,
   setAvailableQuantity,
   setSummary,
   suggestSkuCode,
+  titleCase,
 } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
@@ -18,7 +22,10 @@ interface Piece {
   id?: string;
   key: string;
   name: string;
-  dimensions: string;
+  /** Width × depth × height in inches, as typed ("" = not given). */
+  width: string;
+  depth: string;
+  height: string;
   sellSeparately: boolean;
   /** Sets: the same for every colour of this piece. */
   price: string;
@@ -42,6 +49,10 @@ interface Sku {
   openingShowroom: string;
   openingWarehouse: string;
   stock?: { showroom: number; warehouse: number; available: number };
+  /** Typed by hand: no longer follows the finish name / the defaults. */
+  codeTouched?: boolean;
+  priceTouched?: boolean;
+  costTouched?: boolean;
 }
 interface SetSize {
   id?: string;
@@ -145,7 +156,18 @@ function blankForm(sellAs: 'SINGLE' | 'SET'): FormState {
       attributes: {},
       allowPieceRemoval: false,
       pieceRemovalRule: 'KEEP_SET_DISCOUNT',
-      pieces: [{ key: MAIN, name: '', dimensions: '', sellSeparately: true, price: '', cost: '' }],
+      pieces: [
+        {
+          key: MAIN,
+          name: '',
+          width: '',
+          depth: '',
+          height: '',
+          sellSeparately: true,
+          price: '',
+          cost: '',
+        },
+      ],
       variants: [{ key: v, name: '', isActive: true }],
       skus: { [skuKey(v, MAIN)]: emptySku() },
       setSizes: [],
@@ -165,8 +187,26 @@ function blankForm(sellAs: 'SINGLE' | 'SET'): FormState {
     allowPieceRemoval: false,
     pieceRemovalRule: 'KEEP_SET_DISCOUNT',
     pieces: [
-      { key: p1, name: '', dimensions: '', sellSeparately: true, price: '', cost: '' },
-      { key: p2, name: '', dimensions: '', sellSeparately: true, price: '', cost: '' },
+      {
+        key: p1,
+        name: '',
+        width: '',
+        depth: '',
+        height: '',
+        sellSeparately: true,
+        price: '',
+        cost: '',
+      },
+      {
+        key: p2,
+        name: '',
+        width: '',
+        depth: '',
+        height: '',
+        sellSeparately: true,
+        price: '',
+        cost: '',
+      },
     ],
     variants: [{ key: v, name: '', isActive: true }],
     skus: { [skuKey(v, p1)]: emptySku(), [skuKey(v, p2)]: emptySku() },
@@ -216,7 +256,9 @@ function fromDetail(d: ProductDetail): FormState {
         id: p.id,
         key: d.sellAs === 'SINGLE' ? MAIN : p.key,
         name: p.name,
-        dimensions: p.dimensions ?? '',
+        ...(p.dimensions
+          ? (parseDimensions(p.dimensions) ?? { width: '', depth: '', height: '' })
+          : { width: '', depth: '', height: '' }),
         sellSeparately: p.sellSeparately,
         price: first?.price ?? '',
         cost: first?.cost ?? '',
@@ -283,7 +325,13 @@ function ProductForm({
   const isSet = sellAs === 'SET';
   const seeCost = me.permissions.includes('SEE_COST_PROFIT');
   const [f, setF] = useState<FormState>(initial);
-  const [error, setError] = useState<string | null>(null);
+  const fRef = useRef(f);
+  fRef.current = f;
+  // A message about the form as it was: it disappears as soon as anything is changed.
+  const [problem, setProblem] = useState<{ message: string; form: FormState } | null>(null);
+  const error = problem && problem.form === f ? problem.message : null;
+  const setError = (message: string | null) =>
+    setProblem(message ? { message, form: fRef.current } : null);
   const [saving, setSaving] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
   const categories = useCategories();
@@ -316,11 +364,8 @@ function ProductForm({
       const v = newKey('v');
       const skus = { ...s.skus };
       for (const p of isSet ? s.pieces : s.pieces.slice(0, 1)) {
-        const like = s.variants.map((x) => s.skus[skuKey(x.key, p.key)]).find(Boolean);
-        skus[skuKey(v, p.key)] = emptySku(
-          isSet ? p.price : (like?.price ?? ''),
-          isSet ? p.cost : (like?.cost ?? ''),
-        );
+        // A new finish starts empty except the defaults (single items) or the piece's price.
+        skus[skuKey(v, p.key)] = emptySku(isSet ? p.price : topPrice, isSet ? p.cost : topCost);
       }
       return { ...s, variants: [...s.variants, { key: v, name: '', isActive: true }], skus };
     });
@@ -334,7 +379,16 @@ function ProductForm({
         ...s,
         pieces: [
           ...s.pieces,
-          { key: p, name: '', dimensions: '', sellSeparately: true, price: '', cost: '' },
+          {
+            key: p,
+            name: '',
+            width: '',
+            depth: '',
+            height: '',
+            sellSeparately: true,
+            price: '',
+            cost: '',
+          },
         ],
         setSizes: s.setSizes.map((size) => ({ ...size, qty: { ...size.qty, [p]: '1' } })),
         skus,
@@ -370,28 +424,85 @@ function ProductForm({
       return { ...s, pieces, skus };
     });
 
-  /** Single items: the price and cost at the top fill every finish (each can still differ). */
+  /**
+   * Single items: the price and cost at the top are only defaults for new finishes. A new finish
+   * follows them until its own price / cost is typed; saved finishes never change with them.
+   */
   const [topPrice, setTopPrice] = useState(
     () => initial.skus[Object.keys(initial.skus)[0] ?? '']?.price ?? '',
   );
   const [topCost, setTopCost] = useState(
     () => initial.skus[Object.keys(initial.skus)[0] ?? '']?.cost ?? '',
   );
-  const fillAll = (patch: Partial<Sku>) =>
+  const fillDefaults = (patch: { price?: string; cost?: string }) =>
     setF((s) => ({
       ...s,
-      skus: Object.fromEntries(Object.entries(s.skus).map(([k, sku]) => [k, { ...sku, ...patch }])),
+      skus: Object.fromEntries(
+        Object.entries(s.skus).map(([k, sku]) => [
+          k,
+          sku.id
+            ? sku
+            : {
+                ...sku,
+                ...(patch.price !== undefined && !sku.priceTouched ? { price: patch.price } : {}),
+                ...(patch.cost !== undefined && !sku.costTouched ? { cost: patch.cost } : {}),
+              },
+        ]),
+      ),
+    }));
+  const removeNewVariant = (key: string) =>
+    setF((s) => ({
+      ...s,
+      variants: s.variants.filter((v) => v.key !== key),
+      skus: Object.fromEntries(Object.entries(s.skus).filter(([k]) => !k.startsWith(`${key}|`))),
     }));
 
-  const suggestion = (variant: Variant, piece: Piece) =>
-    suggestSkuCode(
-      {
-        product: f.name || 'New',
-        piece: isSet ? piece.name : null,
-        variant: variant.name || 'Colour',
-      },
-      new Set(),
-    );
+  /**
+   * The SKU of every row as it will be saved: typed codes as typed; new rows not typed by hand
+   * follow the product, piece and finish names while they are typed (e.g. "grey" → SOF-GRY), kept
+   * unique within the form. Empty while the finish has no name.
+   */
+  const codes = useMemo(() => {
+    const out = new Map<string, string>();
+    const taken = new Set<string>();
+    const rows = f.variants.flatMap((v) => activePieces.map((p) => ({ v, p })));
+    for (const { v, p } of rows) {
+      const s = f.skus[skuKey(v.key, p.key)];
+      if (s && (s.id || s.codeTouched)) taken.add(s.code.trim().toUpperCase());
+    }
+    for (const { v, p } of rows) {
+      const k = skuKey(v.key, p.key);
+      const s = f.skus[k];
+      if (s && (s.id || s.codeTouched)) {
+        out.set(k, s.code.trim().toUpperCase());
+        continue;
+      }
+      if (!v.name.trim() || !f.name.trim()) {
+        out.set(k, '');
+        continue;
+      }
+      const code = suggestSkuCode(
+        { product: f.name, piece: isSet ? p.name : null, variant: v.name },
+        taken,
+      );
+      taken.add(code);
+      out.set(k, code);
+    }
+    return out;
+  }, [f, activePieces, isSet]);
+  const duplicateCodes = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const c of codes.values()) if (c) seen.set(c, (seen.get(c) ?? 0) + 1);
+    return new Set([...seen].filter(([, n]) => n > 1).map(([c]) => c));
+  }, [codes]);
+  const duplicateFinishes = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const v of f.variants) {
+      const k = titleCase(v.name).toLowerCase();
+      if (k) seen.set(k, (seen.get(k) ?? 0) + 1);
+    }
+    return new Set([...seen].filter(([, n]) => n > 1).map(([c]) => c));
+  }, [f.variants]);
 
   // ── Figures under the price (Owner only for cost and profit) ─────────
   const sizeFigures = (size: SetSize) => {
@@ -418,7 +529,10 @@ function ProductForm({
       ...(p.id ? { id: p.id } : {}),
       key: p.id ?? p.key,
       name: isSet ? p.name.trim() : f.name.trim() || 'Item',
-      dimensions: p.dimensions.trim() || null,
+      dimensions:
+        isInches(p.width) && isInches(p.depth) && isInches(p.height)
+          ? formatDimensions({ width: p.width, depth: p.depth, height: p.height })
+          : null,
       sellSeparately: p.sellSeparately,
     }));
     const pieceKeyOf = (p: Piece) => p.id ?? p.key;
@@ -443,7 +557,7 @@ function ProductForm({
       variants: f.variants.map((v) => ({
         ...(v.id ? { id: v.id } : {}),
         key: v.id ?? v.key,
-        name: v.name.trim(),
+        name: titleCase(v.name),
         isActive: v.isActive,
       })),
       skus: f.variants.flatMap((v) =>
@@ -453,7 +567,8 @@ function ProductForm({
             ...(s.id ? { id: s.id } : {}),
             variantKey: v.id ?? v.key,
             pieceKey: pieceKeyOf(p),
-            code: s.code.trim(),
+            // Not typed by hand: the API makes the same code (adding -2 if another product has it).
+            code: s.id || s.codeTouched ? s.code.trim() : '',
             price: s.price.trim(),
             ...(seeCost ? { cost: s.cost.trim() || '0' } : {}),
             lowStockLevel: whole(s.lowStockLevel),
@@ -486,8 +601,29 @@ function ProductForm({
     setError(null);
     if (!payload.name) return setError('Write the product name.');
     if (!payload.categoryId) return setError('Choose a category.');
-    if (payload.variants.some((v) => !v.name))
-      return setError('Every colour / finish needs a name.');
+    const unnamed = payload.variants.findIndex((v) => !v.name);
+    if (unnamed >= 0)
+      return setError(
+        `${isSet ? 'Colour' : 'Finish'} ${unnamed + 1} has no name: type one, or remove the row.`,
+      );
+    if (duplicateFinishes.size)
+      return setError(
+        `“${titleCase([...duplicateFinishes][0]!)}” is there twice: each ${isSet ? 'colour' : 'finish'} once.`,
+      );
+    if (duplicateCodes.size)
+      return setError(`SKU ${[...duplicateCodes][0]!} is used twice in this form.`);
+    const missing = (category?.attributes ?? []).find(
+      (a) => a.isRequired && !(f.attributes[a.name] ?? '').trim(),
+    );
+    if (missing) return setError(`${missing.name} is required for ${category!.name}.`);
+    const halfSized = activePieces.find((p) => {
+      const given = [p.width, p.depth, p.height].filter((x) => x.trim() !== '');
+      return given.length > 0 && !(given.length === 3 && given.every(isInches));
+    });
+    if (halfSized)
+      return setError(
+        `Dimensions${isSet ? ` of ${halfSized.name || 'a piece'}` : ''}: fill in width, depth and height in inches (e.g. 88, 35, 31), or leave all three empty.`,
+      );
     if (isSet && payload.pieces.some((p) => !p.name)) return setError('Every piece needs a name.');
     if (payload.skus.some((s) => !isAmount(s.price)))
       return setError('Every selling price must be an amount like 249.00.');
@@ -631,7 +767,7 @@ function ProductForm({
             <>
               {seeCost && (
                 <div className="field">
-                  <label htmlFor="p-cost">Purchase cost</label>
+                  <label htmlFor="p-cost">Purchase cost — default for new finishes</label>
                   <input
                     id="p-cost"
                     className="input"
@@ -639,13 +775,15 @@ function ProductForm({
                     value={topCost}
                     onChange={(e) => {
                       setTopCost(e.target.value);
-                      fillAll({ cost: e.target.value });
+                      fillDefaults({ cost: e.target.value });
                     }}
                   />
                 </div>
               )}
               <div className="field">
-                <label htmlFor="p-price">Selling price (before GST)</label>
+                <label htmlFor="p-price">
+                  Selling price (before GST) — default for new finishes
+                </label>
                 <input
                   id="p-price"
                   className="input"
@@ -653,8 +791,16 @@ function ProductForm({
                   value={topPrice}
                   onChange={(e) => {
                     setTopPrice(e.target.value);
-                    fillAll({ price: e.target.value });
+                    fillDefaults({ price: e.target.value });
                   }}
+                />
+              </div>
+              <div className="field">
+                <span className="label">Dimensions (inches)</span>
+                <DimensionInputs
+                  label=""
+                  piece={f.pieces[0]!}
+                  onChange={(patch) => updatePiece(f.pieces[0]!.key, patch)}
                 />
               </div>
               {seeCost && singleProfit && (
@@ -674,7 +820,15 @@ function ProductForm({
           <div className="form-grid">
             {category.attributes.map((a) => (
               <div className="field" key={a.id}>
-                <label htmlFor={`attr-${a.id}`}>{a.name}</label>
+                <label htmlFor={`attr-${a.id}`}>
+                  {a.name}
+                  {a.isRequired && (
+                    <span className="field__error" title="Required">
+                      {' '}
+                      *
+                    </span>
+                  )}
+                </label>
                 {a.type === 'SELECT' ? (
                   <select
                     id={`attr-${a.id}`}
@@ -704,7 +858,7 @@ function ProductForm({
             ))}
           </div>
           <p className="muted small">
-            These fields change with the category (Settings → Categories).
+            These fields change with the category (Settings → Categories). * = required.
           </p>
         </section>
       )}
@@ -717,7 +871,7 @@ function ProductForm({
               <thead>
                 <tr>
                   <th>Piece</th>
-                  <th>Dimensions (in)</th>
+                  <th>W × D × H (in)</th>
                   <th>Sell separately</th>
                   {seeCost && <th className="num">Purchase cost</th>}
                   <th className="num">Individual price</th>
@@ -736,11 +890,10 @@ function ProductForm({
                       />
                     </td>
                     <td>
-                      <input
-                        aria-label={`Piece ${i + 1} dimensions`}
-                        className="input"
-                        value={p.dimensions}
-                        onChange={(e) => updatePiece(p.key, { dimensions: e.target.value })}
+                      <DimensionInputs
+                        label={`Piece ${i + 1} `}
+                        piece={p}
+                        onChange={(patch) => updatePiece(p.key, patch)}
                       />
                     </td>
                     <td>
@@ -1002,6 +1155,9 @@ function ProductForm({
                               aria-label={`${isSet ? 'Colour' : 'Finish'} ${vi + 1}`}
                               className="input"
                               value={v.name}
+                              aria-invalid={
+                                duplicateFinishes.has(titleCase(v.name).toLowerCase()) || undefined
+                              }
                               onChange={(e) =>
                                 update({
                                   variants: f.variants.map((x) =>
@@ -1009,7 +1165,17 @@ function ProductForm({
                                   ),
                                 })
                               }
+                              onBlur={() =>
+                                update({
+                                  variants: f.variants.map((x) =>
+                                    x.key === v.key ? { ...x, name: titleCase(x.name) } : x,
+                                  ),
+                                })
+                              }
                             />
+                            {duplicateFinishes.has(titleCase(v.name).toLowerCase()) && (
+                              <span className="field__error small block">Already in the list</span>
+                            )}
                             <label className="checkbox small">
                               <input
                                 type="checkbox"
@@ -1024,6 +1190,15 @@ function ProductForm({
                               />
                               Active
                             </label>
+                            {!v.id && f.variants.length > 1 && (
+                              <button
+                                type="button"
+                                className="btn btn--small btn--danger"
+                                onClick={() => removeNewVariant(v.key)}
+                              >
+                                Remove
+                              </button>
+                            )}
                           </>
                         )}
                       </td>
@@ -1032,12 +1207,22 @@ function ProductForm({
                         <input
                           aria-label={`SKU ${label}`}
                           className="input"
-                          placeholder={`${suggestion(v, p)} (auto)`}
-                          value={s.code}
+                          placeholder={v.name.trim() ? '' : 'From the finish name'}
+                          value={codes.get(skuKey(v.key, p.key)) ?? ''}
+                          readOnly={!!s.id}
+                          aria-invalid={
+                            duplicateCodes.has(codes.get(skuKey(v.key, p.key)) ?? '') || undefined
+                          }
                           onChange={(e) =>
-                            setSku(v.key, p.key, { code: e.target.value.toUpperCase() })
+                            setSku(v.key, p.key, {
+                              code: e.target.value.toUpperCase(),
+                              codeTouched: true,
+                            })
                           }
                         />
+                        {duplicateCodes.has(codes.get(skuKey(v.key, p.key)) ?? '') && (
+                          <span className="field__error small block">Used twice</span>
+                        )}
                       </td>
                       {!isSet && seeCost && (
                         <td>
@@ -1046,7 +1231,9 @@ function ProductForm({
                             className="input"
                             inputMode="decimal"
                             value={s.cost}
-                            onChange={(e) => setSku(v.key, p.key, { cost: e.target.value })}
+                            onChange={(e) =>
+                              setSku(v.key, p.key, { cost: e.target.value, costTouched: true })
+                            }
                           />
                         </td>
                       )}
@@ -1057,7 +1244,9 @@ function ProductForm({
                             className="input"
                             inputMode="decimal"
                             value={s.price}
-                            onChange={(e) => setSku(v.key, p.key, { price: e.target.value })}
+                            onChange={(e) =>
+                              setSku(v.key, p.key, { price: e.target.value, priceTouched: true })
+                            }
                           />
                         </td>
                       )}
@@ -1096,7 +1285,9 @@ function ProductForm({
                         <input
                           aria-label={`Low-stock alert ${label}`}
                           className="input"
-                          inputMode="numeric"
+                          type="number"
+                          min={0}
+                          step={1}
                           value={s.lowStockLevel}
                           onChange={(e) => setSku(v.key, p.key, { lowStockLevel: e.target.value })}
                         />
@@ -1105,7 +1296,9 @@ function ProductForm({
                         <input
                           aria-label={`Re-stock to ${label}`}
                           className="input"
-                          inputMode="numeric"
+                          type="number"
+                          min={0}
+                          step={1}
                           placeholder="—"
                           value={s.restockLevel}
                           aria-invalid={
@@ -1128,9 +1321,11 @@ function ProductForm({
                       )}
                       <td>
                         {s.id && (
-                          <Link className="small" to={`/inventory/skus/${s.id}`}>
-                            History
-                          </Link>
+                          <span className="nowrap small">
+                            <Link to={`/inventory/adjust?sku=${s.id}`}>Adjust / transfer</Link>
+                            {' · '}
+                            <Link to={`/inventory/skus/${s.id}`}>History</Link>
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -1147,7 +1342,7 @@ function ProductForm({
         </div>
         <p className="muted small">
           {id
-            ? 'Stock of existing SKUs changes only through transfers, adjustments and counts. New colours get opening stock here.'
+            ? 'Stock of saved SKUs is shown, not typed: change it with “Adjust / transfer” (reason, PIN, history). A new colour gets its opening stock here.'
             : 'Showroom and Warehouse here are the opening stock.'}
           {isSet
             ? ' A set is available only when every piece is in stock — so selling one piece separately never breaks the count.'
@@ -1183,5 +1378,35 @@ function ProductForm({
         </button>
       </section>
     </div>
+  );
+}
+
+/** Width, depth and height in inches: three number fields, saved as "W × D × H in". */
+function DimensionInputs({
+  label,
+  piece,
+  onChange,
+}: {
+  label: string;
+  piece: Piece;
+  onChange: (patch: Partial<Piece>) => void;
+}) {
+  const field = (key: 'width' | 'depth' | 'height', name: string) => (
+    <input
+      aria-label={`${label}${name} (in)`}
+      className="input dim-input"
+      type="number"
+      min={0}
+      step="any"
+      placeholder={name[0]}
+      value={piece[key]}
+      onChange={(e) => onChange({ [key]: e.target.value })}
+    />
+  );
+  return (
+    <span className="dims">
+      {field('width', label ? 'width' : 'Width')} × {field('depth', label ? 'depth' : 'Depth')} ×{' '}
+      {field('height', label ? 'height' : 'Height')}
+    </span>
   );
 }

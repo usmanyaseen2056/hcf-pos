@@ -270,7 +270,10 @@ function ProductRows({
           )}
         </td>
         {seeCost && (
-          <td className="num" title={manySizes ? sizeNames : undefined}>
+          <td
+            className={`num${manySizes ? ' per-size' : ''}`}
+            title={manySizes ? sizeNames : undefined}
+          >
             {manySizes
               ? perSize((size) => (size.cost ? formatMoney(size.cost) : ''))
               : row.cost
@@ -278,7 +281,10 @@ function ProductRows({
                 : ''}
           </td>
         )}
-        <td className="num" title={manySizes ? sizeNames : undefined}>
+        <td
+          className={`num${manySizes ? ' per-size' : ''}`}
+          title={manySizes ? sizeNames : undefined}
+        >
           {manySizes ? perSize((size) => formatMoney(size.price)) : formatMoney(row.price)}
         </td>
         {/* Units there, damaged ones included. A set's pieces may be in different places, so
@@ -290,7 +296,7 @@ function ProductRows({
           {isSet ? '—' : single ? single.warehouse + single.warehouseDamaged : ''}
         </td>
         <td className="num col-narrow">{dash(row.reserved)}</td>
-        <td className="num">
+        <td className={`num${manySizes ? ' per-size' : ''}`}>
           {manySizes
             ? perSize((size) => (
                 <>

@@ -228,7 +228,7 @@ test('categories: Settings → Categories lists the details each category asks f
       .getByRole('table', { name: 'Categories' })
       .getByRole('row')
       .filter({ hasText: 'Side Tables' }),
-  ).toContainText('Shape, Tabletop material, Base finish, Diameter (in), Height (in)');
+  ).toContainText('Shape *, Tabletop material, Base finish, Diameter (in)');
 });
 
 /** Screenshots for the owner's review: SCREENSHOT_DIR=… pnpm test:e2e. */
@@ -308,4 +308,60 @@ test('9. Re-stock: the sold-out Beige chair blocks its set; change the order qty
   await signIn(page, AYESHA);
   await page.goto('/inventory/restock');
   await expect(page.getByText('Access refused')).toBeVisible();
+});
+
+test('10. add product: SKU follows the finish, defaults only for new finishes, no blank or twin finishes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, OWNER);
+  await openInventory(page);
+  await page.getByRole('link', { name: 'Add single item' }).click();
+  await page.getByLabel('Product name').fill('Sofa');
+  await page.getByLabel('Category').selectOption({ label: 'Sofas' });
+  await page.getByLabel('Purchase cost — default for new finishes').fill('500');
+  await page.getByLabel('Selling price (before GST) — default for new finishes').fill('999');
+  await page.getByLabel('Width (in)').fill('88');
+  await page.getByLabel('Depth (in)').fill('35');
+  await page.getByLabel('Height (in)').fill('31');
+
+  // B1: the SKU is made from the finish while it is typed ("grey" → SOF-GRY), never "CLR".
+  await page.getByLabel('Finish 1', { exact: true }).fill('grey');
+  await expect(page.getByLabel('SKU grey')).toHaveValue('SOF-GRY');
+  await page.getByLabel('Finish 1', { exact: true }).blur();
+  await expect(page.getByLabel('Finish 1', { exact: true })).toHaveValue('Grey'); // B6
+  await expect(page.getByLabel('Price Grey')).toHaveValue('999'); // B3 default
+
+  // B2: a new finish starts empty except the defaults; a blank one is refused.
+  await page.getByRole('button', { name: 'Add finish / colour' }).click();
+  await expect(page.getByLabel('Finish 2', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('SKU Colour 2')).toHaveValue('');
+  await expect(page.getByLabel('Price Colour 2')).toHaveValue('999');
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await expect(page.getByRole('alert')).toHaveText(
+    'Finish 2 has no name: type one, or remove the row.',
+  );
+  // B6: the same finish twice is shown before saving.
+  await page.getByLabel('Finish 2', { exact: true }).fill('GREY');
+  await expect(page.getByText('Already in the list').first()).toBeVisible();
+  await page.getByLabel('Finish 2', { exact: true }).fill('Charcoal');
+  // B4: Re-stock to is a number field.
+  await expect(page.getByLabel('Re-stock to Grey')).toHaveAttribute('type', 'number');
+  await page.getByLabel('Re-stock to Grey').fill('4');
+  await snap(page, 'add-product');
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await expect(page.getByRole('table', { name: 'Products' })).toBeVisible();
+
+  // B5: on edit, stock is shown, not typed, with a link to adjust / transfer it.
+  await page.getByLabel('Search product, SKU or color').fill('SOF-GRY');
+  // The row whose SKU cell is SOF-GRY (sets show "3 pieces" there, not a code).
+  await page
+    .getByRole('table', { name: 'Products' })
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name: 'SOF-GRY', exact: true }) })
+    .getByRole('link', { name: 'Edit' })
+    .click();
+  await expect(page.getByLabel(/Opening stock Showroom Grey/)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Adjust / transfer' }).first()).toBeVisible();
+  await expect(page.getByLabel('Width (in)')).toHaveValue('88');
 });

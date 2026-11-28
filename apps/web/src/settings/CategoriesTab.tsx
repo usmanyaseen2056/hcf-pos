@@ -8,6 +8,7 @@ interface Field {
   type: 'TEXT' | 'NUMBER' | 'SELECT';
   unit: string;
   options: string;
+  isRequired: boolean;
 }
 interface Draft {
   name: string;
@@ -25,6 +26,7 @@ const toDraft = (c?: Category): Draft => ({
       type: a.type,
       unit: a.unit ?? '',
       options: a.options.join(', '),
+      isRequired: a.isRequired,
     })) ?? [],
 });
 const toBody = (d: Draft) => ({
@@ -43,6 +45,7 @@ const toBody = (d: Draft) => ({
               .map((o) => o.trim())
               .filter(Boolean)
           : [],
+      isRequired: f.isRequired,
     })),
 });
 
@@ -71,7 +74,10 @@ export function CategoriesTab() {
               {categories.data.map((c) => (
                 <tr key={c.id}>
                   <td className="strong">{c.name}</td>
-                  <td className="small">{c.attributes.map((a) => a.name).join(', ') || '—'}</td>
+                  <td className="small">
+                    {c.attributes.map((a) => `${a.name}${a.isRequired ? ' *' : ''}`).join(', ') ||
+                      '—'}
+                  </td>
                   <td className="num">{c.products}</td>
                   <td>
                     {c.isActive ? (
@@ -177,6 +183,15 @@ function CategoryForm({ category }: { category?: Category | undefined }) {
               onChange={(e) => setField(i, { unit: e.target.value })}
             />
           )}
+          <label className="checkbox small">
+            <input
+              type="checkbox"
+              aria-label={`Detail ${i + 1} required`}
+              checked={f.isRequired}
+              onChange={(e) => setField(i, { isRequired: e.target.checked })}
+            />
+            Required
+          </label>
           <button
             type="button"
             className="btn btn--small btn--danger"
@@ -191,7 +206,13 @@ function CategoryForm({ category }: { category?: Category | undefined }) {
           type="button"
           className="btn btn--small"
           onClick={() =>
-            setD({ ...d, fields: [...d.fields, { name: '', type: 'TEXT', unit: '', options: '' }] })
+            setD({
+              ...d,
+              fields: [
+                ...d.fields,
+                { name: '', type: 'TEXT', unit: '', options: '', isRequired: false },
+              ],
+            })
           }
         >
           Add detail

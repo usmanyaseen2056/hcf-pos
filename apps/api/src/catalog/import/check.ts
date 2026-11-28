@@ -5,7 +5,14 @@
  *  - the plan: what would be created, product by product. A product is created only when ALL of
  *    its rows are good, so a set never arrives with a piece missing.
  */
-import { money, normalizeSkuCode, restockLevelProblem, SKU_CODE_PATTERN } from '@hcf/core';
+import {
+  formatDimensions,
+  money,
+  normalizeSkuCode,
+  parseDimensions,
+  restockLevelProblem,
+  SKU_CODE_PATTERN,
+} from '@hcf/core';
 import {
   checkAttributes,
   parseDetails,
@@ -120,6 +127,12 @@ function quantityCell(text: string, label: string, min = 0): { value: number; pr
   const value = Number(clean);
   if (value < min) return { value: min, problem: `${label} must be at least ${min}` };
   return { value };
+}
+
+/** "88x35x31" → "88 × 35 × 31 in"; empty or unreadable (flagged above) → null. */
+function dimensionsOf(text: string): string | null {
+  const d = text ? parseDimensions(text) : null;
+  return d ? formatDimensions(d) : null;
 }
 
 function yesNo(text: string): boolean | null {
@@ -264,7 +277,11 @@ export function checkImport(
       if (earlier !== undefined) flag(r.row, `SKU ${code} is also used on row ${earlier}`);
       else fileCodes.set(code, r.row);
     }
-    if (r.get('dimensions').length > 80) flag(r.row, 'Dimensions is longer than 80 characters');
+    if (r.get('dimensions') && !parseDimensions(r.get('dimensions')))
+      flag(
+        r.row,
+        `Dimensions "${r.get('dimensions')}" must be width × depth × height in inches, e.g. 88 × 35 × 31`,
+      );
     if (r.get('colour').length > 80) flag(r.row, 'Colour / finish is longer than 80 characters');
     if (r.get('piece').length > 80) flag(r.row, 'Piece is longer than 80 characters');
   }
@@ -351,7 +368,7 @@ export function checkImport(
         if (!pieceName) continue;
         const qty = quantityCell(r.get('qtyInSet'), 'Qty in set', 1).value;
         const sep = yesNo(r.get('sellSeparately')) ?? true;
-        const dims = r.get('dimensions') || null;
+        const dims = dimensionsOf(r.get('dimensions'));
         const known = pieces.find((p) => lower(p.name) === lower(pieceName));
         if (!known)
           pieces.push({ name: pieceName, dimensions: dims, sellSeparately: sep, qtyInSet: qty });
@@ -366,7 +383,7 @@ export function checkImport(
     } else {
       pieces.push({
         name,
-        dimensions: first.get('dimensions') || null,
+        dimensions: dimensionsOf(first.get('dimensions')),
         sellSeparately: true,
         qtyInSet: 1,
       });

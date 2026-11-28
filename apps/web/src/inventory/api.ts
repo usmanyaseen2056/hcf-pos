@@ -80,6 +80,8 @@ export interface Category {
     type: 'TEXT' | 'NUMBER' | 'SELECT';
     unit: string | null;
     options: string[];
+    /** Must be filled in on every product of the category. */
+    isRequired: boolean;
   }[];
 }
 

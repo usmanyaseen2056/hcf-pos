@@ -13,6 +13,7 @@ export interface CategoryInput {
     type: 'TEXT' | 'NUMBER' | 'SELECT';
     unit: string | null;
     options: string[];
+    isRequired: boolean;
   }[];
 }
 
@@ -43,6 +44,7 @@ export class CategoriesService {
         type: a.type,
         unit: a.unit,
         options: a.options,
+        isRequired: a.isRequired,
       })),
     }));
   }
@@ -86,6 +88,7 @@ export class CategoriesService {
           type: a.type,
           unit: a.unit,
           options: a.type === 'SELECT' ? a.options : [],
+          isRequired: a.isRequired,
         })),
       });
       await this.activity.log(

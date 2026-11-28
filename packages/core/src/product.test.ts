@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { formatDimensions, isInches, parseDimensions, titleCase } from './product.js';
+
+describe('finish names in Title Case (owner testing B6)', () => {
+  it('capitalises each word and keeps the rest as typed', () => {
+    expect(titleCase('grey')).toBe('Grey');
+    expect(titleCase('  white   marble / gold ')).toBe('White Marble / Gold');
+    expect(titleCase('dark-oak (matte)')).toBe('Dark-Oak (Matte)');
+    expect(titleCase('LED walnut')).toBe('LED Walnut');
+    expect(titleCase('éclair')).toBe('Éclair');
+  });
+});
+
+describe('dimensions W × D × H in inches (owner testing B7)', () => {
+  it('formats three numbers the same way everywhere', () => {
+    expect(formatDimensions({ width: '88', depth: '35.50', height: '031' })).toBe(
+      '88 × 35.5 × 31 in',
+    );
+  });
+
+  it('reads the stored text and common ways of typing it', () => {
+    const d = { width: '88', depth: '35', height: '31' };
+    expect(parseDimensions('88 × 35 × 31 in')).toEqual(d);
+    expect(parseDimensions('88x35x31')).toEqual(d);
+    expect(parseDimensions('88 X 35 X 31 inches')).toEqual(d);
+    expect(parseDimensions('88*35*31"')).toEqual(d);
+  });
+
+  it('refuses anything that is not three sizes in inches', () => {
+    expect(parseDimensions('88 × 35')).toBeNull();
+    expect(parseDimensions('wide × 35 × 31')).toBeNull();
+    expect(parseDimensions('0 × 35 × 31')).toBeNull();
+    expect(isInches('12.345')).toBe(false);
+    expect(isInches('1000')).toBe(false);
+    expect(isInches('18.5')).toBe(true);
+  });
+});

@@ -472,6 +472,7 @@ model CategoryAttribute {
   type       AttributeType
   unit       String? // "in"
   options    String[] // for SELECT
+  isRequired Boolean       @default(false) // must be filled in on every product of the category
   sortOrder  Int           @default(0)
   category   Category      @relation(fields: [categoryId], references: [id])
 

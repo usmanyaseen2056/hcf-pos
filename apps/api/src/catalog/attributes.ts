@@ -4,6 +4,8 @@ export interface AttributeDefinition {
   name: string;
   type: 'TEXT' | 'NUMBER' | 'SELECT';
   options: string[];
+  /** Must be filled in on every product of the category. */
+  isRequired?: boolean;
 }
 
 export type AttributeValues = Record<string, string | number>;
@@ -47,6 +49,14 @@ export function checkAttributes(
     } else {
       clean[def.name] = text.slice(0, 200);
     }
+  }
+  for (const def of definitions) {
+    if (
+      def.isRequired &&
+      clean[def.name] === undefined &&
+      !problems.some((p) => p.startsWith(def.name))
+    )
+      problems.push(`${def.name} is required for ${categoryName}`);
   }
   return { values: clean, problems };
 }

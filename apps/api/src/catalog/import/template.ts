@@ -65,7 +65,7 @@ export const PRODUCT_COLUMNS = [
     required: true,
     width: 20,
     help: 'One colour or finish per row. A product in 2 colours has 2 rows (sets: 2 × its pieces).',
-    example: 'White marble / Gold',
+    example: 'White Marble / Gold',
   },
   {
     key: 'piece',
@@ -88,7 +88,7 @@ export const PRODUCT_COLUMNS = [
     header: 'Dimensions (in)',
     required: false,
     width: 16,
-    help: 'Optional, e.g. 88 × 35 × 31.',
+    help: 'Optional: width × depth × height in inches, e.g. 88 × 35 × 31 (or 88x35x31).',
     example: '88 × 35 × 31',
   },
   {
@@ -219,7 +219,7 @@ export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
     category: 'Side Tables',
     supplier: 'ABC Furniture Supply',
     description: 'White marble top with gold pedestal base.',
-    colour: 'White marble / Gold',
+    colour: 'White Marble / Gold',
     piece: '',
     qtyInSet: '',
     dimensions: '18 × 18 × 22',
@@ -232,8 +232,7 @@ export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
     stockWarehouse: '3',
     lowStock: '1',
     restockTo: '4',
-    details:
-      'Shape: Round; Tabletop material: Marble; Base finish: Gold; Diameter (in): 18; Height (in): 22',
+    details: 'Shape: Round; Tabletop material: Marble; Base finish: Gold; Diameter (in): 18',
   },
   {
     product: 'Gold Pedestal Side Table',
@@ -241,7 +240,7 @@ export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
     category: 'Side Tables',
     supplier: 'ABC Furniture Supply',
     description: '',
-    colour: 'Black marble / Gold',
+    colour: 'Black Marble / Gold',
     piece: '',
     qtyInSet: '',
     dimensions: '18 × 18 × 22',

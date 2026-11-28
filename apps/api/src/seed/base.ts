@@ -56,7 +56,8 @@ export const ROLE_TEMPLATES: Record<'Owner' | 'Manager' | 'Cashier', PermissionC
 const SHAPES = ['Rectangle', 'Round', 'Square', 'Oval'];
 
 /**
- * Default categories with their category-specific fields (SRS 3.1). Added once, only while there
+ * Default categories with their category-specific fields (SRS 3.1). Width, depth and height are not
+ * category fields: every product (each piece of a set) has them, as "W × D × H in". Added once, only while there
  * are no categories at all, so the Owner's own changes are never undone.
  */
 export const DEFAULT_CATEGORIES: {
@@ -66,6 +67,8 @@ export const DEFAULT_CATEGORIES: {
     type: 'TEXT' | 'NUMBER' | 'SELECT';
     unit?: string;
     options?: string[];
+    /** Must be filled in on every product of the category. */
+    isRequired?: boolean;
   }[];
 }[] = [
   {
@@ -73,16 +76,23 @@ export const DEFAULT_CATEGORIES: {
     attributes: [
       { name: 'Seats', type: 'NUMBER' },
       { name: 'Fabric', type: 'TEXT' },
-      { name: 'Dimensions', type: 'TEXT', unit: 'in' },
     ],
   },
   {
     name: 'Beds',
-    attributes: [{ name: 'Size', type: 'SELECT', options: ['Twin', 'Double', 'Queen', 'King'] }],
+    attributes: [
+      {
+        name: 'Size',
+        type: 'SELECT',
+        options: ['Twin', 'Double', 'Queen', 'King'],
+        isRequired: true,
+      },
+    ],
   },
   {
     name: 'Dining',
     attributes: [
+      // Not required here: dining chairs are in this category too.
       { name: 'Shape', type: 'SELECT', options: SHAPES },
       { name: 'Tabletop material', type: 'TEXT' },
       { name: 'Seats', type: 'NUMBER' },
@@ -91,22 +101,18 @@ export const DEFAULT_CATEGORIES: {
   {
     name: 'Coffee Tables',
     attributes: [
-      { name: 'Shape', type: 'SELECT', options: SHAPES },
+      { name: 'Shape', type: 'SELECT', options: SHAPES, isRequired: true },
       { name: 'Tabletop material', type: 'TEXT' },
       { name: 'Base finish', type: 'TEXT' },
-      { name: 'Width (in)', type: 'NUMBER', unit: 'in' },
-      { name: 'Depth (in)', type: 'NUMBER', unit: 'in' },
-      { name: 'Height (in)', type: 'NUMBER', unit: 'in' },
     ],
   },
   {
     name: 'Side Tables',
     attributes: [
-      { name: 'Shape', type: 'SELECT', options: SHAPES },
+      { name: 'Shape', type: 'SELECT', options: SHAPES, isRequired: true },
       { name: 'Tabletop material', type: 'TEXT' },
       { name: 'Base finish', type: 'TEXT' },
       { name: 'Diameter (in)', type: 'NUMBER', unit: 'in' },
-      { name: 'Height (in)', type: 'NUMBER', unit: 'in' },
     ],
   },
   {
@@ -193,6 +199,7 @@ export async function seedBaseInTx(tx: Tx, options: BaseSeedOptions = {}): Promi
               type: attr.type,
               unit: attr.unit ?? null,
               options: attr.options ?? [],
+              isRequired: attr.isRequired ?? false,
             })),
           },
         },

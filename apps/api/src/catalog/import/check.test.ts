@@ -107,7 +107,6 @@ describe('the template (docs/templates/products-import.xlsx)', () => {
       'Tabletop material': 'Marble',
       'Base finish': 'Gold',
       'Diameter (in)': 18,
-      'Height (in)': 22,
     });
   });
 
@@ -203,6 +202,17 @@ describe('every bad row is listed with its row number and the reason', () => {
         '5: Selling price "abc" is not an amount',
       ]),
     );
+  });
+
+  it('reads dimensions as width × depth × height in inches (owner testing B7)', async () => {
+    const r = await check([
+      side({ dimensions: '18 by 18' }),
+      side({ product: 'Tidy Side Table', dimensions: '18x18x22' }),
+    ]);
+    expect(messages(r)).toEqual([
+      '2: Dimensions "18 by 18" must be width × depth × height in inches, e.g. 88 × 35 × 31',
+    ]);
+    expect(r.plan[0]!.pieces[0]!.dimensions).toBe('18 × 18 × 22 in');
   });
 
   it('reads "Re-stock to": more than the low-stock alert, or empty (calculations §15.9)', async () => {

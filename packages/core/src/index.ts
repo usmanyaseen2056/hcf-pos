@@ -14,3 +14,4 @@ export * from './balance.js';
 export * from './profitReport.js';
 export * from './sku.js';
 export * from './restock.js';
+export * from './product.js';

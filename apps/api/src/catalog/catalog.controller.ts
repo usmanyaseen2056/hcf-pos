@@ -44,6 +44,7 @@ class CategoryDto extends zodDto(
             .nullish()
             .transform((v) => v || null),
           options: z.array(z.string().trim().min(1).max(60)).max(50),
+          isRequired: z.boolean().default(false),
         }),
       )
       .max(20),

@@ -778,3 +778,57 @@ describe('logos', () => {
     );
   });
 });
+
+describe('add / edit product: owner testing fixes (B)', () => {
+  const post = (body: object) => owner.post('/api/products').set(APP_HEADER).send(body);
+
+  it('B1/B6 saves "grey" as "Grey" and makes the SKU from the finish', async () => {
+    const body = sideTable(`Odin Side Table ${tag()}`);
+    body.variants = [{ key: 'w', name: 'grey', isActive: true }];
+    body.skus = [body.skus[0]!];
+    const res = await post(body);
+    expect(res.status).toBe(201);
+    const variants = await t.prisma.variant.findMany({
+      where: { productId: (res.body as { id: string }).id },
+      include: { skus: true },
+    });
+    expect(variants.map((v) => v.name)).toEqual(['Grey']);
+    expect(variants[0]!.skus[0]!.code).toMatch(/-GRY(-\d+)?$/);
+  });
+
+  it('B6 refuses the same finish twice, whatever the capitals', async () => {
+    const body = sideTable(`Odin Twin ${tag()}`);
+    body.variants = [
+      { key: 'w', name: 'Grey', isActive: true },
+      { key: 'b', name: 'grey', isActive: true },
+    ];
+    const res = await post(body);
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toContain('Two colours / finishes have the same name');
+  });
+
+  it('B7 keeps dimensions as "W × D × H in" and refuses anything else', async () => {
+    const body = sideTable(`Odin Dims ${tag()}`);
+    body.pieces[0]!.dimensions = '18x18x22' as unknown as null;
+    const res = await post(body);
+    expect(res.status).toBe(201);
+    const piece = await t.prisma.piece.findFirstOrThrow({
+      where: { productId: (res.body as { id: string }).id },
+    });
+    expect(piece.dimensions).toBe('18 × 18 × 22 in');
+
+    const bad = sideTable(`Odin Bad Dims ${tag()}`);
+    bad.pieces[0]!.dimensions = '18 by 18' as unknown as null;
+    const refused = await post(bad);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('width × depth × height in inches');
+  });
+
+  it('B7 a required category field must be filled in (Side Tables: Shape)', async () => {
+    const body = sideTable(`Odin No Shape ${tag()}`);
+    body.attributes = { 'Diameter (in)': 18 } as typeof body.attributes;
+    const res = await post(body);
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toContain('Shape is required for Side Tables');
+  });
+});

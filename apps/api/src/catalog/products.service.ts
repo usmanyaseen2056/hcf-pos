@@ -1,11 +1,14 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   availableQuantity,
+  formatDimensions,
   normalizeSkuCode,
+  parseDimensions,
   setAvailableQuantity,
   setSummary,
   SKU_CODE_PATTERN,
   suggestSkuCode,
+  titleCase,
 } from '@hcf/core';
 import { ActivityService } from '../activity/activity.service.js';
 import { readAsset, saveAsset } from '../assets/asset-store.js';
@@ -208,6 +211,21 @@ export class ProductsService {
     } = {},
   ) {
     const seeCost = by.permissions.has('SEE_COST_PROFIT');
+    // Finish names in Title Case ("grey" → "Grey"); dimensions always as "W × D × H in".
+    input = {
+      ...input,
+      variants: input.variants.map((v) => ({ ...v, name: titleCase(v.name) })),
+      pieces: input.pieces.map((p) => {
+        if (!p.dimensions) return { ...p, dimensions: null };
+        const d = parseDimensions(p.dimensions);
+        if (!d)
+          throw invalid(
+            `Dimensions "${p.dimensions}": write width × depth × height in inches, e.g. 88 × 35 × 31.`,
+            'pieces',
+          );
+        return { ...p, dimensions: formatDimensions(d) };
+      }),
+    };
     const existing = id
       ? await tx.product.findUnique({
           where: { id },
@@ -271,7 +289,7 @@ export class ProductsService {
     );
     unique(
       input.variants.map((v) => v.name),
-      'Two colours have the same name',
+      'Two colours / finishes have the same name',
     );
     unique(
       input.setSizes.map((s) => s.name),

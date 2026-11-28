@@ -787,15 +787,18 @@ a.btn--main {
 }
 .table--inventory td {
   height: 60px;
-  padding: 6px 6px;
+  padding: 6px 5px;
   white-space: nowrap;
 }
 .table--inventory th {
-  padding: 10px 6px;
+  padding: 10px 5px;
   font-size: 12px;
 }
 .table--inventory .list-group td {
   height: 40px;
+}
+.table--inventory td.per-size {
+  font-size: 13px;
 }
 .table--inventory .col-thumb {
   width: 46px;
@@ -816,7 +819,7 @@ a.btn--main {
   color: var(--muted);
 }
 .table--inventory .col-product {
-  max-width: 180px;
+  max-width: 130px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -843,7 +846,8 @@ a.btn--main {
   white-space: nowrap;
 }
 .pills .pill {
-  padding: 4px 9px;
+  padding: 3px 7px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .table--inventory .btn--small {
@@ -891,4 +895,18 @@ a.btn {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+/* Width × depth × height in inches: three small number fields on one line. */
+.dims {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.dim-input {
+  width: 72px;
+}
+.field > .label {
+  font-weight: 600;
+  font-size: 14px;
 }
