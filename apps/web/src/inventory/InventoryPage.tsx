@@ -212,7 +212,7 @@ export function InventoryPage({ me }: { me: Me }) {
           Showroom and Warehouse count every unit there, damaged ones too. Available = Showroom +
           Warehouse − Damaged − Reserved: damaged units are never for sale. A set is counted from
           its pieces wherever they are (open “pieces” to see each location); several set sizes are
-          alternatives (“or”).
+          alternatives (“or”), in the order named under the product.
           {seeCost ? ' Purchase cost is visible to the Owner only.' : ''}
         </p>
       </section>
@@ -256,7 +256,12 @@ function ProductRows({
           <span className="strong">{row.product}</span>
           <span className="cell-sub">
             {row.variant}
-            {row.contents ? ` · ${row.contents}` : ''}
+            {/* Several set sizes: their names here, in the order of the "or" values on the right. */}
+            {manySizes
+              ? ` · ${row.setSizes.map((s) => s.name).join(' or ')}`
+              : row.contents
+                ? ` · ${row.contents}`
+                : ''}
             {row.active ? '' : ' · inactive'}
           </span>
         </td>
@@ -296,13 +301,12 @@ function ProductRows({
           {isSet ? '—' : single ? single.warehouse + single.warehouseDamaged : ''}
         </td>
         <td className="num col-narrow">{dash(row.reserved)}</td>
-        <td className={`num${manySizes ? ' per-size' : ''}`}>
+        <td
+          className={`num${manySizes ? ' per-size' : ''}`}
+          title={manySizes ? sizeNames : undefined}
+        >
           {manySizes
-            ? perSize((size) => (
-                <>
-                  {size.name}: <span className="strong">{size.available}</span>
-                </>
-              ))
+            ? perSize((size) => <span title={size.name}>{size.available}</span>)
             : isSet
               ? sets(row.available)
               : row.available}

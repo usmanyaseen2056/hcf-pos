@@ -343,6 +343,8 @@ function ProductForm({
 
   const category: Category | undefined = categories.data?.find((c) => c.id === f.categoryId);
   const activePieces = isSet ? f.pieces : f.pieces.slice(0, 1);
+  /** Rows of the colour table: every colour × every piece that has a name (sets). */
+  const rowPieces = isSet ? activePieces.filter((p) => p.name.trim() !== '') : activePieces;
 
   const setSku = (variantKey: string, pieceKey: string, patch: Partial<Sku>) =>
     setF((s) => ({
@@ -959,11 +961,11 @@ function ProductForm({
                   <th>Set size</th>
                   {f.pieces.map((p) => (
                     <th key={p.key} className="num">
-                      {p.name || 'Piece'} (qty)
+                      {p.name || `Piece ${f.pieces.indexOf(p) + 1}`} (qty)
                     </th>
                   ))}
                   <th className="num">Set price (before GST)</th>
-                  <th>Figures</th>
+                  <th>Customer saves</th>
                 </tr>
               </thead>
               <tbody>
@@ -997,9 +999,11 @@ function ProductForm({
                         <td key={p.key}>
                           <input
                             aria-label={`${size.name || 'Set size'}: how many ${p.name || 'pieces'}`}
-                            className="input"
-                            inputMode="numeric"
-                            value={size.qty[p.key] ?? '0'}
+                            className="input qty-input"
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={size.qty[p.key] ?? '1'}
                             onChange={(e) => set({ qty: { ...size.qty, [p.key]: e.target.value } })}
                           />
                         </td>
@@ -1026,10 +1030,11 @@ function ProductForm({
                                 <br />
                               </span>
                             )}
-                            Customer saves vs pieces {formatMoney(fig.savings)}
+                            Customer saves {formatMoney(fig.savings)}
                             {fig.individualTotal.greaterThan(0)
                               ? ` (${percent(fig.savings, fig.individualTotal)}%)`
-                              : ''}
+                              : ''}{' '}
+                            vs individual prices
                           </>
                         )}
                       </td>
@@ -1067,7 +1072,13 @@ function ProductForm({
             <input
               type="checkbox"
               checked={f.allowPieceRemoval}
-              onChange={(e) => update({ allowPieceRemoval: e.target.checked })}
+              onChange={(e) =>
+                update({
+                  allowPieceRemoval: e.target.checked,
+                  // Turning it on starts from the usual rule.
+                  ...(e.target.checked ? { pieceRemovalRule: 'KEEP_SET_DISCOUNT' as const } : {}),
+                })
+              }
             />
             Allow staff to remove pieces from this set at the POS
           </label>
@@ -1075,6 +1086,7 @@ function ProductForm({
             <input
               type="radio"
               name="rule"
+              disabled={!f.allowPieceRemoval}
               checked={f.pieceRemovalRule === 'KEEP_SET_DISCOUNT'}
               onChange={() => update({ pieceRemovalRule: 'KEEP_SET_DISCOUNT' })}
             />
@@ -1084,6 +1096,7 @@ function ProductForm({
             <input
               type="radio"
               name="rule"
+              disabled={!f.allowPieceRemoval}
               checked={f.pieceRemovalRule === 'INDIVIDUAL_PRICES'}
               onChange={() => update({ pieceRemovalRule: 'INDIVIDUAL_PRICES' })}
             />
@@ -1105,7 +1118,7 @@ function ProductForm({
           </p>
         )}
         <div className="table-scroll">
-          <table className="table">
+          <table className="table" aria-label={isSet ? 'Colours and pieces' : 'Finishes'}>
             <thead>
               <tr>
                 <th>{isSet ? 'Colour' : 'Finish'}</th>
@@ -1122,8 +1135,15 @@ function ProductForm({
               </tr>
             </thead>
             <tbody>
+              {isSet && rowPieces.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="muted">
+                    Add the pieces above first: each colour then gets one row per piece.
+                  </td>
+                </tr>
+              )}
               {f.variants.map((v, vi) =>
-                activePieces.map((p, pi) => {
+                rowPieces.map((p, pi) => {
                   const s = f.skus[skuKey(v.key, p.key)] ?? emptySku();
                   const label = `${v.name || `Colour ${vi + 1}`}${isSet ? ` ${p.name || `piece ${pi + 1}`}` : ''}`;
                   const setsAvailable =
@@ -1199,12 +1219,12 @@ function ProductForm({
                           </>
                         )}
                       </td>
-                      {isSet && <td>{p.name}</td>}
+                      {isSet && <td className="strong">{p.name}</td>}
                       <td>
                         <input
                           aria-label={`SKU ${label}`}
-                          className="input"
-                          placeholder={v.name.trim() ? '' : 'From the finish name'}
+                          className="input sku-input"
+                          placeholder="Auto"
                           value={codes.get(skuKey(v.key, p.key)) ?? ''}
                           readOnly={!!s.id}
                           aria-invalid={

@@ -86,7 +86,7 @@ test('2. add a 3-piece sofa set: sets available = the lowest piece stock', async
   await expect(page.getByTestId('set-figures')).toContainText(
     'Set cost $1,900.00 · Profit $1,699.99 (47.2%)',
   );
-  await expect(page.getByText('Customer saves vs pieces $199.98 (5.3%)')).toBeVisible();
+  await expect(page.getByText('Customer saves $199.98 (5.3%) vs individual prices')).toBeVisible();
   await page.getByLabel('Colour 1', { exact: true }).fill('Grey');
   for (const [name, , , qty] of pieces) {
     await page.getByLabel(`Opening stock Warehouse Grey ${name}`).fill(qty!);
@@ -258,9 +258,9 @@ test('8. long list: only the rows scroll; the search, buttons and headings stay 
   await expect(mainMenu(page)).toBeInViewport();
   // Several set sizes are alternatives, never stacked like a sum.
   await page.getByLabel('Search product, SKU or color').fill('Ria Dining');
-  expect((await cells(page, 'Ria Dining Collection', 'Beige'))[8]).toBe(
-    '4-chair set: 3 or 6-chair set: 2',
-  );
+  const ria = await cells(page, 'Ria Dining Collection', 'Beige');
+  expect(ria[1]).toContain('Beige · 4-chair set or 6-chair set');
+  expect(ria[8]).toBe('3 or 2');
   await signOut(page);
   await signIn(page, AYESHA);
   await openInventory(page);
@@ -365,3 +365,75 @@ test('10. add product: SKU follows the finish, defaults only for new finishes, n
   await expect(page.getByRole('link', { name: 'Adjust / transfer' }).first()).toBeVisible();
   await expect(page.getByLabel('Width (in)')).toHaveValue('88');
 });
+
+test('11. add set: quantity per piece per set size, one row per colour × piece, piece-removal rules', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, OWNER);
+  await openInventory(page);
+  // Bug 1: the gold button says "Add set" (also while the mouse is on it) and opens the set form.
+  const addSet = page.getByRole('link', { name: 'Add set' });
+  await addSet.hover();
+  await expect(addSet).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await addSet.click();
+  await expect(page.getByRole('heading', { name: 'Add product — set' })).toBeVisible();
+  await snap(page, 'add-set-empty');
+
+  await page.getByLabel('Product name').fill('Nova Dining Set');
+  await page.getByLabel('Category').selectOption({ label: 'Dining' });
+  await page.getByRole('button', { name: 'Add piece' }).click();
+  const pieces = [
+    ['Table', '400.00', '899.00'],
+    ['Chair', '80.00', '199.00'],
+    ['Bench', '150.00', '349.00'],
+  ];
+  for (const [i, [name, cost, price]] of pieces.entries()) {
+    await page.getByLabel(`Piece ${i + 1} name`).fill(name!);
+    await page.getByLabel(`Piece ${i + 1} purchase cost`).fill(cost!);
+    await page.getByLabel(`Piece ${i + 1} individual price`).fill(price!);
+  }
+  // Bug 4: one quantity per piece, default 1.
+  const sizes = page.getByRole('table', { name: 'Set sizes' });
+  await expect(sizes.getByRole('columnheader', { name: 'Table (qty)' })).toBeVisible();
+  await expect(page.getByLabel('Full set: how many Chair')).toHaveValue('1');
+  await page.getByLabel('Set size 1 name').fill('Table + 4 chairs + bench');
+  await page.getByLabel('Table + 4 chairs + bench: how many Chair').fill('4');
+  await page.getByLabel('Set size 1 price').fill('1999.00');
+  await expect(sizes.getByRole('columnheader', { name: 'Customer saves' })).toBeVisible();
+
+  // Bug 5: each colour gets one row per piece, piece name shown.
+  await page.getByLabel('Colour 1', { exact: true }).fill('Walnut');
+  await page.getByRole('button', { name: 'Add colour' }).click();
+  await page.getByLabel('Colour 2', { exact: true }).fill('Oak');
+  const variants = page.getByRole('table', { name: 'Colours and pieces' });
+  for (const colour of ['Walnut', 'Oak'])
+    for (const [piece] of pieces)
+      await expect(page.getByLabel(`SKU ${colour} ${piece}`)).toBeVisible();
+  await expect(variants.getByRole('cell', { name: 'Bench', exact: true })).toHaveCount(2);
+  // Bug 6: short placeholder.
+  await page.getByRole('button', { name: 'Add colour' }).click();
+  await expect(page.getByLabel('SKU Colour 3 Table')).toHaveAttribute('placeholder', 'Auto');
+  await page.getByRole('button', { name: 'Remove' }).last().click();
+
+  // Bug 7: price rules are off until piece removal is allowed.
+  const keep = page.getByLabel('Keep the set discount on the pieces they take');
+  const individual = page.getByLabel('Charge individual prices for the pieces they take');
+  await expect(keep).toBeDisabled();
+  await expect(individual).toBeDisabled();
+  await page.getByLabel('Allow staff to remove pieces from this set at the POS').check();
+  await expect(keep).toBeEnabled();
+  await expect(keep).toBeChecked();
+  await expect(individual).toBeEnabled();
+  await snapFull(page, 'add-set-filled');
+});
+
+/** The whole page, top to bottom (for the owner's review). */
+async function snapFull(page: Page, name: string) {
+  const dir = process.env.SCREENSHOT_DIR;
+  if (!dir) return;
+  // Only the page area scrolls (the menu stays put), so make the window as tall as the page.
+  const height = await page.locator('.content').evaluate((el) => el.scrollHeight);
+  await page.setViewportSize({ width: 1440, height });
+  await page.screenshot({ path: `${dir}/${name}.png` });
+}

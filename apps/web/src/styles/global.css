@@ -818,10 +818,27 @@ a.btn--main {
   justify-content: center;
   color: var(--muted);
 }
+.table--inventory th,
+.table--inventory td {
+  width: 1%;
+}
+.table--inventory th.col-thumb,
+.table--inventory td.col-thumb {
+  width: 46px;
+}
+/* The product column takes the spare width; a long name wraps to at most 2 lines. */
 .table--inventory .col-product {
-  max-width: 130px;
+  width: auto;
+  min-width: 180px;
+  max-width: 300px;
+  white-space: normal;
+}
+.table--inventory .col-product .strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.25;
 }
 .table--restock .col-product {
   max-width: 250px;
@@ -831,6 +848,7 @@ a.btn--main {
 }
 .cell-sub {
   display: block;
+  white-space: nowrap;
   font-size: 13px;
   color: var(--muted);
   overflow: hidden;
@@ -860,17 +878,29 @@ a.btn--main {
     padding-left: 5px;
     padding-right: 5px;
   }
-  .table--inventory .col-product {
-    max-width: 150px;
-  }
 }
 /* A card that holds a long list: a little less padding, more room for columns. */
 .card--list {
   padding: 16px 14px;
 }
-/* Buttons never look like links, even when they are <a>. */
+/* Buttons never look like links, even when they are <a> (and keep their text colour on hover). */
 a.btn {
   text-decoration: none;
+}
+a.btn:hover {
+  color: var(--ink);
+}
+a.btn--primary,
+a.btn--primary:hover {
+  color: #fff;
+}
+/* Every checkbox and radio in the app is gold, not the browser's blue. */
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+}
+.checkbox:has(input:disabled) {
+  opacity: 0.5;
 }
 .toggle-button {
   border: 1px solid var(--line);
@@ -881,6 +911,9 @@ a.btn {
   font-size: 13px;
   cursor: pointer;
   color: var(--ink);
+}
+.sku-input {
+  min-width: 150px;
 }
 .qty-input {
   width: 64px;
