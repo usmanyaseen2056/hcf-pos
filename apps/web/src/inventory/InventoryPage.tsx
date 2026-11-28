@@ -1,5 +1,5 @@
-import { formatMoney, money } from '@hcf/core';
-import { Fragment, useState } from 'react';
+import { formatMoney } from '@hcf/core';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Link, NavLink } from 'react-router';
 import type { Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
@@ -209,18 +209,15 @@ export function InventoryPage({ me }: { me: Me }) {
           </ListTable>
         )}
         <p className="muted small">
-          Available = Showroom + Warehouse − Reserved; damaged stock is never in it. Sets are
-          counted from their pieces: a set is available only when every piece is in stock.
+          Showroom and Warehouse count every unit there, damaged ones too. Available = Showroom +
+          Warehouse − Damaged − Reserved: damaged units are never for sale. A set is counted from
+          its pieces wherever they are (open “pieces” to see each location); several set sizes are
+          alternatives (“or”).
           {seeCost ? ' Purchase cost is visible to the Owner only.' : ''}
         </p>
       </section>
     </div>
   );
-}
-
-/** Lowest of several amounts ("from $…"). */
-function lowest(amounts: string[]): string {
-  return amounts.reduce((a, b) => (money(b).lessThan(money(a)) ? b : a));
 }
 
 function ProductRows({
@@ -238,15 +235,17 @@ function ProductRows({
 }) {
   const isSet = row.sellAs === 'SET';
   const single = row.skus[0];
-  const sets = (n: number) => (isSet ? `${n} set${n === 1 ? '' : 's'}` : String(n));
+  const sets = (n: number) => `${n} set${n === 1 ? '' : 's'}`;
   const manySizes = isSet && row.setSizes.length > 1;
-  const sizeCosts = row.setSizes.flatMap((s) => (s.cost ? [s.cost] : []));
-  const cost =
-    manySizes && sizeCosts.length
-      ? `from ${formatMoney(lowest(sizeCosts))}`
-      : row.cost
-        ? formatMoney(row.cost)
-        : '';
+  /** Several set sizes: one value per size, in the same order everywhere, joined by "or". */
+  const perSize = (value: (size: InventoryRow['setSizes'][number]) => ReactNode) =>
+    row.setSizes.map((size, i) => (
+      <Fragment key={size.id}>
+        {i > 0 && <span className="muted"> or </span>}
+        {value(size)}
+      </Fragment>
+    ));
+  const sizeNames = row.setSizes.map((s) => s.name).join(' / ');
   return (
     <Fragment>
       <tr className={row.active ? undefined : 'muted'}>
@@ -270,27 +269,37 @@ function ProductRows({
             single?.code
           )}
         </td>
-        {seeCost && <td className="num">{cost}</td>}
-        <td className="num">
-          {row.priceFrom ? 'from ' : ''}
-          {formatMoney(row.price)}
+        {seeCost && (
+          <td className="num" title={manySizes ? sizeNames : undefined}>
+            {manySizes
+              ? perSize((size) => (size.cost ? formatMoney(size.cost) : ''))
+              : row.cost
+                ? formatMoney(row.cost)
+                : ''}
+          </td>
+        )}
+        <td className="num" title={manySizes ? sizeNames : undefined}>
+          {manySizes ? perSize((size) => formatMoney(size.price)) : formatMoney(row.price)}
         </td>
-        <td className="num">{sets(row.showroom)}</td>
-        <td className="num">{sets(row.warehouse)}</td>
+        {/* Units there, damaged ones included. A set's pieces may be in different places, so
+            sets are counted only in Available; the pieces per location are under "pieces". */}
+        <td className="num">
+          {isSet ? '—' : single ? single.showroom + single.showroomDamaged : ''}
+        </td>
+        <td className="num">
+          {isSet ? '—' : single ? single.warehouse + single.warehouseDamaged : ''}
+        </td>
         <td className="num col-narrow">{dash(row.reserved)}</td>
         <td className="num">
-          {manySizes ? (
-            <span className="alternatives">
-              {row.setSizes.map((size, i) => (
-                <span key={size.id}>
-                  {i > 0 && <span className="muted">or </span>}
+          {manySizes
+            ? perSize((size) => (
+                <>
                   {size.name}: <span className="strong">{size.available}</span>
-                </span>
-              ))}
-            </span>
-          ) : (
-            sets(row.available)
-          )}
+                </>
+              ))
+            : isSet
+              ? sets(row.available)
+              : row.available}
         </td>
         <td className="col-narrow">
           <span className="pills">
@@ -316,8 +325,8 @@ function ProductRows({
             <td>{s.code}</td>
             {seeCost && <td className="num">{s.cost ? formatMoney(s.cost) : ''}</td>}
             <td className="num">{formatMoney(s.price)}</td>
-            <td className="num">{s.showroom}</td>
-            <td className="num">{s.warehouse}</td>
+            <td className="num">{s.showroom + s.showroomDamaged}</td>
+            <td className="num">{s.warehouse + s.warehouseDamaged}</td>
             <td className="num col-narrow">{dash(s.reserved)}</td>
             <td className="num">{s.available}</td>
             <td className="col-narrow">

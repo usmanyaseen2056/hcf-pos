@@ -202,6 +202,7 @@ where `onHandAll` = sellable on-hand across all locations before the receipt.
 
 ```
 available(sku)      = Σ onHand over locations − Σ ACTIVE reservations
+                      (onHand = units for sale; damaged units are stored apart and never counted)
 setAvailable(size)  = min over components of floor(available(piece sku) / component qty)
 ```
 
@@ -212,6 +213,8 @@ setAvailable(size)  = min over components of floor(available(piece sku) / compon
 | 11.3 | Ria: tables 3, chairs 16; "table + 4 chairs" | 3 |
 | 11.4 | same stock, "table + 6 chairs" | 2 |
 | 11.5 | sell 1 Chair separately from 11.2 | 4 sets |
+| 11.6 *(owner testing, Phase 04)* | Aria: 2 units in the Showroom, 1 of them damaged (stored: onHand 1, damaged 1), nothing reserved | Showroom shows 2, **Available 1** — damaged units are kept apart from `onHand`, so they are never for sale |
+| 11.7 *(owner testing, Phase 04)* | Modern Sofa Set: Sofa 1 in the Showroom; Loveseat 1 and Chair 1 in the Warehouse | **1 set** available (not 0 + 0): a set is counted from each piece's total over all locations; the list shows "—" for a set in Showroom / Warehouse |
 
 ## 12. Document numbers
 

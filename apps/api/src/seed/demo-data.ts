@@ -99,7 +99,10 @@ export const DEMO_SUPPLIERS = [
 export interface DemoStock {
   showroom: number;
   warehouse: number;
-  /** Damaged units in the Showroom, waiting for the Owner's decision (DamagedStock mock-up). */
+  /**
+   * Damaged units among the Showroom units (DamagedStock mock-up), waiting for the Owner's
+   * decision. They are not for sale: Aria has 2 in the Showroom, 1 damaged → 1 available.
+   */
   damagedShowroom?: { quantity: number; source: string; note: string };
 }
 
@@ -196,7 +199,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     ],
     setSizes: [
       {
-        name: 'Table + 4 chairs',
+        name: '4-chair set',
         price: '1299.00',
         components: [
           { piece: 'Dining table', quantity: 1 },
@@ -204,7 +207,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         ],
       },
       {
-        name: 'Table + 6 chairs',
+        name: '6-chair set',
         price: '1499.00',
         components: [
           { piece: 'Dining table', quantity: 1 },
@@ -283,12 +286,12 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         restockLevel: 4,
         stock: { showroom: 0, warehouse: 1 },
       },
-      // Beige price from the quotation mock-up; cost is a sample (same as other colours).
+      // Same price as the other colours (owner, 2026-11-28; the quotation mock-up's 1,349.00 was a sample).
       {
         code: 'MIL-3-BEI',
         variant: 'Beige',
         piece: 'Milano Sofa 3-Seater',
-        price: '1349.00',
+        price: '1299.00',
         cost: '720.00',
         lowStockLevel: 1,
         restockLevel: 4,

@@ -96,7 +96,8 @@ test('2. add a 3-piece sofa set: sets available = the lowest piece stock', async
 
   await page.getByLabel('Search product, SKU or color').fill('Tess');
   const row = await cells(page, 'Tess Sofa Set', 'Grey');
-  expect(row.slice(5, 9)).toEqual(['0 sets', '3 sets', '—', '3 sets']);
+  // A set's pieces may be in different places: sets are counted only in Available.
+  expect(row.slice(5, 9)).toEqual(['—', '—', '—', '3 sets']);
 });
 
 test('3–5. transfer a chair, adjust only with a PIN, never below zero', async ({ page }) => {
@@ -258,7 +259,7 @@ test('8. long list: only the rows scroll; the search, buttons and headings stay 
   // Several set sizes are alternatives, never stacked like a sum.
   await page.getByLabel('Search product, SKU or color').fill('Ria Dining');
   expect((await cells(page, 'Ria Dining Collection', 'Beige'))[8]).toBe(
-    'Table + 4 chairs: 3\nor Table + 6 chairs: 2',
+    '4-chair set: 3 or 6-chair set: 2',
   );
   await signOut(page);
   await signIn(page, AYESHA);

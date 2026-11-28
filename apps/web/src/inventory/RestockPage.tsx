@@ -161,6 +161,9 @@ export function RestockPage({ me }: { me: Me }) {
                                 {REASON[x].label}
                               </span>
                             ))}
+                          {l.damaged > 0 && (
+                            <span className="pill pill--muted">{l.damaged} damaged</span>
+                          )}
                         </span>
                       </td>
                     </tr>
@@ -171,9 +174,10 @@ export function RestockPage({ me }: { me: Me }) {
           </ListTable>
         )}
         <p className="muted small">
-          Order qty = Re-stock to − available − on order (when Re-stock to is not set: one more than
-          the low-stock alert). For a set only the pieces that are missing are listed. Sold and on
-          order fill in once sales (Phase 05) and purchase orders (Phase 08) are in use.
+          Showroom and Warehouse count every unit there, damaged ones too; Available is what can be
+          sold. Order qty = Re-stock to − available − on order (when Re-stock to is not set: one
+          more than the low-stock alert). For a set only the pieces that are missing are listed.
+          Sold and on order fill in once sales (Phase 05) and purchase orders (Phase 08) are in use.
           {seeCost ? ' Last purchase cost is visible to the Owner only.' : ''}
         </p>
       </section>

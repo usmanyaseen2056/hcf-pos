@@ -106,8 +106,9 @@ describe('seed', () => {
     expect(first.products).toBe(7); // Gold Pedestal Side Table is added by the owner in Phase 04 step 1
     expect(first.skus).toBe(21);
     expect(first.permissions).toBe(Object.keys(PERMISSIONS).length);
-    // 82 units in the mock-ups, less the 3 Beige sofa chairs that are sold out for the Re-stock list.
-    expect(first.levels).toEqual({ onHand: 79, damaged: 2 });
+    // 82 units in the mock-ups, less the 3 Beige sofa chairs that are sold out for the Re-stock list;
+    // 2 of the rest are damaged (Aria, Luna): kept apart from the units for sale.
+    expect(first.levels).toEqual({ onHand: 77, damaged: 2 });
   });
 
   it('document counters start at the demo numbers and are never reset', async () => {
@@ -137,8 +138,8 @@ describe('seed', () => {
     expect(await setsAvailable('Modern Sofa Set', 'Full set', 'Black')).toBe(2);
     // The Beige chair is sold out (Re-stock list: "Set blocked: Chair (Beige) out of stock").
     expect(await setsAvailable('Modern Sofa Set', 'Full set', 'Beige')).toBe(0);
-    expect(await setsAvailable('Ria Dining Collection', 'Table + 4 chairs', 'Beige')).toBe(3);
-    expect(await setsAvailable('Ria Dining Collection', 'Table + 6 chairs', 'Beige')).toBe(2);
+    expect(await setsAvailable('Ria Dining Collection', '4-chair set', 'Beige')).toBe(3);
+    expect(await setsAvailable('Ria Dining Collection', '6-chair set', 'Beige')).toBe(2);
   });
 
   it('test users can sign in with the README passwords; roles follow SRS 2.2', async () => {

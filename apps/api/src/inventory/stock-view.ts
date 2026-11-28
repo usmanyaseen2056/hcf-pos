@@ -19,8 +19,12 @@ export interface SkuStock {
   /** Set pieces: the most of this piece any active set size needs; 0 for single items. */
   setNeed: number;
   isActive: boolean;
+  /** Units for sale at each location (damaged units are kept apart, never for sale). */
   showroom: number;
   warehouse: number;
+  /** Damaged units at each location: physically there, not for sale. */
+  showroomDamaged: number;
+  warehouseDamaged: number;
   damaged: number;
   reserved: number;
   available: number;
@@ -141,6 +145,8 @@ export async function loadInventory(
             isActive: s.isActive,
             showroom,
             warehouse,
+            showroomDamaged: at('Showroom')?.damaged ?? 0,
+            warehouseDamaged: at('Warehouse')?.damaged ?? 0,
             damaged: s.stockLevels.reduce((t, l) => t + l.damaged, 0),
             reserved,
             available,

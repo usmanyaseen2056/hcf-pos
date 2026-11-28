@@ -16,8 +16,12 @@ export interface SkuStock {
   restockLevel: number;
   setNeed: number;
   isActive: boolean;
+  /** For sale at each location. */
   showroom: number;
   warehouse: number;
+  /** Damaged at each location: there, never for sale. */
+  showroomDamaged: number;
+  warehouseDamaged: number;
   damaged: number;
   reserved: number;
   available: number;
@@ -97,6 +101,7 @@ export interface RestockLine {
   supplier: string | null;
   showroom: number;
   warehouse: number;
+  damaged: number;
   reserved: number;
   available: number;
   lowStockLevel: number;

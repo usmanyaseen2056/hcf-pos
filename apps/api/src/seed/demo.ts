@@ -225,7 +225,8 @@ async function seedProduct(tx: Tx, p: DemoProduct, ownerId: string): Promise<voi
     const opening = [
       {
         location: 'Showroom',
-        onHand: s.stock.showroom,
+        // The mock-ups' Showroom number counts every unit there; the damaged ones are not for sale.
+        onHand: s.stock.showroom - (s.stock.damagedShowroom?.quantity ?? 0),
         damaged: s.stock.damagedShowroom?.quantity ?? 0,
       },
       { location: 'Warehouse', onHand: s.stock.warehouse, damaged: 0 },

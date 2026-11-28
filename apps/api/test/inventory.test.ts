@@ -430,6 +430,36 @@ describe('inventory list', () => {
   });
 });
 
+describe('inventory list: owner testing fixes', () => {
+  type Sku = {
+    piece: string;
+    showroom: number;
+    showroomDamaged: number;
+    warehouse: number;
+    available: number;
+    damaged: number;
+  };
+  type Row = { product: string; variant: string; available: number; skus: Sku[] };
+
+  it('11.6 damaged units are never for sale: Aria has 2 in the Showroom, 1 damaged → Available 1', async () => {
+    const res = await owner.get('/api/inventory?search=ARI-DC-BEI');
+    const aria = (res.body as { rows: Row[] }).rows.find((r) => r.product === 'Aria Dining Chair')!;
+    const s = aria.skus[0]!;
+    expect(s.showroom + s.showroomDamaged).toBe(2); // the units in the Showroom
+    expect([s.damaged, aria.available]).toEqual([1, 1]);
+  });
+
+  it('11.7 a set whose pieces are in different locations is still 1 set', async () => {
+    const name = `Split Sofa ${tag()}`;
+    const body = sofaSet(name, { sofa: 0, loveseat: 1, chair: 1 });
+    body.skus[0]!.openingShowroom = 1; // the Sofa is in the Showroom, the rest in the Warehouse
+    expect((await owner.post('/api/products').set(APP_HEADER).send(body)).status).toBe(201);
+    const res = await owner.get(`/api/inventory?search=${encodeURIComponent(name)}`);
+    const row = (res.body as { rows: Row[] }).rows.find((r) => r.product === name)!;
+    expect(row.available).toBe(1);
+  });
+});
+
 describe('damaged stock: the Owner decides', () => {
   it('lists the demo damaged items waiting for a decision', async () => {
     const list = (await owner.get('/api/inventory/damaged')).body as {

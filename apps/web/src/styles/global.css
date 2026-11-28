@@ -837,14 +837,6 @@ a.btn--main {
   color: var(--danger);
   font-weight: 600;
 }
-/* Several set sizes: alternatives on two short lines, the second starting with "or". */
-.alternatives {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-end;
-  font-size: 13px;
-  line-height: 1.35;
-}
 .pills {
   display: inline-flex;
   gap: 4px;
@@ -852,6 +844,7 @@ a.btn--main {
 }
 .pills .pill {
   padding: 4px 9px;
+  white-space: nowrap;
 }
 .table--inventory .btn--small {
   height: 32px;

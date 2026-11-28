@@ -548,6 +548,23 @@ describe('§11 availability', () => {
     const chairsLeft = availableQuantity([5], 1);
     expect(sofaSet(5, 5, chairsLeft)).toBe(4);
   });
+
+  it('11.6 Showroom 2 units, 1 damaged (onHand 1, damaged 1) → Available 1', () => {
+    const showroom = { units: 2, damaged: 1 };
+    expect(availableQuantity([showroom.units - showroom.damaged], 0)).toBe(1);
+  });
+
+  it('11.7 Sofa 1 in the Showroom, Loveseat 1 + Chair 1 in the Warehouse → 1 set', () => {
+    const total = (showroom: number, warehouse: number) =>
+      availableQuantity([showroom, warehouse], 0);
+    expect(
+      setAvailableQuantity([
+        { available: total(1, 0), quantity: 1 },
+        { available: total(0, 1), quantity: 1 },
+        { available: total(0, 1), quantity: 1 },
+      ]),
+    ).toBe(1);
+  });
 });
 
 // §12 Document numbers ──────────────────────────────────────────────────────

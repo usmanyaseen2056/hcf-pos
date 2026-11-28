@@ -22,8 +22,11 @@ export interface RestockLine {
   /** Set pieces only ("Chair"); null for single items. */
   piece: string | null;
   supplier: string | null;
+  /** Units at each location, damaged ones included (as on the Inventory list). */
   showroom: number;
   warehouse: number;
+  /** Damaged units: there, but never for sale. */
+  damaged: number;
   reserved: number;
   available: number;
   lowStockLevel: number;
@@ -102,8 +105,9 @@ export class RestockService {
       variant: row.variant,
       piece: row.sellAs === 'SET' ? sku.piece : null,
       supplier: row.supplier,
-      showroom: sku.showroom,
-      warehouse: sku.warehouse,
+      showroom: sku.showroom + sku.showroomDamaged,
+      warehouse: sku.warehouse + sku.warehouseDamaged,
+      damaged: sku.damaged,
       reserved: sku.reserved,
       available: sku.available,
       lowStockLevel: sku.lowStockLevel,
