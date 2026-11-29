@@ -1,0 +1,344 @@
+/**
+ * Customers (SRS 4): search, add (also from the sale screen), duplicate warning, Canadian
+ * addresses, and the profile with history, balance owed and store credit.
+ */
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { formatPhone, money, normalizePostalCode, phoneDigits, round2, sum } from '@hcf/core';
+import { z } from 'zod';
+import { ActivityService, changedFields } from '../activity/activity.service.js';
+import type { AuthContext } from '../auth/auth-context.js';
+import { AppError } from '../common/app-error.js';
+import { runInTransaction, type Tx } from '../db/transaction.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+
+const text = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullish()
+    .transform((v) => (v ? v : null));
+
+export const AddressSchema = z.object({
+  id: z.uuid().optional(),
+  label: z.string().trim().min(1).max(40).default('Home'),
+  line1: z.string().trim().min(1, 'Write the street address').max(120),
+  line2: text(120),
+  city: z.string().trim().min(1, 'Write the city').max(60),
+  province: z.string().trim().length(2).default('AB'),
+  postalCode: z.string().trim().max(10),
+  isDefault: z.boolean().default(false),
+});
+
+export const CustomerSchema = z.object({
+  firstName: z.string().trim().min(1, 'Write the first name').max(60),
+  lastName: text(60),
+  phone: text(30),
+  email: z
+    .string()
+    .trim()
+    .max(120)
+    .nullish()
+    .transform((v) => (v ? v.toLowerCase() : null))
+    .refine((v) => v === null || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Write a valid email'),
+  type: z.enum(['WALK_IN', 'REGULAR', 'CREDIT']).default('REGULAR'),
+  creditLimit: z
+    .string()
+    .trim()
+    .regex(/^\d{1,8}(\.\d{1,2})?$/, 'Use an amount like 2000.00')
+    .nullish()
+    .transform((v) => v || null),
+  marketingConsent: z.boolean().default(false),
+  notes: text(1000),
+  isActive: z.boolean().default(true),
+  addresses: z.array(AddressSchema).max(10).default([]),
+});
+export type CustomerInput = z.output<typeof CustomerSchema>;
+
+const invalid = (message: string, path?: string) =>
+  new AppError(
+    'VALIDATION_FAILED',
+    message,
+    HttpStatus.BAD_REQUEST,
+    path ? [{ path, message }] : undefined,
+  );
+
+export const customerName = (c: { firstName: string; lastName: string | null }) =>
+  [c.firstName, c.lastName].filter(Boolean).join(' ');
+
+/** What is still owed on an invoice (never below 0): total − credited − paid. */
+export const invoiceOwing = (i: {
+  total: Prisma.Decimal;
+  amountCredited: Prisma.Decimal;
+  amountPaid: Prisma.Decimal;
+}) => {
+  const owing = round2(
+    money(i.total.toString()).minus(i.amountCredited.toString()).minus(i.amountPaid.toString()),
+  );
+  return owing.isNegative() ? round2('0') : owing;
+};
+
+@Injectable()
+export class CustomersService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly activity: ActivityService,
+  ) {}
+
+  /** Search by name, phone (digits) or email; close spellings too (pg_trgm). Active only. */
+  async search(q: string) {
+    const term = q.trim();
+    const digits = phoneDigits(term);
+    const rows = term
+      ? await this.prisma.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "Customer"
+          WHERE "isActive" AND "mergedIntoId" IS NULL AND (
+            (coalesce("firstName",'') || ' ' || coalesce("lastName",'')) ILIKE ${`%${term}%`}
+            OR lower(coalesce(email,'')) LIKE ${`%${term.toLowerCase()}%`}
+            OR (${digits.length >= 3} AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE ${`%${digits}%`})
+            OR similarity(coalesce("firstName",'') || ' ' || coalesce("lastName",''), ${term}) > 0.3
+            OR similarity("firstName", ${term}) > 0.3
+            OR similarity(coalesce("lastName",''), ${term}) > 0.3
+          )
+          ORDER BY similarity(coalesce("firstName",'') || ' ' || coalesce("lastName",''), ${term}) DESC,
+                   "lastName", "firstName"
+          LIMIT 50`
+      : await this.prisma.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "Customer" WHERE "isActive" AND "mergedIntoId" IS NULL
+          ORDER BY "updatedAt" DESC LIMIT 50`;
+    const ids = rows.map((r) => r.id);
+    const customers = await this.prisma.customer.findMany({
+      where: { id: { in: ids } },
+      include: { addresses: { orderBy: { isDefault: 'desc' } } },
+    });
+    const byId = new Map(customers.map((c) => [c.id, c]));
+    return ids.flatMap((id) => {
+      const c = byId.get(id);
+      return c ? [this.summary(c)] : [];
+    });
+  }
+
+  private summary(c: Prisma.CustomerGetPayload<{ include: { addresses: true } }>) {
+    return {
+      id: c.id,
+      name: customerName(c),
+      firstName: c.firstName,
+      lastName: c.lastName,
+      phone: c.phone,
+      email: c.email,
+      type: c.type,
+      creditLimit: c.creditLimit?.toFixed(2) ?? null,
+      isActive: c.isActive,
+      addresses: c.addresses.map((a) => ({
+        id: a.id,
+        label: a.label,
+        line1: a.line1,
+        line2: a.line2,
+        city: a.city,
+        province: a.province,
+        postalCode: a.postalCode,
+        isDefault: a.isDefault,
+        text: addressText(a),
+      })),
+    };
+  }
+
+  /** Customers with the same phone number or email (the "already exists" warning). */
+  async duplicates(phone: string | null, email: string | null, exceptId?: string) {
+    const digits = phone ? phoneDigits(phone) : '';
+    if (digits.length < 7 && !email) return [];
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Customer"
+      WHERE "isActive" AND "mergedIntoId" IS NULL AND id::text <> ${exceptId ?? ''}
+        AND ((${digits.length >= 7} AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE ${`%${digits}`})
+          OR (${!!email} AND lower(coalesce(email,'')) = ${email ?? ''}))
+      LIMIT 5`;
+    const list = await this.prisma.customer.findMany({
+      where: { id: { in: rows.map((r) => r.id) } },
+      include: { addresses: true },
+    });
+    return list.map((c) => this.summary(c));
+  }
+
+  /** The profile: details, balance owed, store credit, total purchases and history. */
+  async profile(id: string) {
+    const c = await this.prisma.customer.findUnique({
+      where: { id },
+      include: { addresses: { orderBy: { isDefault: 'desc' } } },
+    });
+    if (!c) throw new AppError('NOT_FOUND', 'Customer not found.', HttpStatus.NOT_FOUND);
+    const [invoices, payments, credit, estimates, quotations] = await Promise.all([
+      this.prisma.invoice.findMany({ where: { customerId: id }, orderBy: { issuedAt: 'desc' } }),
+      this.prisma.payment.findMany({ where: { customerId: id }, orderBy: { receivedAt: 'desc' } }),
+      this.prisma.storeCreditTransaction.aggregate({
+        where: { customerId: id },
+        _sum: { amount: true },
+      }),
+      this.prisma.estimate.findMany({ where: { customerId: id }, orderBy: { issuedAt: 'desc' } }),
+      this.prisma.quotation.findMany({ where: { customerId: id }, orderBy: { issuedAt: 'desc' } }),
+    ]);
+    const open = invoices.filter((i) => i.status !== 'CANCELLED');
+    const owing = open.map(invoiceOwing);
+    const history = [
+      ...invoices.map((i) => ({
+        at: i.issuedAt.toISOString(),
+        kind: 'INVOICE' as const,
+        id: i.id,
+        label: `#${i.number}`,
+        amount: i.total.toFixed(2),
+        status:
+          i.status === 'CANCELLED'
+            ? 'Cancelled'
+            : invoiceOwing(i).isZero()
+              ? 'Paid'
+              : `Balance ${invoiceOwing(i).toFixed(2)}`,
+      })),
+      ...payments.map((p) => ({
+        at: p.receivedAt.toISOString(),
+        kind: 'PAYMENT' as const,
+        id: p.id,
+        label: `Payment R-${p.number} · ${methodLabel(p.method)}`,
+        amount: p.amount.negated().toFixed(2),
+        status:
+          p.status === 'PENDING_VERIFICATION'
+            ? 'Pending'
+            : p.status === 'VOID'
+              ? 'Void'
+              : 'Received',
+      })),
+      ...estimates.map((e) => ({
+        at: e.issuedAt.toISOString(),
+        kind: 'ESTIMATE' as const,
+        id: e.id,
+        label: `Estimate E-${e.number}`,
+        amount: e.estTotal.toFixed(2),
+        status: e.status,
+      })),
+      ...quotations.map((q) => ({
+        at: q.issuedAt.toISOString(),
+        kind: 'QUOTATION' as const,
+        id: q.id,
+        label: `Quotation Q-${q.number}`,
+        amount: q.total.toFixed(2),
+        status: q.status,
+      })),
+    ].sort((a, b) => b.at.localeCompare(a.at));
+    return {
+      ...this.summary(c),
+      marketingConsent: c.marketingConsent,
+      notes: c.notes,
+      since: c.createdAt.toISOString(),
+      balanceOwed: round2(sum(owing)).toFixed(2),
+      openInvoices: owing.filter((o) => o.greaterThan(0)).length,
+      storeCredit: round2(credit._sum.amount?.toString() ?? '0').toFixed(2),
+      totalPurchases: round2(sum(open.map((i) => i.total.toString()))).toFixed(2),
+      history,
+    };
+  }
+
+  /** Store credit the customer can spend (Σ of their store-credit transactions). */
+  async storeCredit(tx: Tx, customerId: string) {
+    const r = await tx.storeCreditTransaction.aggregate({
+      where: { customerId },
+      _sum: { amount: true },
+    });
+    return round2(r._sum.amount?.toString() ?? '0');
+  }
+
+  async save(id: string | null, input: CustomerInput, by: AuthContext) {
+    const addresses = input.addresses.map((a, i) => {
+      const postal = normalizePostalCode(a.postalCode);
+      if (!postal)
+        throw invalid(
+          `Postal code "${a.postalCode}" must look like A1A 1A1 (e.g. T2X 0A1).`,
+          `addresses.${i}.postalCode`,
+        );
+      return { ...a, postalCode: postal };
+    });
+    if (addresses.length && !addresses.some((a) => a.isDefault)) addresses[0]!.isDefault = true;
+    if (input.type === 'CREDIT' && !input.creditLimit) {
+      // A credit customer without a limit is allowed: the limit is only a warning (Phase 05 decision).
+    }
+    const data = {
+      firstName: input.firstName,
+      lastName: input.lastName,
+      phone: input.phone ? formatPhone(input.phone) : null,
+      email: input.email,
+      type: input.type,
+      creditLimit: input.type === 'CREDIT' ? input.creditLimit : null,
+      marketingConsent: input.marketingConsent,
+      notes: input.notes,
+      isActive: input.isActive,
+    };
+    return runInTransaction(this.prisma, async (tx) => {
+      const before = id ? await tx.customer.findUnique({ where: { id } }) : null;
+      if (id && !before)
+        throw new AppError('NOT_FOUND', 'Customer not found.', HttpStatus.NOT_FOUND);
+      const customer = before
+        ? await tx.customer.update({
+            where: { id: before.id },
+            data: {
+              ...data,
+              consentAt:
+                data.marketingConsent && !before.marketingConsent ? new Date() : before.consentAt,
+            },
+          })
+        : await tx.customer.create({
+            data: { ...data, consentAt: data.marketingConsent ? new Date() : null },
+          });
+      // Addresses: update the ones sent with an id, add new ones. Addresses used by a delivery stay.
+      const existing = await tx.customerAddress.findMany({ where: { customerId: customer.id } });
+      for (const a of addresses) {
+        const row = {
+          label: a.label,
+          line1: a.line1,
+          line2: a.line2,
+          city: a.city,
+          province: a.province.toUpperCase(),
+          postalCode: a.postalCode,
+          isDefault: a.isDefault,
+        };
+        if (a.id && existing.some((e) => e.id === a.id)) {
+          await tx.customerAddress.update({ where: { id: a.id }, data: row });
+        } else {
+          await tx.customerAddress.create({ data: { ...row, customerId: customer.id } });
+        }
+      }
+      await this.activity.log(
+        {
+          action: before ? 'CUSTOMER_UPDATED' : 'CUSTOMER_CREATED',
+          userId: by.userId,
+          workstationId: by.workstationId,
+          entityType: 'Customer',
+          entityId: customer.id,
+          details: before
+            ? {
+                customer: customerName(customer),
+                changes: changedFields(before, data) as Prisma.InputJsonValue,
+              }
+            : { customer: customerName(customer), type: customer.type },
+        },
+        tx,
+      );
+      return { id: customer.id };
+    });
+  }
+}
+
+export function methodLabel(method: string): string {
+  return (
+    { CARD: 'Card', ETRANSFER: 'e-Transfer', CASH: 'Cash', STORE_CREDIT: 'Store credit' }[method] ??
+    method
+  );
+}
+
+export function addressText(a: {
+  line1: string;
+  line2: string | null;
+  city: string;
+  province: string;
+  postalCode: string;
+}): string {
+  return [a.line1, a.line2, `${a.city}, ${a.province} ${a.postalCode}`].filter(Boolean).join(', ');
+}

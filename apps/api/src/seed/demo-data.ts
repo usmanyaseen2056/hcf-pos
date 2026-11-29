@@ -345,9 +345,10 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         cost: '82.00',
         lowStockLevel: 3,
         restockLevel: 8,
+        // Sale screen mock-up: "2 available" (1 more in the Warehouse; the damaged one is not for sale).
         stock: {
           showroom: 2,
-          warehouse: 0,
+          warehouse: 1,
           damagedShowroom: { quantity: 1, source: 'Customer return', note: 'Scratch on seat' },
         },
       },
@@ -394,6 +395,26 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
       },
     ],
   },
+  // 80 mm receipt mock-up: 2 × Aria Dining Chair + Accent Cushion Set = 343.99 (vector 3.2).
+  {
+    name: 'Accent Cushion Set',
+    category: 'Accessories',
+    supplier: '[Supplier C]',
+    sellAs: 'SINGLE',
+    pieces: [{ name: 'Accent Cushion Set' }],
+    skus: [
+      {
+        code: 'ACC-CS-GLD',
+        variant: 'Gold',
+        piece: 'Accent Cushion Set',
+        price: '45.99',
+        cost: '18.00',
+        lowStockLevel: 2,
+        restockLevel: 10,
+        stock: { showroom: 6, warehouse: 6 },
+      },
+    ],
+  },
 ];
 
 export const DEMO_CUSTOMERS = [
@@ -401,6 +422,13 @@ export const DEMO_CUSTOMERS = [
     firstName: 'Sarah',
     lastName: 'Thompson',
     phone: '(403) 555-0142',
+    email: 'sarah.t@example.com',
+    address: {
+      line1: '45 Example Street SW',
+      city: 'Calgary',
+      province: 'AB',
+      postalCode: 'T2X 0A1',
+    },
     type: 'REGULAR',
     since: '2026-08-14',
   },
@@ -411,7 +439,18 @@ export const DEMO_CUSTOMERS = [
     type: 'CREDIT',
     creditLimit: '2000.00',
   },
-  { firstName: 'Daniel', lastName: 'Okafor', phone: '(587) 555-0119', type: 'REGULAR' },
+  {
+    firstName: 'Daniel',
+    lastName: 'Okafor',
+    phone: '(587) 555-0119',
+    type: 'REGULAR',
+    address: {
+      line1: '120 Sample Avenue NE',
+      city: 'Calgary',
+      province: 'AB',
+      postalCode: 'T2E 0B2',
+    },
+  },
   { firstName: 'Mark', lastName: 'Lee', phone: '(403) 555-0190', type: 'WALK_IN' },
   { firstName: 'Walk-in customer', lastName: null, phone: null, type: 'WALK_IN' },
 ] as const;

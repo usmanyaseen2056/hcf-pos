@@ -1,0 +1,363 @@
+import { keepPreviousData, useQuery, type QueryKey } from '@tanstack/react-query';
+import { api } from '../api/client';
+
+export type Discount = { type: 'PERCENT' | 'AMOUNT'; value: string } | null;
+export type Fulfilment = 'DELIVERY' | 'PICKUP';
+
+export type CartLine =
+  | { kind: 'ITEM'; skuId: string; quantity: number; discount: Discount; fulfilment: Fulfilment }
+  | {
+      kind: 'SET';
+      setSizeId: string;
+      variantId: string;
+      removedPieceIds: string[];
+      quantity: number;
+      discount: Discount;
+      fulfilment: Fulfilment;
+    };
+
+export interface Cart {
+  customerId: string | null;
+  lines: CartLine[];
+  billDiscount: Discount;
+  deliveryCharge: string;
+}
+
+export interface PricedLine {
+  index: number;
+  kind: 'ITEM' | 'SET';
+  description: string;
+  detail: string;
+  quantity: number;
+  unitPrice: string;
+  lineGross: string;
+  discount: Discount;
+  discountAmount: string;
+  billShare: string;
+  lineTotal: string;
+  fulfilment: Fulfilment;
+  components: {
+    skuId: string;
+    code: string;
+    pieceName: string;
+    quantity: number;
+    allocatedAmount: string;
+  }[];
+  available: number;
+  enoughStock: boolean;
+  check: {
+    result: 'ok' | 'needsPin' | 'blocked';
+    reasons: ('BELOW_PROFIT_FLOOR' | 'OVER_DISCOUNT_LIMIT')[];
+  };
+  owner?: { cost: string; profit: string; marginPct: string | null; lowestAllowedPrice: string };
+}
+
+export interface PricedCart {
+  lines: PricedLine[];
+  billDiscountAmount: string;
+  totals: {
+    itemsTotal: string;
+    discountTotal: string;
+    deliveryCharge: string;
+    subtotal: string;
+    taxRatePct: string;
+    taxTotal: string;
+    total: string;
+  };
+  needsApproval: boolean;
+  problems: string[];
+  priceKey: string;
+  owner?: { profit: string; marginPct: string | null; minProfitPct: string };
+}
+
+export interface CatalogPiece {
+  pieceId: string;
+  name: string;
+  quantity: number;
+  price: string;
+  skuId: string;
+  code: string;
+  available: number;
+  sellSeparately: boolean;
+}
+
+export type CatalogTile =
+  | {
+      kind: 'ITEM';
+      key: string;
+      skuId: string;
+      productId: string;
+      name: string;
+      variant: string;
+      code: string;
+      category: string;
+      hasPhoto: boolean;
+      price: string;
+      available: number;
+      cost?: string;
+    }
+  | {
+      kind: 'SET';
+      key: string;
+      setSizeId: string;
+      variantId: string;
+      productId: string;
+      name: string;
+      sizeName: string;
+      variant: string;
+      category: string;
+      hasPhoto: boolean;
+      price: string;
+      available: number;
+      allowPieceRemoval: boolean;
+      pieceRemovalRule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES';
+      pieces: CatalogPiece[];
+      cost?: string;
+    };
+
+export interface Address {
+  id?: string;
+  label: string;
+  line1: string;
+  line2: string | null;
+  city: string;
+  province: string;
+  postalCode: string;
+  isDefault: boolean;
+  text?: string;
+}
+
+export interface CustomerSummary {
+  id: string;
+  name: string;
+  firstName: string;
+  lastName: string | null;
+  phone: string | null;
+  email: string | null;
+  type: 'WALK_IN' | 'REGULAR' | 'CREDIT';
+  creditLimit: string | null;
+  isActive: boolean;
+  addresses: Address[];
+}
+
+export interface CustomerProfile extends CustomerSummary {
+  marketingConsent: boolean;
+  notes: string | null;
+  since: string;
+  balanceOwed: string;
+  openInvoices: number;
+  storeCredit: string;
+  totalPurchases: string;
+  history: {
+    at: string;
+    kind: 'INVOICE' | 'PAYMENT' | 'ESTIMATE' | 'QUOTATION';
+    id: string;
+    label: string;
+    amount: string;
+    status: string;
+  }[];
+}
+
+export interface InvoiceDetail {
+  id: string;
+  number: number;
+  issuedAt: string;
+  status: 'ISSUED' | 'PARTIALLY_FULFILLED' | 'COMPLETED' | 'CANCELLED';
+  servedBy: string;
+  workstation: string | null;
+  notes: string | null;
+  quotation: { id: string; label: string } | null;
+  customer: {
+    id: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+    type: CustomerSummary['type'];
+    addresses: { id: string; isDefault: boolean; text: string }[];
+  };
+  lines: {
+    lineNo: number;
+    kind: 'ITEM' | 'SET';
+    description: string;
+    quantity: number;
+    unitPrice: string;
+    discountAmount: string;
+    discountLabel: string | null;
+    lineTotal: string;
+    fulfilment: Fulfilment | null;
+    approvedBy: string | null;
+    components: {
+      id: string;
+      pieceName: string;
+      code: string;
+      colour: string;
+      quantity: number;
+      deliveredQty: number;
+      returnedQty: number;
+      allocatedAmount: string;
+    }[];
+  }[];
+  totals: {
+    itemsTotal: string;
+    discountTotal: string;
+    deliveryCharge: string;
+    subtotal: string;
+    taxRatePct: string;
+    taxTotal: string;
+    total: string;
+    amountPaid: string;
+    amountCredited: string;
+    balance: string;
+    pending: string;
+  };
+  payments: {
+    id: string;
+    receipt: string;
+    at: string;
+    method: string;
+    amount: string;
+    applied: string | null;
+    reference: string | null;
+    status: 'CONFIRMED' | 'PENDING_VERIFICATION' | 'VOID';
+    cashRounding: string;
+    receivedBy: string;
+  }[];
+  creditNotes: { id: string; label: string; reason: string; total: string; at: string }[];
+  deliveries: {
+    id: string;
+    label: string;
+    type: Fulfilment;
+    status: string;
+    statusLabel: string;
+    date: string | null;
+    window: string | null;
+    address: string | null;
+    deliveryPerson: string | null;
+    driverPay: string | null;
+    items: number;
+  }[];
+  expenses: { id: string; category: string; amount: string; note: string | null }[];
+  history: {
+    at: string;
+    action: string;
+    by: string | null;
+    workstation: string | null;
+    details: unknown;
+  }[];
+  canCancel: boolean;
+}
+
+export interface DeliveryRow {
+  id: string;
+  number: number;
+  label: string;
+  type: Fulfilment;
+  status: 'SCHEDULED' | 'OUT_FOR_DELIVERY' | 'DONE' | 'FAILED' | 'CANCELLED';
+  statusLabel: string;
+  date: string | null;
+  windowStart: string | null;
+  windowEnd: string | null;
+  invoiceId: string;
+  invoiceNumber: number;
+  customer: string;
+  phone: string | null;
+  address: string | null;
+  instructions: string | null;
+  deliveryPerson: { id: string; name: string; kind: 'IN_HOUSE' | 'COMPANY' } | null;
+  driverPay: string | null;
+  fromLocationId: string;
+  balanceDue: string;
+  items: { componentId: string; quantity: number; name: string; code: string }[];
+  doneAt: string | null;
+  receivedByName: string | null;
+}
+
+/** Everything a sale changes: re-read after a sale, payment, delivery or cancellation. */
+export const SALE_LISTS: QueryKey[] = [
+  ['invoices'],
+  ['invoice'],
+  ['customers'],
+  ['customer'],
+  ['deliveries'],
+  ['inventory'],
+  ['sales'],
+  ['dashboard'],
+  ['expenses'],
+  ['activity'],
+  ['quotation'],
+  ['estimate'],
+  ['email'],
+];
+
+export const useCatalog = () =>
+  useQuery({ queryKey: ['sales', 'catalog'], queryFn: () => api<CatalogTile[]>('/sales/catalog') });
+
+export const usePrice = (cart: Cart) =>
+  useQuery({
+    queryKey: ['sales', 'price', JSON.stringify(cart)],
+    queryFn: () => api<PricedCart>('/sales/price', { method: 'POST', body: cart }),
+    enabled: cart.lines.length > 0,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+
+export const useCustomers = (search: string) =>
+  useQuery({
+    queryKey: ['customers', search],
+    queryFn: () => api<CustomerSummary[]>(`/customers?search=${encodeURIComponent(search)}`),
+    placeholderData: keepPreviousData,
+  });
+
+export const useCustomer = (id: string | null) =>
+  useQuery({
+    queryKey: ['customer', id],
+    queryFn: () => api<CustomerProfile>(`/customers/${id}`),
+    enabled: !!id,
+  });
+
+export const useInvoice = (id: string) =>
+  useQuery({ queryKey: ['invoice', id], queryFn: () => api<InvoiceDetail>(`/invoices/${id}`) });
+
+export const useApprovers = () =>
+  useQuery({
+    queryKey: ['approvers', 'APPROVE_DISCOUNT'],
+    queryFn: () => api<{ id: string; fullName: string; role: string }[]>('/approvals/approvers'),
+  });
+
+export const useDeliveryPeople = (enabled = true) =>
+  useQuery({
+    queryKey: ['deliveries', 'people'],
+    queryFn: () =>
+      api<{ id: string; name: string; kind: 'IN_HOUSE' | 'COMPANY'; defaultPay: string | null }[]>(
+        '/deliveries/people',
+      ),
+    enabled,
+  });
+
+export const useEmails = (documentId: string) =>
+  useQuery({
+    queryKey: ['email', documentId],
+    queryFn: () =>
+      api<
+        {
+          id: string;
+          to: string;
+          at: string;
+          status: 'QUEUED' | 'SENT' | 'FAILED';
+          sentAt: string | null;
+          problem: string | null;
+        }[]
+      >(`/email/${documentId}`),
+    refetchInterval: 15_000,
+  });
+
+/** Open a printable PDF in a new tab (the browser's Print prints it on Letter). */
+export function openPdf(
+  kind: 'invoice' | 'receipt' | 'thermal' | 'estimate' | 'quotation' | 'delivery-note',
+  id: string,
+) {
+  window.open(`/api/documents/${kind}/${id}.pdf`, '_blank', 'noopener');
+}
+
+export const customerTypeLabel = (t: CustomerSummary['type']) =>
+  ({ WALK_IN: 'Walk-in', REGULAR: 'Regular', CREDIT: 'Credit' })[t];

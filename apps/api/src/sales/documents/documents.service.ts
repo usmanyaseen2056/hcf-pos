@@ -1,0 +1,393 @@
+/** Loads a document's data, fills its template and renders the PDF (US Letter or 80 mm). */
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { money, round2 } from '@hcf/core';
+import { AppError } from '../../common/app-error.js';
+import { DEFAULT_TIME_ZONE, localParts } from '../../common/shop-time.js';
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { SettingsService } from '../../settings/settings.service.js';
+import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
+import { PdfService } from './pdf.service.js';
+import {
+  deliveryNoteHtml,
+  estimateHtml,
+  invoiceHtml,
+  quotationHtml,
+  receiptHtml,
+  thermalHtml,
+  type Business,
+  type DocLine,
+} from './templates.js';
+
+export type DocumentKind =
+  'invoice' | 'receipt' | 'thermal' | 'estimate' | 'quotation' | 'delivery-note';
+
+const notFound = (what: string) =>
+  new AppError('NOT_FOUND', `${what} not found.`, HttpStatus.NOT_FOUND);
+const pct = (v: { toString(): string }) => money(v.toString()).toString();
+
+@Injectable()
+export class DocumentsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+    private readonly pdf: PdfService,
+  ) {}
+
+  private async business(): Promise<{ b: Business; tz: string }> {
+    const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const logo = await this.settings.logo('print').catch(() => null);
+    return {
+      tz: s.timeZone || DEFAULT_TIME_ZONE,
+      b: {
+        name: s.businessName,
+        address: `${s.addressLine}, ${s.city}, ${s.province} ${s.postalCode}`,
+        phone: s.phone,
+        email: s.email,
+        gstNumber: s.gstNumber,
+        logoDataUrl: logo ? `data:${logo.mimeType};base64,${logo.bytes.toString('base64')}` : null,
+        returnPolicy: s.returnPolicyText,
+        thankYou: s.thankYouText,
+      },
+    };
+  }
+
+  private date(d: Date, tz: string) {
+    const p = localParts(d, tz);
+    return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
+  }
+
+  private dateTime(d: Date, tz: string) {
+    const p = localParts(d, tz);
+    return `${this.date(d, tz)} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+  }
+
+  /** The PDF of a document, with the file name to save it as. */
+  async pdfOf(kind: DocumentKind, id: string): Promise<{ bytes: Buffer; fileName: string }> {
+    const { html, fileName, paper } = await this.html(kind, id);
+    return { bytes: await this.pdf.render(html, paper), fileName };
+  }
+
+  async html(
+    kind: DocumentKind,
+    id: string,
+  ): Promise<{ html: string; fileName: string; paper: 'Letter' | '80mm'; title: string }> {
+    const { b, tz } = await this.business();
+    switch (kind) {
+      case 'invoice': {
+        const i = await this.invoice(id);
+        const delivery = i.deliveries.find(
+          (d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY',
+        );
+        const address = i.customer.addresses.find((a) => a.isDefault) ?? i.customer.addresses[0];
+        return {
+          paper: 'Letter',
+          fileName: `invoice-${i.number}.pdf`,
+          title: `Invoice #${i.number}`,
+          html: invoiceHtml(b, {
+            number: i.number,
+            date: this.date(i.issuedAt, tz),
+            servedBy: i.createdBy.fullName,
+            customer: {
+              name: customerName(i.customer),
+              address: address ? addressText(address) : null,
+              phone: i.customer.phone,
+              email: i.customer.email,
+            },
+            deliverTo:
+              delivery?.addressText ??
+              (i.lines.some((l) => l.fulfilment === 'DELIVERY') ? 'Same as billing address' : null),
+            deliveryWhen: delivery?.scheduledDate
+              ? `${delivery.scheduledDate.toISOString().slice(0, 10)}${delivery.windowStart ? `, ${delivery.windowStart}–${delivery.windowEnd ?? ''}` : ''}`
+              : null,
+            lines: i.lines.map((l) => this.docLine(l)),
+            deliveryCharge: i.deliveryCharge.toFixed(2),
+            payments: i.allocations
+              .sort((a, c) => a.payment.number - c.payment.number)
+              .map(
+                (a) =>
+                  `${this.date(a.payment.receivedAt, tz)} · ${methodLabel(a.payment.method)}${a.payment.reference ? ` · Ref ${a.payment.reference}` : ''} · R-${a.payment.number} · $${a.amount.toFixed(2)}`,
+              ),
+            subtotal: i.subtotal.toFixed(2),
+            taxRatePct: pct(i.taxRatePct),
+            taxTotal: i.taxTotal.toFixed(2),
+            total: i.total.toFixed(2),
+            paid: i.amountPaid.toFixed(2),
+            credited: i.amountCredited.toFixed(2),
+            balance: i.status === 'CANCELLED' ? '0.00' : invoiceOwing(i).toFixed(2),
+            cancelled: i.status === 'CANCELLED',
+          }),
+        };
+      }
+      case 'thermal': {
+        const i = await this.invoice(id);
+        const cash = i.allocations
+          .map((a) => a.payment)
+          .filter((p) => p.method === 'CASH' && p.tendered)
+          .sort((a, c) => c.number - a.number)[0];
+        return {
+          paper: '80mm',
+          fileName: `receipt-${i.number}.pdf`,
+          title: `Receipt #${i.number}`,
+          html: thermalHtml(b, {
+            invoiceNumber: i.number,
+            dateTime: this.dateTime(i.issuedAt, tz),
+            cashier: i.createdBy.fullName,
+            workstation: i.workstation?.name ?? null,
+            customer: customerName(i.customer),
+            lines: i.lines.map((l) => ({
+              description: l.description,
+              quantity: l.quantity,
+              unitPrice: l.unitPrice.toFixed(2),
+              amount: l.lineTotal.toFixed(2),
+            })),
+            discount: i.discountTotal.toFixed(2),
+            deliveryCharge: i.deliveryCharge.toFixed(2),
+            subtotal: i.subtotal.toFixed(2),
+            taxRatePct: pct(i.taxRatePct),
+            taxTotal: i.taxTotal.toFixed(2),
+            total: i.total.toFixed(2),
+            cash: cash
+              ? {
+                  rounding: cash.cashRounding.toFixed(2),
+                  due: round2(
+                    money(cash.amount.toString()).plus(cash.cashRounding.toString()),
+                  ).toFixed(2),
+                  tendered: cash.tendered!.toFixed(2),
+                  change: (cash.changeGiven ?? money('0')).toFixed(2),
+                }
+              : null,
+            paid: i.amountPaid.toFixed(2),
+            balance: invoiceOwing(i).toFixed(2),
+          }),
+        };
+      }
+      case 'receipt': {
+        const p = await this.prisma.payment.findUnique({
+          where: { id },
+          include: { customer: true, receivedBy: { select: { fullName: true } } },
+        });
+        if (!p) throw notFound('Payment');
+        const invoice = p.forInvoiceId
+          ? await this.prisma.invoice.findUnique({
+              where: { id: p.forInvoiceId },
+              include: { allocations: { include: { payment: true } }, deliveries: true },
+            })
+          : null;
+        const before = invoice
+          ? round2(
+              invoice.allocations
+                .filter((a) => a.payment.number < p.number)
+                .reduce((t, a) => t.plus(a.amount.toString()), money('0')),
+            )
+          : round2('0');
+        const thisApplied = invoice?.allocations.find((a) => a.paymentId === p.id);
+        const after = invoice
+          ? round2(
+              money(invoice.total.toString())
+                .minus(invoice.amountCredited.toString())
+                .minus(before)
+                .minus(thisApplied?.amount.toString() ?? '0'),
+            )
+          : round2('0');
+        const next = invoice?.deliveries
+          .filter((d) => ['SCHEDULED', 'OUT_FOR_DELIVERY'].includes(d.status) && d.scheduledDate)
+          .sort((a, c) => a.scheduledDate!.getTime() - c.scheduledDate!.getTime())[0];
+        return {
+          paper: 'Letter',
+          fileName: `receipt-R-${p.number}.pdf`,
+          title: `Receipt R-${p.number}`,
+          html: receiptHtml(b, {
+            receipt: `R-${p.number}`,
+            dateTime: this.dateTime(p.receivedAt, tz),
+            date: this.date(p.receivedAt, tz),
+            receivedBy: p.receivedBy.fullName,
+            customer: { name: customerName(p.customer), phone: p.customer.phone },
+            invoiceNumber: invoice?.number ?? null,
+            method: methodLabel(p.method),
+            reference: p.reference,
+            amount: p.amount.toFixed(2),
+            pending: p.status === 'PENDING_VERIFICATION',
+            cashRounding: p.cashRounding.toFixed(2),
+            tendered: p.tendered?.toFixed(2) ?? null,
+            change: p.changeGiven?.toFixed(2) ?? null,
+            invoiceTotal: invoice?.total.toFixed(2) ?? '0.00',
+            paidBefore: before.toFixed(2),
+            balanceAfter: (after.isNegative() ? round2('0') : after).toFixed(2),
+            dueNote: after.greaterThan(0)
+              ? `Remaining balance of $${after.toFixed(2)} is due${next ? ` on delivery (${next.scheduledDate!.toISOString().slice(0, 10)})` : ''}.`
+              : null,
+          }),
+        };
+      }
+      case 'estimate': {
+        const e = await this.prisma.estimate.findUnique({
+          where: { id },
+          include: {
+            lines: { orderBy: { lineNo: 'asc' } },
+            customer: { include: { addresses: true } },
+            createdBy: { select: { fullName: true } },
+          },
+        });
+        if (!e) throw notFound('Estimate');
+        const address = e.customer?.addresses.find((a) => a.isDefault) ?? e.customer?.addresses[0];
+        const subtotal = money(e.estSubtotal.toString());
+        return {
+          paper: 'Letter',
+          fileName: `estimate-E-${e.number}.pdf`,
+          title: `Estimate E-${e.number}`,
+          html: estimateHtml(b, {
+            number: e.number,
+            date: this.date(e.issuedAt, tz),
+            preparedBy: e.createdBy.fullName,
+            customer: e.customer
+              ? {
+                  name: customerName(e.customer),
+                  phone: e.customer.phone,
+                  address: address ? addressText(address) : null,
+                }
+              : null,
+            notes: e.notes,
+            lines: e.lines.map((l) => ({
+              description: l.description,
+              quantity: l.quantity,
+              estUnitPrice: l.estUnitPrice.toFixed(2),
+              estAmount: l.estAmount.toFixed(2),
+            })),
+            subtotal: e.estSubtotal.toFixed(2),
+            taxRatePct: subtotal.greaterThan(0)
+              ? money(e.estTaxTotal.toString())
+                  .dividedBy(subtotal)
+                  .times(100)
+                  .toDecimalPlaces(0)
+                  .toString()
+              : '5',
+            taxTotal: e.estTaxTotal.toFixed(2),
+            total: e.estTotal.toFixed(2),
+          }),
+        };
+      }
+      case 'quotation': {
+        const q = await this.prisma.quotation.findUnique({
+          where: { id },
+          include: {
+            lines: { orderBy: { lineNo: 'asc' }, include: { sku: true } },
+            customer: { include: { addresses: true } },
+            createdBy: { select: { fullName: true } },
+          },
+        });
+        if (!q) throw notFound('Quotation');
+        const address = q.customer.addresses.find((a) => a.isDefault) ?? q.customer.addresses[0];
+        return {
+          paper: 'Letter',
+          fileName: `quotation-Q-${q.number}.pdf`,
+          title: `Quotation Q-${q.number}`,
+          html: quotationHtml(b, {
+            number: q.number,
+            date: this.date(q.issuedAt, tz),
+            validUntil: q.validUntil.toISOString().slice(0, 10),
+            preparedBy: q.createdBy.fullName,
+            customer: {
+              name: customerName(q.customer),
+              phone: q.customer.phone,
+              address: address ? addressText(address) : null,
+            },
+            lines: q.lines.map((l) => {
+              const [name, sub] = l.description.split(' — ');
+              return {
+                description: name ?? l.description,
+                sub: sub ?? '',
+                quantity: l.quantity,
+                unitPrice: l.unitPrice.toFixed(2),
+                discount: l.discountAmount.greaterThan(0) ? l.discountAmount.toFixed(2) : null,
+                amount: l.lineTotal.toFixed(2),
+              };
+            }),
+            deliveryCharge: q.deliveryCharge.toFixed(2),
+            subtotal: q.subtotal.toFixed(2),
+            taxRatePct: pct(q.taxRatePct),
+            taxTotal: q.taxTotal.toFixed(2),
+            total: q.total.toFixed(2),
+          }),
+        };
+      }
+      case 'delivery-note': {
+        const d = await this.prisma.delivery.findUnique({
+          where: { id },
+          include: {
+            invoice: { include: { customer: true } },
+            deliveryPerson: true,
+            items: {
+              include: {
+                component: { include: { sku: { include: { variant: true } }, line: true } },
+              },
+            },
+          },
+        });
+        if (!d) throw notFound('Delivery');
+        return {
+          paper: 'Letter',
+          fileName: `delivery-note-DN-${d.number}.pdf`,
+          title: `Delivery note DN-${d.number}`,
+          html: deliveryNoteHtml(b, {
+            label: `DN-${d.number}`,
+            pickup: d.type === 'PICKUP',
+            when: d.scheduledDate
+              ? `${d.scheduledDate.toISOString().slice(0, 10)}${d.windowStart ? `, ${d.windowStart}–${d.windowEnd ?? ''}` : ''}`
+              : 'to be arranged',
+            invoiceNumber: d.invoice.number,
+            customer: { name: customerName(d.invoice.customer), phone: d.invoice.customer.phone },
+            address: d.addressText,
+            instructions: d.instructions,
+            items: d.items.map((i) => ({
+              name: `${i.component.line.description.replace(/ \(.*\)$/, '')}${i.component.line.lineType === 'SET' ? ` — ${i.component.pieceName}` : ''} — ${i.component.sku.variant.name}`,
+              code: i.component.sku.code,
+              quantity: i.quantity,
+            })),
+            balance: invoiceOwing(d.invoice).toFixed(2),
+            deliveredBy: d.deliveryPerson?.name ?? null,
+          }),
+        };
+      }
+    }
+  }
+
+  private async invoice(id: string) {
+    const i = await this.prisma.invoice.findUnique({
+      where: { id },
+      include: {
+        customer: { include: { addresses: true } },
+        createdBy: { select: { fullName: true } },
+        workstation: { select: { name: true } },
+        lines: {
+          orderBy: { lineNo: 'asc' },
+          include: { components: { include: { sku: { include: { variant: true } } } } },
+        },
+        allocations: { include: { payment: true } },
+        deliveries: true,
+      },
+    });
+    if (!i) throw notFound('Invoice');
+    return i;
+  }
+
+  /** A sold line for print: sets as one line with their pieces under it. */
+  private docLine(l: Awaited<ReturnType<DocumentsService['invoice']>>['lines'][number]): DocLine {
+    const first = l.components[0];
+    const colour = first?.sku.variant.name ?? '';
+    return {
+      description: l.description,
+      sub:
+        l.lineType === 'SET'
+          ? `${colour}${l.priceRule ? ' · pieces removed' : ''}`
+          : `${colour} · SKU ${first?.sku.code ?? ''}`,
+      pieces:
+        l.lineType === 'SET'
+          ? l.components.map((c) => `${c.quantity / l.quantity} × ${c.pieceName} (${c.sku.code})`)
+          : [],
+      quantity: l.quantity,
+      unitPrice: l.unitPrice.toFixed(2),
+      discount: l.discountAmount.greaterThan(0) ? l.discountAmount.toFixed(2) : null,
+      amount: l.lineTotal.toFixed(2),
+    };
+  }
+}

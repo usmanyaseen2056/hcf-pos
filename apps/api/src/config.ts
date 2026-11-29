@@ -25,10 +25,28 @@ const ConfigSchema = z
     COOKIE_SECURE: z.enum(['always', 'https-only']).optional(),
     /** Folder for uploaded files (logo, later receipts). Not readable by normal users in production. */
     DATA_DIR: z.string().min(1).default(DEFAULT_DATA_DIR),
+    /**
+     * Email (optional, SRS 21). Without SMTP_HOST, emails stay queued with "Email is not set up".
+     * The password lives only in .env on the main PC, never in the database or in git.
+     */
+    SMTP_HOST: z.string().trim().optional(),
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    SMTP_SECURE: z.enum(['true', 'false']).default('false'),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+    SMTP_FROM: z.string().optional(),
+    /**
+     * Address suggestions (optional, SRS 21): a Photon-type service, e.g. https://photon.komoot.io.
+     * Empty = no suggestions (addresses are typed by hand, which always works).
+     */
+    ADDRESS_SUGGEST_URL: z.url().optional(),
+    /** Background jobs (pg-boss): email sending, quotation expiry. Off in tests. */
+    JOBS_ENABLED: z.enum(['true', 'false']).optional(),
   })
   .transform((c) => ({
     ...c,
     COOKIE_SECURE: c.COOKIE_SECURE ?? 'https-only',
+    JOBS_ENABLED: (c.JOBS_ENABLED ?? (c.NODE_ENV === 'test' ? 'false' : 'true')) === 'true',
   }));
 
 export type AppConfig = z.infer<typeof ConfigSchema>;

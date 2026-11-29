@@ -18,6 +18,7 @@ export const PERMISSIONS = {
   DISCOUNT_WITHIN_LIMIT: "Give discounts within the person's own limit",
   APPROVE_DISCOUNT: 'Approve discounts above a limit or below the profit floor (PIN)',
   RETURNS: 'Returns, refunds, exchanges and cancellations',
+  PAYMENT_CONFIRM: 'Confirm that an e-Transfer arrived (or mark it not received)',
   SEE_COST_PROFIT: 'See purchase cost and profit',
   EXPENSE_ADD: 'Add expenses',
   DELIVERY_MANAGE: 'Schedule deliveries and mark them done',
@@ -36,6 +37,7 @@ export const ROLE_TEMPLATES: Record<'Owner' | 'Manager' | 'Cashier', PermissionC
   Owner: Object.keys(PERMISSIONS) as PermissionCode[],
   Manager: [
     'SALE_CREATE',
+    'PAYMENT_CONFIRM',
     'CUSTOMER_MANAGE',
     'SET_PIECE_REMOVE',
     'DISCOUNT_WITHIN_LIMIT',

@@ -93,6 +93,10 @@ jobs:
         env:
           DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
 
+      # Printed documents (invoice, receipt …) are rendered by headless Chromium on the server.
+      - name: Install Chromium for the PDF tests
+        run: pnpm --filter @hcf/api exec playwright-core install chromium
+
       - name: All tests (unit + API + database rules + document numbers)
         run: pnpm test
         env:

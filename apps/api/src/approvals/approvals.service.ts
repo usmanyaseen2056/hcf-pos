@@ -10,6 +10,12 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 /** An approval token works once, for one action, within 2 minutes. */
 export const APPROVAL_TTL_MS = 2 * 60 * 1000;
+/**
+ * A sale's price/discount approval is given while the customer is still at the counter and used
+ * when the sale is confirmed, so it lasts longer: 60 minutes, still once, and only for exactly the
+ * prices that were approved (the sale's price fingerprint).
+ */
+export const SALE_APPROVAL_TTL_MS = 60 * 60 * 1000;
 /** 5 wrong PINs block that approver's PIN for 15 minutes. */
 export const MAX_WRONG_PINS = 5;
 export const PIN_BLOCK_MS = 15 * 60 * 1000;
@@ -75,7 +81,8 @@ export class ApprovalsService {
     const approverId = await this.checkPin(input, 'APPROVE_DISCOUNT', requester);
     const now = this.clock.now().getTime();
     const token = randomBytes(24).toString('base64url');
-    const expiresAt = now + APPROVAL_TTL_MS;
+    const expiresAt =
+      now + (input.action === 'SALE_PRICE' ? SALE_APPROVAL_TTL_MS : APPROVAL_TTL_MS);
     this.approvals.set(hash(token), {
       action: input.action,
       detailsKey: keyOf(input.details),
@@ -180,9 +187,20 @@ export class ApprovalsService {
     details: Record<string, unknown>,
     requesterId: string,
   ): string {
+    const approver = this.peek(token, action, details, requesterId);
+    this.forget(token);
+    return approver;
+  }
+
+  /** Check a token without using it up (use `forget` once the approved change is saved). */
+  peek(
+    token: string,
+    action: string,
+    details: Record<string, unknown>,
+    requesterId: string,
+  ): string {
     const key = hash(token);
     const approval = this.approvals.get(key);
-    this.approvals.delete(key);
     if (
       !approval ||
       approval.expiresAt < this.clock.now().getTime() ||
@@ -197,5 +215,10 @@ export class ApprovalsService {
       );
     }
     return approval.approvedBy;
+  }
+
+  /** The approved change was saved: the token cannot be used again. */
+  forget(token: string): void {
+    this.approvals.delete(hash(token));
   }
 }

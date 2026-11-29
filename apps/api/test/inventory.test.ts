@@ -441,12 +441,13 @@ describe('inventory list: owner testing fixes', () => {
   };
   type Row = { product: string; variant: string; available: number; skus: Sku[] };
 
-  it('11.6 damaged units are never for sale: Aria has 2 in the Showroom, 1 damaged → Available 1', async () => {
+  it('11.6 damaged units are never for sale: Aria has 2 in the Showroom, 1 damaged → 1 for sale there', async () => {
     const res = await owner.get('/api/inventory?search=ARI-DC-BEI');
     const aria = (res.body as { rows: Row[] }).rows.find((r) => r.product === 'Aria Dining Chair')!;
     const s = aria.skus[0]!;
     expect(s.showroom + s.showroomDamaged).toBe(2); // the units in the Showroom
-    expect([s.damaged, aria.available]).toEqual([1, 1]);
+    // 1 for sale in the Showroom + 1 in the Warehouse (sale screen mock-up: "2 available").
+    expect([s.damaged, s.showroom, s.warehouse, aria.available]).toEqual([1, 1, 1, 2]);
   });
 
   it('11.7 a set whose pieces are in different locations is still 1 set', async () => {

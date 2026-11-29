@@ -16,6 +16,12 @@ import { ProductFormPage } from './inventory/ProductFormPage';
 import { RestockPage } from './inventory/RestockPage';
 import { DamagedPage, SkuHistoryPage, StockAdjustPage } from './inventory/StockPages';
 import { ReportsPage, StockReportPage } from './reports/ReportsPage';
+import { CustomersPage } from './sales/CustomersPage';
+import { DeliveriesPage, ExpensesPage, MarkDeliveredPage } from './sales/DeliveriesPages';
+import { InvoicePage } from './sales/InvoicePage';
+import { PaymentPage } from './sales/PaymentPage';
+import { PosPage } from './sales/PosPage';
+import { EstimatePage, NewEstimatePage, QuotationPage, SalesListPage } from './sales/SalesPages';
 
 /** A page only for people with one of these permissions. The API refuses the rest anyway. */
 function Guard({
@@ -44,7 +50,17 @@ function useRememberPage(userId: string) {
 
 export function AppRoutes({ me }: { me: Me }) {
   useRememberPage(me.user.id);
-  const built = new Set(['/', '/settings', '/inventory', '/reports']);
+  const built = new Set([
+    '/',
+    '/settings',
+    '/inventory',
+    '/reports',
+    '/pos',
+    '/sales',
+    '/customers',
+    '/deliveries',
+    '/expenses',
+  ]);
   const placeholders = MENU.filter((item) => !built.has(item.path));
   const guard = (anyOf: PermissionCode[] | undefined, page: ReactNode) => (
     <Guard me={me} anyOf={anyOf}>
@@ -112,6 +128,26 @@ export function AppRoutes({ me }: { me: Me }) {
             </Guard>
           }
         />
+        <Route path="pos" element={guard(['SALE_CREATE'], <PosPage me={me} />)} />
+        <Route path="sales" element={guard(['SALE_CREATE'], <SalesListPage />)} />
+        <Route
+          path="sales/invoices/:id"
+          element={guard(['SALE_CREATE'], <InvoicePage me={me} />)}
+        />
+        <Route path="sales/invoices/:id/pay" element={guard(['SALE_CREATE'], <PaymentPage />)} />
+        <Route path="sales/quotations/:id" element={guard(['SALE_CREATE'], <QuotationPage />)} />
+        <Route path="sales/estimates/new" element={guard(['SALE_CREATE'], <NewEstimatePage />)} />
+        <Route path="sales/estimates/:id" element={guard(['SALE_CREATE'], <EstimatePage />)} />
+        <Route
+          path="customers"
+          element={guard(['CUSTOMER_MANAGE', 'SALE_CREATE'], <CustomersPage me={me} />)}
+        />
+        <Route path="deliveries" element={guard(['DELIVERY_MANAGE'], <DeliveriesPage />)} />
+        <Route
+          path="deliveries/:id/done"
+          element={guard(['DELIVERY_MANAGE'], <MarkDeliveredPage />)}
+        />
+        <Route path="expenses" element={guard(['EXPENSE_ADD', 'REPORTS_ALL'], <ExpensesPage />)} />
         <Route path="sign-in" element={<Navigate to="/" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

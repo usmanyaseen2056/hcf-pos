@@ -14,6 +14,7 @@ import { HealthModule } from './health/health.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { ReportsModule } from './reports/reports.module.js';
+import { SalesModule } from './sales/sales.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { UsersModule } from './users/users.module.js';
 
@@ -56,6 +57,7 @@ export const REDACTED_PATHS = [
     CatalogModule,
     InventoryModule,
     ReportsModule,
+    SalesModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

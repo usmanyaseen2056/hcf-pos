@@ -1,5 +1,33 @@
 # Changelog
 
+## Phases 05–06 — POS sale, payments, documents, estimates, quotations, deliveries, email (2026-11-29)
+
+- **Sale** (`POST /sales/price` for the live screen, `POST /sales` to confirm): priced on the server
+  with `packages/core` (§1 lines, §2 bill discount, §3 totals/GST, §5 set price, §6 allocation,
+  §9 profit floor and personal limit). PIN approval for exactly the approved prices (a 60-minute
+  token, used up only when the sale is saved). Confirm = one SERIALIZABLE transaction: stock rows
+  locked and checked, invoice number, snapshots, reservations, Activity log, outbox event.
+- **Payments** (`POST /invoices/:id/payments`): card, e-Transfer (pending → confirm / not received,
+  permission `PAYMENT_CONFIRM`, Owner + Manager), cash (§4 rounding only when cash settles), store
+  credit; overpayment → store credit; walk-in customers pay in full; receipt numbers.
+- **Documents**: invoice, payment receipt, 80 mm receipt, estimate, quotation, delivery note — HTML
+  templates rendered to PDF by headless Chromium (`playwright-core`), US Letter.
+- **Customers**: search with close spellings (pg_trgm), duplicate warning, postal codes (core
+  `normalizePostalCode`, `formatPhone`), profile with balance, store credit and history.
+- **Estimates / quotations**: E- and Q-numbers, convert estimate → quotation → invoice, quotation
+  expiry job (pg-boss, nightly).
+- **Deliveries**: schedule (DN-numbers), day view, drivers, statuses with history, delivery note,
+  mark delivered in one transaction (reservations fulfilled first, then stock out; payment; "Delivery
+  payment" expense linked to the invoice). Order cancellation with PIN → credit note (core
+  `creditNote`, full GST), reservations released, advance refunded or store credit.
+- **Email** queue (OutboxEvent "Email", pg-boss job every minute, nodemailer with `SMTP_*` from
+  `.env`); address suggestions (optional `ADDRESS_SUGGEST_URL`).
+- **Schema**: `Payment.forInvoiceId` (the invoice a payment was taken for — a pending e-Transfer has
+  no allocation yet). Migration `payment_for_invoice`. Permission `PAYMENT_CONFIRM`.
+- Sample data: Sarah and Daniel have addresses; Accent Cushion Set; Aria has 1 more in the Warehouse.
+- Tests: `apps/api/test/sales.test.ts` (own database `hcf_pos_sales_test`), `e2e/sales.spec.ts`
+  (both checklists). CI installs Chromium for the PDF tests.
+
 ## Phase 04 fixes from owner testing (2026-11-28)
 
 - **Inventory list**: Showroom/Warehouse count every unit there (damaged too), Available only what can

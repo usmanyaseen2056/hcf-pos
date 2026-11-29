@@ -1080,6 +1080,7 @@ model Payment {
   tendered      Decimal?            @db.Decimal(12, 2)
   changeGiven   Decimal?            @db.Decimal(12, 2)
   reference     String? // card auth / e-Transfer ref
+  forInvoiceId  String?             @db.Uuid // the invoice it was taken for (a pending e-Transfer has no allocation yet)
   status        PaymentStatus       @default(CONFIRMED)
   receivedById  String              @db.Uuid
   workstationId String?             @db.Uuid
@@ -1088,6 +1089,7 @@ model Payment {
   allocations   PaymentAllocation[]
 
   @@index([receivedAt])
+  @@index([forInvoiceId])
   @@index([customerId])
   workstation Workstation? @relation("Payment_workstationId", fields: [workstationId], references: [id])
 }

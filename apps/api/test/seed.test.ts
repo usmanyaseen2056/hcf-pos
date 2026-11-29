@@ -103,12 +103,15 @@ describe('seed', () => {
     await seedDemo(prisma, {});
     expect(await counts()).toEqual(first);
 
-    expect(first.products).toBe(7); // Gold Pedestal Side Table is added by the owner in Phase 04 step 1
-    expect(first.skus).toBe(21);
+    // Gold Pedestal Side Table is added by the owner in Phase 04 step 1; the Accent Cushion Set
+    // (80 mm receipt mock-up) was added for the Phase 05 cash-sale test.
+    expect(first.products).toBe(8);
+    expect(first.skus).toBe(22);
     expect(first.permissions).toBe(Object.keys(PERMISSIONS).length);
     // 82 units in the mock-ups, less the 3 Beige sofa chairs that are sold out for the Re-stock list;
-    // 2 of the rest are damaged (Aria, Luna): kept apart from the units for sale.
-    expect(first.levels).toEqual({ onHand: 77, damaged: 2 });
+    // 2 of the rest are damaged (Aria, Luna): kept apart from the units for sale. Phase 05 added
+    // 1 Aria chair in the Warehouse (sale screen: "2 available") and 12 cushion sets.
+    expect(first.levels).toEqual({ onHand: 90, damaged: 2 });
   });
 
   it('document counters start at the demo numbers and are never reset', async () => {

@@ -1,0 +1,619 @@
+/**
+ * Phases 05–06 through the API: the owner's checklists, the money vectors they rely on
+ * (calculations §3, §4, §5, §6, §13), permissions checked on the server, and what must never happen
+ * (no stock → no invoice and no number used; walk-in balance; double payment of pending money).
+ */
+import nodemailer from 'nodemailer';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EmailService } from '../src/sales/email.service.js';
+import { SalesService } from '../src/sales/sales.service.js';
+import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
+import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
+
+/** The shared test database of the other files (given back when this file ends). */
+const sharedDatabase = testDatabaseUrl();
+let t: TestApp;
+let owner: ReturnType<TestApp['browser']>;
+let ayesha: ReturnType<TestApp['browser']>;
+let maria: ReturnType<TestApp['browser']>;
+const ids = {
+  sarah: '',
+  daniel: '',
+  walkIn: '',
+  milanoGrey: '',
+  osloWalnut: '',
+  ariaBeige: '',
+  cushion: '',
+  sofaFullSet: '',
+  sofaGrey: '',
+  sofaPiece: '',
+  mariaId: '',
+  ali: '',
+  warehouse: '',
+};
+
+beforeAll(async () => {
+  // Its own database: the invoices made here must not change what other test files count.
+  await useOwnTestDatabase('sales');
+  t = await startTestApp();
+  owner = t.browser();
+  ayesha = t.browser();
+  maria = t.browser();
+  await signIn(owner, 'owner', 'owner123');
+  await signIn(ayesha, 'ayesha', 'ayesha123');
+  await signIn(maria, 'maria', 'maria123');
+  const sku = (code: string) => t.prisma.sku.findUniqueOrThrow({ where: { code } });
+  const customer = (firstName: string) =>
+    t.prisma.customer.findFirstOrThrow({ where: { firstName } });
+  ids.sarah = (await customer('Sarah')).id;
+  ids.daniel = (await customer('Daniel')).id;
+  ids.walkIn = (await customer('Walk-in customer')).id;
+  ids.milanoGrey = (await sku('MIL-3-GRY')).id;
+  ids.osloWalnut = (await sku('OSL-CT-WAL')).id;
+  ids.ariaBeige = (await sku('ARI-DC-BEI')).id;
+  ids.cushion = (await sku('ACC-CS-GLD')).id;
+  const sofa = await t.prisma.product.findFirstOrThrow({
+    where: { name: 'Modern Sofa Set' },
+    include: { setSizes: true, variants: true, pieces: true },
+  });
+  ids.sofaFullSet = sofa.setSizes.find((s) => s.name === 'Full set')!.id;
+  ids.sofaGrey = sofa.variants.find((v) => v.name === 'Grey')!.id;
+  ids.sofaPiece = sofa.pieces.find((p) => p.name === 'Sofa')!.id;
+  ids.mariaId = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'maria' } })).id;
+  ids.ali = (await t.prisma.deliveryPerson.findFirstOrThrow({ where: { name: 'Ali R.' } })).id;
+  ids.warehouse = (await t.prisma.location.findUniqueOrThrow({ where: { name: 'Warehouse' } })).id;
+  // More stock for these tests (they sell several Milano sofas and Oslo tables).
+  await t.prisma.stockLevel.updateMany({
+    where: { skuId: { in: [ids.milanoGrey, ids.osloWalnut] }, locationId: ids.warehouse },
+    data: { onHand: { increment: 20 } },
+  });
+});
+afterAll(async () => {
+  await t.close();
+  process.env.DATABASE_URL = sharedDatabase;
+});
+
+const item = (
+  skuId: string,
+  quantity = 1,
+  discount: { type: 'PERCENT' | 'AMOUNT'; value: string } | null = null,
+  fulfilment: 'DELIVERY' | 'PICKUP' = 'PICKUP',
+) => ({
+  kind: 'ITEM' as const,
+  skuId,
+  quantity,
+  discount,
+  fulfilment,
+});
+const counter = async (
+  key: 'INVOICE' | 'RECEIPT' | 'QUOTATION' | 'ESTIMATE' | 'CREDIT_NOTE' | 'DELIVERY_NOTE',
+) => (await t.prisma.documentCounter.findUniqueOrThrow({ where: { key } })).nextNumber;
+const post = (agent: typeof owner, url: string, body: object) =>
+  agent.post(url).set(APP_HEADER).send(body);
+
+/** Checklist 1: Milano Sofa + Oslo Coffee Table at 10% + $79 delivery (vector 3.1). */
+const sale31 = (customerId: string) => ({
+  customerId,
+  lines: [
+    item(ids.milanoGrey, 1, null, 'DELIVERY'),
+    item(ids.osloWalnut, 1, { type: 'PERCENT', value: '10' }, 'DELIVERY'),
+  ],
+  billDiscount: null,
+  deliveryCharge: '79.00',
+});
+
+describe('Phase 05 — sale, sets, payments', () => {
+  let invoice184: { id: string; number: number };
+
+  it('1. Milano + Oslo 10% off + $79 delivery → 1,692.10 / 84.61 / 1,776.71, invoice = the next number', async () => {
+    const priced = await post(ayesha, '/api/sales/price', sale31(ids.sarah));
+    expect(priced.status).toBe(200);
+    expect(priced.body.totals).toMatchObject({
+      itemsTotal: '1648.00',
+      discountTotal: '34.90',
+      deliveryCharge: '79.00',
+      subtotal: '1692.10',
+      taxTotal: '84.61',
+      total: '1776.71',
+    });
+    expect(priced.body.needsApproval).toBe(false);
+    expect(priced.body.owner).toBeUndefined(); // a cashier never gets cost or profit
+    expect(JSON.stringify(priced.body)).not.toMatch(/"cost"|"profit"|unitCost/);
+
+    const expected = await counter('INVOICE');
+    const res = await post(ayesha, '/api/sales', sale31(ids.sarah));
+    expect(res.status).toBe(201);
+    expect(res.body.number).toBe(expected);
+    invoice184 = res.body as typeof invoice184;
+    const inv = await t.prisma.invoice.findUniqueOrThrow({
+      where: { id: invoice184.id },
+      include: { lines: { include: { components: true } } },
+    });
+    expect([
+      inv.subtotal.toFixed(2),
+      inv.taxTotal.toFixed(2),
+      inv.total.toFixed(2),
+      inv.taxRatePct.toFixed(2),
+    ]).toEqual(['1692.10', '84.61', '1776.71', '5.00']);
+    // Snapshots: unit cost and allocation (§6.3: a single item gets the whole line).
+    expect(inv.lines[1]!.components[0]!.allocatedAmount.toFixed(2)).toBe('314.10');
+    expect(inv.lines[0]!.components[0]!.unitCost.toFixed(2)).toBe('720.00');
+    const log = await t.prisma.activityLog.findFirst({
+      where: { action: 'SALE_CREATED', entityId: inv.id },
+    });
+    expect(log).not.toBeNull();
+  });
+
+  it('2. take $500 by card → balance 1,276.71, receipt number, receipt PDF on Letter', async () => {
+    const expected = await counter('RECEIPT');
+    const res = await post(ayesha, `/api/invoices/${invoice184.id}/payments`, {
+      method: 'CARD',
+      amount: '500',
+      reference: 'AUTH 004521',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      receipt: `R-${expected}`,
+      amount: '500.00',
+      balanceAfter: '1276.71',
+    });
+    const pdf = await owner.get(`/api/documents/receipt/${res.body.id as string}.pdf`).buffer(true);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+    const invoicePdf = await owner.get(`/api/documents/invoice/${invoice184.id}.pdf`).buffer(true);
+    expect((invoicePdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('3. Modern Sofa Set without the sofa → 1,989.46, one set line with Loveseat and Chair (§5.2, §6.2)', async () => {
+    const cart = {
+      customerId: ids.sarah,
+      lines: [
+        {
+          kind: 'SET',
+          setSizeId: ids.sofaFullSet,
+          variantId: ids.sofaGrey,
+          removedPieceIds: [ids.sofaPiece],
+          quantity: 1,
+          discount: null,
+          fulfilment: 'PICKUP',
+        },
+      ],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const priced = await post(ayesha, '/api/sales/price', cart);
+    expect(priced.body.lines[0].unitPrice).toBe('1989.46');
+    expect(
+      (priced.body.lines[0].components as { pieceName: string; allocatedAmount: string }[]).map(
+        (c) => [c.pieceName, c.allocatedAmount],
+      ),
+    ).toEqual([
+      ['Loveseat', '1231.57'],
+      ['Chair', '757.89'],
+    ]);
+    const res = await post(ayesha, '/api/sales', cart);
+    expect(res.status).toBe(201);
+    const lines = await t.prisma.invoiceLine.findMany({
+      where: { invoiceId: res.body.id },
+      include: { components: true },
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.lineType).toBe('SET');
+    expect(lines[0]!.priceRule).toBe('KEEP_SET_DISCOUNT');
+    expect(lines[0]!.components.map((c) => c.pieceName)).toEqual(['Loveseat', 'Chair']);
+  });
+
+  it('4. a cashier gives 20% off → needs a PIN; Maria’s PIN approves; the activity log shows it', async () => {
+    const cart = {
+      customerId: ids.sarah,
+      lines: [item(ids.osloWalnut, 1, { type: 'PERCENT', value: '20' })],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const priced = await post(ayesha, '/api/sales/price', cart);
+    expect(priced.body.needsApproval).toBe(true);
+    expect(priced.body.lines[0].check.reasons).toEqual(['OVER_DISCOUNT_LIMIT']);
+    const before = await counter('INVOICE');
+    const refused = await post(ayesha, '/api/sales', cart);
+    expect([refused.status, refused.body.code]).toEqual([403, 'APPROVAL_NEEDED']);
+    const wrong = await post(ayesha, '/api/approvals', {
+      approverId: ids.mariaId,
+      pin: '0000',
+      action: 'SALE_PRICE',
+      details: { cart: priced.body.priceKey },
+    });
+    expect(wrong.status).toBe(403);
+    const ok = await post(ayesha, '/api/approvals', {
+      approverId: ids.mariaId,
+      pin: '2468',
+      action: 'SALE_PRICE',
+      details: { cart: priced.body.priceKey },
+    });
+    expect(ok.status).toBe(200);
+    const res = await post(ayesha, '/api/sales', { ...cart, approvalToken: ok.body.token });
+    expect(res.status).toBe(201);
+    expect(res.body.number).toBe(before); // the refused try used no number
+    const line = await t.prisma.invoiceLine.findFirstOrThrow({ where: { invoiceId: res.body.id } });
+    expect([line.lineTotal.toFixed(2), line.approvedById]).toEqual(['279.20', ids.mariaId]);
+    expect(
+      await t.prisma.activityLog.count({
+        where: { action: 'APPROVAL_GRANTED', userId: ids.mariaId },
+      }),
+    ).toBeGreaterThan(0);
+    // The token works once.
+    const again = await post(ayesha, '/api/sales', { ...cart, approvalToken: ok.body.token });
+    expect(again.body.code).toBe('APPROVAL_INVALID');
+  });
+
+  it('5. cash sale of 361.19 → cash due 361.20, tendered 380 → change 18.80 (§3.2, §4.9)', async () => {
+    const cart = {
+      customerId: ids.walkIn,
+      lines: [item(ids.ariaBeige, 2), item(ids.cushion, 1)],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const priced = await post(ayesha, '/api/sales/price', cart);
+    expect(priced.body.totals).toMatchObject({
+      subtotal: '343.99',
+      taxTotal: '17.20',
+      total: '361.19',
+    });
+    const sale = await post(ayesha, '/api/sales', cart);
+    expect(sale.status).toBe(201);
+    // A walk-in customer cannot leave a balance.
+    const part = await post(ayesha, `/api/invoices/${sale.body.id as string}/payments`, {
+      method: 'CARD',
+      amount: '100',
+    });
+    expect(part.body.code).toBe('WALK_IN_PAYS_IN_FULL');
+    const res = await post(ayesha, `/api/invoices/${sale.body.id as string}/payments`, {
+      method: 'CASH',
+      amount: '361.20',
+      tendered: '380',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      amount: '361.19',
+      cashRounding: '0.01',
+      change: '18.80',
+      balanceAfter: '0.00',
+    });
+    const thermal = await owner
+      .get(`/api/documents/thermal/${sale.body.id as string}.pdf`)
+      .buffer(true);
+    expect((thermal.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('6. two people confirm at the same moment → two different consecutive invoice numbers', async () => {
+    const before = await counter('INVOICE');
+    const cart = {
+      customerId: ids.daniel,
+      lines: [item(ids.cushion, 1)],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const [a, b] = await Promise.all([
+      post(ayesha, '/api/sales', cart),
+      post(owner, '/api/sales', cart),
+    ]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect([a.body.number, b.body.number].sort()).toEqual([before, before + 1]);
+  });
+
+  it('7. sold items show as Reserved in Inventory; Available goes down', async () => {
+    const res = await owner.get('/api/inventory?search=MIL-3-GRY');
+    const row = (res.body.rows as { variant: string; reserved: number; available: number }[]).find(
+      (r) => r.variant === 'Grey',
+    )!;
+    expect(row.reserved).toBeGreaterThanOrEqual(1);
+  });
+
+  it('8. the Owner sees cost, profit and the lowest allowed price; the cashier does not', async () => {
+    const res = await post(owner, '/api/sales/price', sale31(ids.sarah));
+    expect(res.body.lines[0].owner).toEqual({
+      cost: '720.00',
+      profit: '579.00',
+      marginPct: '44.6',
+      lowestAllowedPrice: '847.06',
+    });
+    expect(res.body.owner).toMatchObject({ profit: '703.10', marginPct: '43.6' });
+  });
+
+  it('refuses a sale without enough stock, and uses no invoice number for it', async () => {
+    const before = await counter('INVOICE');
+    const res = await post(ayesha, '/api/sales', {
+      customerId: ids.sarah,
+      lines: [item(ids.ariaBeige, 50)],
+      billDiscount: null,
+      deliveryCharge: '0',
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/only \d+ /);
+    expect(await counter('INVOICE')).toBe(before);
+  });
+
+  it('a pending e-Transfer is not counted until confirmed; the extra becomes store credit (§13)', async () => {
+    const sale = await post(ayesha, '/api/sales', sale31(ids.daniel));
+    const id = sale.body.id as string;
+    await post(ayesha, `/api/invoices/${id}/payments`, { method: 'CARD', amount: '500' });
+    const pending = await post(ayesha, `/api/invoices/${id}/payments`, {
+      method: 'ETRANSFER',
+      amount: '1300',
+      pending: true,
+    });
+    expect(pending.body).toMatchObject({ pending: true, balanceAfter: '1276.71' });
+    const detail = await owner.get(`/api/invoices/${id}`);
+    expect(detail.body.totals).toMatchObject({ balance: '1276.71', pending: '1300.00' });
+    // A cashier may not confirm it; the Owner may.
+    expect(
+      (await post(ayesha, `/api/payments/${pending.body.id as string}/confirm`, {})).status,
+    ).toBe(403);
+    const confirmed = await post(owner, `/api/payments/${pending.body.id as string}/confirm`, {});
+    expect(confirmed.body.balanceAfter).toBe('0.00');
+    const credit = await t.prisma.storeCreditTransaction.aggregate({
+      where: { customerId: ids.daniel },
+      _sum: { amount: true },
+    });
+    expect(credit._sum.amount?.toFixed(2)).toBe('23.29');
+  });
+
+  it('store credit pays part of the next sale; never more than the customer has', async () => {
+    const sale = await post(ayesha, '/api/sales', {
+      customerId: ids.daniel,
+      lines: [item(ids.cushion, 1)],
+      billDiscount: null,
+      deliveryCharge: '0',
+    });
+    const id = sale.body.id as string;
+    const tooMuch = await post(ayesha, `/api/invoices/${id}/payments`, {
+      method: 'STORE_CREDIT',
+      amount: '40',
+    });
+    expect(tooMuch.body.code).toBe('NOT_ENOUGH_STORE_CREDIT');
+    const ok = await post(ayesha, `/api/invoices/${id}/payments`, {
+      method: 'STORE_CREDIT',
+      amount: '23.29',
+    });
+    expect(ok.status).toBe(201);
+    const credit = await t.prisma.storeCreditTransaction.aggregate({
+      where: { customerId: ids.daniel },
+      _sum: { amount: true },
+    });
+    expect(credit._sum.amount?.toFixed(2)).toBe('0.00');
+  });
+
+  it('customers: postal code A1A 1A1, duplicate warning by phone, cashier cannot see other permissions', async () => {
+    const bad = await post(ayesha, '/api/customers', {
+      firstName: 'Nadia',
+      lastName: 'Park',
+      phone: '403 555 0188',
+      addresses: [{ line1: '1 Test St', city: 'Calgary', postalCode: '12345' }],
+    });
+    expect(bad.status).toBe(400);
+    const good = await post(ayesha, '/api/customers', {
+      firstName: 'Nadia',
+      lastName: 'Park',
+      phone: '403 555 0188',
+      addresses: [{ line1: '1 Test St', city: 'Calgary', postalCode: 't2x0a1' }],
+    });
+    expect(good.status).toBe(201);
+    const profile = await ayesha.get(`/api/customers/${good.body.id as string}`);
+    expect(profile.body.addresses[0].postalCode).toBe('T2X 0A1');
+    expect(profile.body.phone).toBe('(403) 555-0188');
+    const dup = await ayesha.get('/api/customers/duplicates?phone=%2B1%20403-555-0188');
+    expect((dup.body as { name: string }[]).map((c) => c.name)).toContain('Nadia Park');
+    const search = await ayesha.get('/api/customers?search=Nadya');
+    expect((search.body as { name: string }[]).map((c) => c.name)).toContain('Nadia Park');
+  });
+});
+
+describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', () => {
+  it('1. estimate → quotation → invoice (vector 3.3 on the estimate)', async () => {
+    const est = await post(maria, '/api/estimates', {
+      customerId: ids.sarah,
+      notes: 'Custom sectional, fabric not chosen yet',
+      lines: [
+        { description: 'Custom L-shape sectional', quantity: 1, estUnitPrice: '2450' },
+        { description: 'Delivery & assembly', quantity: 1, estUnitPrice: '312' },
+      ],
+    });
+    expect(est.status).toBe(201);
+    const e = await maria.get(`/api/estimates/${est.body.id as string}`);
+    expect(e.body.totals).toEqual({ subtotal: '2762.00', taxTotal: '138.10', total: '2900.10' });
+    const quote = await post(maria, '/api/quotations', {
+      customerId: ids.sarah,
+      lines: [item(ids.milanoGrey, 1)],
+      billDiscount: null,
+      deliveryCharge: '79',
+      estimateId: est.body.id,
+    });
+    expect(quote.status).toBe(201);
+    expect((await maria.get(`/api/estimates/${est.body.id as string}`)).body.status).toBe(
+      'CONVERTED',
+    );
+    const q = await maria.get(`/api/quotations/${quote.body.id as string}`);
+    expect(q.body.validUntil).toBe('2026-12-03'); // 7 days
+    const inv = await post(maria, `/api/quotations/${quote.body.id as string}/convert`, {
+      fulfilment: ['DELIVERY'],
+    });
+    expect(inv.status).toBe(201);
+    const invoice = await t.prisma.invoice.findUniqueOrThrow({ where: { id: inv.body.id } });
+    expect([invoice.total.toFixed(2), invoice.quotationId]).toEqual([
+      q.body.totals.total,
+      quote.body.id,
+    ]);
+    expect((await maria.get(`/api/quotations/${quote.body.id as string}`)).body.status).toBe(
+      'CONVERTED',
+    );
+    const pdf = await owner
+      .get(`/api/documents/quotation/${quote.body.id as string}.pdf`)
+      .buffer(true);
+    expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('a quotation keeps its price until it expires; then it cannot be converted', async () => {
+    const quote = await post(maria, '/api/quotations', {
+      customerId: ids.sarah,
+      lines: [item(ids.cushion, 1)],
+      billDiscount: null,
+      deliveryCharge: '0',
+      validUntil: '2026-11-27',
+    });
+    // Its valid-until date passes (moved back rather than moving the clock, which would sign us out).
+    await t.prisma.quotation.update({
+      where: { id: quote.body.id as string },
+      data: { validUntil: new Date('2026-11-20T00:00:00Z') },
+    });
+    const expired = await t.app.get(SalesService).expireQuotations();
+    expect(expired).toBeGreaterThanOrEqual(1);
+    expect((await maria.get(`/api/quotations/${quote.body.id as string}`)).body.status).toBe(
+      'EXPIRED',
+    );
+    const res = await post(maria, `/api/quotations/${quote.body.id as string}/convert`, {});
+    expect(res.body.code).toBe('QUOTATION_EXPIRED');
+  });
+
+  it('2–3. schedule a delivery with Ali R. ($60); mark it delivered collecting the balance by card', async () => {
+    const sale = await post(ayesha, '/api/sales', sale31(ids.sarah));
+    const invoiceId = sale.body.id as string;
+    await post(ayesha, `/api/invoices/${invoiceId}/payments`, { method: 'CARD', amount: '500' });
+    const comps = await t.prisma.invoiceLineComponent.findMany({ where: { line: { invoiceId } } });
+    const scheduled = await post(ayesha, `/api/invoices/${invoiceId}/deliveries`, {
+      type: 'DELIVERY',
+      date: '2026-11-28',
+      windowStart: '10:00',
+      windowEnd: '14:00',
+      deliveryPersonId: ids.ali,
+      items: comps.map((c) => ({ componentId: c.id, quantity: c.quantity })),
+    });
+    expect(scheduled.body).toMatchObject({ label: expect.stringMatching(/^DN-/) as string });
+    const d = await ayesha.get(`/api/deliveries/${scheduled.body.id as string}`);
+    expect([d.body.driverPay, d.body.deliveryPerson.name, d.body.address]).toEqual([
+      '60.00',
+      'Ali R.',
+      '45 Example Street SW, Calgary, AB T2X 0A1',
+    ]);
+    const day = await ayesha.get('/api/deliveries?from=2026-11-28&to=2026-11-28');
+    expect((day.body as { id: string }[]).map((x) => x.id)).toContain(scheduled.body.id);
+    const note = await ayesha
+      .get(`/api/documents/delivery-note/${scheduled.body.id as string}.pdf`)
+      .buffer(true);
+    expect((note.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+
+    const levels = async () =>
+      Object.fromEntries(
+        (
+          await t.prisma.stockLevel.findMany({
+            where: { skuId: { in: comps.map((c) => c.skuId) }, locationId: ids.warehouse },
+          })
+        ).map((l) => [l.skuId, l.onHand]),
+      );
+    const before = await levels();
+    const done = await post(ayesha, `/api/deliveries/${scheduled.body.id as string}/done`, {
+      items: comps.map((c) => ({ componentId: c.id, quantity: c.quantity })),
+      receivedByName: 'Sarah Thompson',
+      fromLocationId: ids.warehouse,
+      payment: { method: 'CARD', amount: '1276.71' },
+    });
+    expect(done.status).toBe(200);
+    expect(done.body.invoiceStatus).toBe('COMPLETED');
+    const invoice = await owner.get(`/api/invoices/${invoiceId}`);
+    expect(invoice.body.totals.balance).toBe('0.00');
+    const after = await levels();
+    for (const c of comps) expect(after[c.skuId]).toBe(before[c.skuId]! - c.quantity);
+    expect(
+      await t.prisma.stockReservation.count({
+        where: { componentId: { in: comps.map((c) => c.id) }, status: 'ACTIVE' },
+      }),
+    ).toBe(0);
+    const expense = await t.prisma.expense.findFirstOrThrow({
+      where: { invoiceId },
+      include: { category: true },
+    });
+    expect([expense.category.name, expense.amountTotal.toFixed(2)]).toEqual([
+      'Delivery payment',
+      '60.00',
+    ]);
+    const list = await owner.get('/api/expenses');
+    expect(list.body.rows[0]).toMatchObject({
+      category: 'Delivery payment',
+      amount: '60.00',
+      invoice: { id: invoiceId },
+    });
+  });
+
+  it('4. cancel an undelivered order → PIN, credit note, stock back to Available, advance as store credit', async () => {
+    const sale = await post(ayesha, '/api/sales', sale31(ids.sarah));
+    const invoiceId = sale.body.id as string;
+    await post(ayesha, `/api/invoices/${invoiceId}/payments`, { method: 'CARD', amount: '500' });
+    const reservedBefore = await t.prisma.stockReservation.count({
+      where: { component: { line: { invoiceId } }, status: 'ACTIVE' },
+    });
+    expect(reservedBefore).toBe(2);
+    // A cashier has no "Returns" permission.
+    expect(
+      (await post(ayesha, `/api/invoices/${invoiceId}/cancel`, { reason: 'Other' })).status,
+    ).toBe(403);
+    const noPin = await post(owner, `/api/invoices/${invoiceId}/cancel`, {
+      reason: 'Customer changed mind',
+    });
+    expect(noPin.body.code).toBe('PIN_REQUIRED');
+    const expectedCn = await counter('CREDIT_NOTE');
+    const res = await post(owner, `/api/invoices/${invoiceId}/cancel`, {
+      reason: 'Customer changed mind',
+      advance: 'STORE_CREDIT',
+      approverId: ids.mariaId,
+      pin: '2468',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ creditNote: `CN-${expectedCn}`, total: '1776.71' });
+    const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+    expect([inv.status, inv.amountPaid.toFixed(2), inv.amountCredited.toFixed(2)]).toEqual([
+      'CANCELLED',
+      '0.00',
+      '1776.71',
+    ]);
+    expect(
+      await t.prisma.stockReservation.count({
+        where: { component: { line: { invoiceId } }, status: 'ACTIVE' },
+      }),
+    ).toBe(0);
+    const cn = await t.prisma.creditNote.findFirstOrThrow({ where: { invoiceId } });
+    expect([cn.subtotal.toFixed(2), cn.taxTotal.toFixed(2)]).toEqual(['1692.10', '84.61']);
+    const credit = await t.prisma.storeCreditTransaction.findFirstOrThrow({
+      where: { sourceId: cn.id },
+    });
+    expect(credit.amount.toFixed(2)).toBe('500.00');
+  });
+
+  it('5. email is queued (offline or not set up) and sent when it can be', async () => {
+    const sale = await post(ayesha, '/api/sales', {
+      customerId: ids.sarah,
+      lines: [item(ids.cushion, 1)],
+      billDiscount: null,
+      deliveryCharge: '0',
+    });
+    const queued = await post(ayesha, '/api/email', {
+      kind: 'invoice',
+      id: sale.body.id,
+      to: 'sarah.t@example.com',
+    });
+    expect(queued.body.status).toBe('QUEUED');
+    const service = t.app.get(EmailService);
+    await service.sendQueued(); // no SMTP settings: stays queued with a reason
+    let status = await ayesha.get(`/api/email/${sale.body.id as string}`);
+    expect(status.body[0]).toMatchObject({
+      status: 'QUEUED',
+      problem: expect.stringMatching(/not set up/) as string,
+    });
+    service.testTransport = nodemailer.createTransport({ jsonTransport: true });
+    try {
+      await service.sendQueued();
+    } finally {
+      service.testTransport = null;
+    }
+    status = await ayesha.get(`/api/email/${sale.body.id as string}`);
+    expect(status.body[0].status).toBe('SENT');
+  });
+});

@@ -186,6 +186,51 @@ stopped database does.
 - **Logo**: the client's logo is in the demo data — the SVG on the sign-in screen, the menu and
   Business settings; the PNG ("Logo for printing") on printed pages.
 
+## Selling (Phase 05)
+
+- **POS (New Sale)** (permission "Sell, make estimates and quotations, take payments"): product grid with
+  search and category tabs; tap a set to remove pieces (price by the product's rule); quantities;
+  discounts per line or for the whole bill (% or $). Above a person's own limit, or below the minimum
+  profit, a Manager/Owner enters their PIN on this computer. Delivery charge, delivery or pickup per
+  line. Totals: Items → Discount → Delivery → Subtotal → GST → Total — all worked out on the server
+  with the tested money rules, so the screen and the invoice always agree.
+- **Owner view**: cost, profit and the lowest allowed price on every line, profit on the sale, and a
+  **Hide profit** button for when the customer is looking.
+- **Confirm sale** is one step: the next invoice number, the prices/tax/costs/set shares are saved
+  on the invoice, the stock is reserved (Available goes down), the Activity log is written. Not
+  enough stock → nothing is saved and no number is used.
+- **Payments**: Card, e-Transfer (can be "pending" until confirmed — permission "Confirm that an
+  e-Transfer arrived"), Cash (rounded to 5¢ only when cash pays the rest; change shown) and Store
+  credit; advance, partial or full; receipt numbers R-312, R-313 …; money paid above the balance by
+  card or e-Transfer becomes store credit. A walk-in customer pays the whole amount.
+- **Printed documents** (PDF, US Letter, with the printing logo): invoice (sets as one line with
+  their pieces under it), payment receipt, and an 80 mm receipt for an optional receipt printer.
+- **Sales & Invoices**: one list of invoices, quotations and estimates with filters (waiting for
+  delivery, balance due …) and the invoice page with items, payments, deliveries and history.
+- **Customers**: search (name, phone, email, close spellings), add from the sale screen, "already
+  exists" warning on the same phone or email, Canadian postal codes (A1A 1A1), balance, store credit
+  and history.
+
+## Estimates, quotations, deliveries, email (Phase 06)
+
+- **Estimate** (E-17 …): an approximate price ("not a fixed price"), from the sale screen or written
+  by hand. **Quotation** (Q-41 …): a fixed price valid for 7 days (you can change the date), with a
+  signature line; Mark as sent / accepted / rejected; expired quotations are closed every night.
+  Estimate → quotation → invoice; converting a quotation re-checks the stock at the quoted prices.
+- **Deliveries**: schedule per invoice (date, time window, address, items, delivered by, driver pay),
+  the day view with drivers, delivery notes (no prices). **Mark delivered** does everything at once:
+  stock leaves the chosen location, the reservation ends, the balance collected becomes a payment, and
+  the driver pay becomes a "Delivery payment" expense linked to the invoice (Expenses page).
+  Customer pickups use the same steps.
+- **Cancel order** (permission "Returns…", Manager/Owner PIN, reason): before anything is delivered;
+  a credit note cancels the invoice, the reserved stock goes back to Available, and the advance is
+  refunded or kept as the customer's store credit. Nothing is deleted.
+- **Email** (optional): set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` in `.env` (see
+  `.env.example`). Emails wait in a queue and go out by themselves when the internet works; without
+  the settings they stay "Queued — email is not set up". Never blocks a sale.
+- **Address suggestions** (optional): `ADDRESS_SUGGEST_URL` (a Photon-type service). Without it, or
+  without internet, addresses are simply typed.
+
 ## Sample data
 
 - **Base** (every installation): roles and permissions, GST 5% from 2026-01-01, tax categories,
@@ -200,7 +245,8 @@ stopped database does.
   Oslo, Aria, Nordic, Luna — 21 SKUs with Showroom/Warehouse stock; 2 damaged items waiting for a
   decision). The Gold Pedestal Side Table is **not** in the demo data: you add it yourself in the
   Phase 04 test. Customers Sarah Thompson, Priya Sharma, Daniel
-  Okafor, Mark Lee and Walk-in customer. Document numbers start at invoice **184**, E-17, Q-41,
+  Okafor, Mark Lee and Walk-in customer (Sarah and Daniel have an address). An Accent Cushion Set
+  ($45.99) for the cash-sale test. Document numbers start at invoice **184**, E-17, Q-41,
   CN-12, R-312, DN-71, PO-31.
 
 To look at the data: `pnpm --filter api prisma studio`, then open the address it prints

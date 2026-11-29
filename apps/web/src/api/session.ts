@@ -10,6 +10,7 @@ export type PermissionCode =
   | 'DISCOUNT_WITHIN_LIMIT'
   | 'APPROVE_DISCOUNT'
   | 'RETURNS'
+  | 'PAYMENT_CONFIRM'
   | 'SEE_COST_PROFIT'
   | 'EXPENSE_ADD'
   | 'DELIVERY_MANAGE'

@@ -126,6 +126,12 @@ export async function seedDemo(
       for (const supplier of DEMO_SUPPLIERS) {
         await tx.supplier.upsert({ where: { name: supplier.name }, update: {}, create: supplier });
       }
+      // Demo-only category for the cushion set of the 80 mm receipt mock-up.
+      await tx.category.upsert({
+        where: { name: 'Accessories' },
+        update: {},
+        create: { name: 'Accessories' },
+      });
       for (const product of DEMO_PRODUCTS) await seedProduct(tx, product, ownerId);
 
       for (const c of DEMO_CUSTOMERS) {
@@ -140,7 +146,9 @@ export async function seedDemo(
             phone: c.phone,
             type: c.type,
             creditLimit: 'creditLimit' in c ? c.creditLimit : null,
+            email: 'email' in c ? c.email : null,
             ...('since' in c ? { createdAt: new Date(`${c.since}T16:00:00Z`) } : {}),
+            ...('address' in c ? { addresses: { create: { ...c.address, isDefault: true } } } : {}),
           },
         });
       }

@@ -79,3 +79,17 @@ export async function recreateDatabase(url: string, suffix: ThrowAwaySuffix): Pr
     await db.end();
   }
 }
+
+/**
+ * A test file that writes a lot of money documents (sales, payments …) gets a database of its own,
+ * e.g. hcf_pos_sales_test, so the invoices it leaves behind never change what other files count.
+ * Recreated and migrated each time; DATABASE_URL points to it until the file ends.
+ */
+export async function useOwnTestDatabase(tag: string): Promise<string> {
+  if (!/^[a-z]+$/.test(tag)) throw new Error('Use a short lower-case tag.');
+  const url = new URL(testDatabaseUrl());
+  url.pathname = url.pathname.replace(/_test$/, `_${tag}_test`);
+  await recreateDatabase(url.toString(), '_test');
+  process.env.DATABASE_URL = url.toString();
+  return url.toString();
+}
