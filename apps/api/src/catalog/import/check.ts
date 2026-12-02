@@ -6,11 +6,12 @@
  *    its rows are good, so a set never arrives with a piece missing.
  */
 import {
-  formatDimensions,
   money,
   normalizeSkuCode,
-  parseDimensions,
+  pieceDetail,
+  pieceDetailProblem,
   restockLevelProblem,
+  type PieceSizing,
   SKU_CODE_PATTERN,
 } from '@hcf/core';
 import {
@@ -28,7 +29,14 @@ import {
 } from './template.js';
 
 export interface ImportContext {
-  categories: { id: string; name: string; isActive: boolean; attributes: AttributeDefinition[] }[];
+  categories: {
+    id: string;
+    name: string;
+    isActive: boolean;
+    usesDimensions: boolean;
+    sizeOptions: string[];
+    attributes: AttributeDefinition[];
+  }[];
   suppliers: { id: string; name: string }[];
   products: {
     id: string;
@@ -129,11 +137,13 @@ function quantityCell(text: string, label: string, min = 0): { value: number; pr
   return { value };
 }
 
-/** "88x35x31" → "88 × 35 × 31 in"; empty or unreadable (flagged above) → null. */
-function dimensionsOf(text: string): string | null {
-  const d = text ? parseDimensions(text) : null;
-  return d ? formatDimensions(d) : null;
+/** "88x35x31" → "88 × 35 × 31 in", "queen" → "Queen"; empty or unreadable (flagged above) → null. */
+function dimensionsOf(text: string, sizing: PieceSizing): string | null {
+  return pieceDetail(text, sizing) ?? null;
 }
+
+const sizingOf = (c: PieceSizing | null | undefined): PieceSizing =>
+  c ?? { usesDimensions: true, sizeOptions: [] };
 
 function yesNo(text: string): boolean | null {
   const t = lower(text);
@@ -277,11 +287,13 @@ export function checkImport(
       if (earlier !== undefined) flag(r.row, `SKU ${code} is also used on row ${earlier}`);
       else fileCodes.set(code, r.row);
     }
-    if (r.get('dimensions') && !parseDimensions(r.get('dimensions')))
-      flag(
-        r.row,
-        `Dimensions "${r.get('dimensions')}" must be width × depth × height in inches, e.g. 88 × 35 × 31`,
-      );
+    {
+      // W × D × H, or the category's size (Beds).
+      const cat = ctx.categories.find((c) => lower(c.name) === lower(r.get('category')));
+      const sizing = sizingOf(cat);
+      if (r.get('dimensions') && pieceDetail(r.get('dimensions'), sizing) === undefined)
+        flag(r.row, pieceDetailProblem(r.get('dimensions'), sizing));
+    }
     if (r.get('colour').length > 80) flag(r.row, 'Colour / finish is longer than 80 characters');
     if (r.get('piece').length > 80) flag(r.row, 'Piece is longer than 80 characters');
   }
@@ -368,7 +380,7 @@ export function checkImport(
         if (!pieceName) continue;
         const qty = quantityCell(r.get('qtyInSet'), 'Qty in set', 1).value;
         const sep = yesNo(r.get('sellSeparately')) ?? true;
-        const dims = dimensionsOf(r.get('dimensions'));
+        const dims = dimensionsOf(r.get('dimensions'), sizingOf(category));
         const known = pieces.find((p) => lower(p.name) === lower(pieceName));
         if (!known)
           pieces.push({ name: pieceName, dimensions: dims, sellSeparately: sep, qtyInSet: qty });
@@ -383,7 +395,7 @@ export function checkImport(
     } else {
       pieces.push({
         name,
-        dimensions: dimensionsOf(first.get('dimensions')),
+        dimensions: dimensionsOf(first.get('dimensions'), sizingOf(category)),
         sellSeparately: true,
         qtyInSet: 1,
       });

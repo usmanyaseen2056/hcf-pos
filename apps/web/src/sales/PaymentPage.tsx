@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
 import { LoadState } from '../settings/common';
 import { SALE_LISTS, openPdf, useCustomer, useInvoice } from './api';
+import { amountText } from '../numbers';
 
 type Method = 'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT';
 type Mode = 'FULL' | 'ADVANCE' | 'CUSTOM';
@@ -201,7 +202,7 @@ function PaymentForm({
               className="input"
               inputMode="decimal"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => setAmount(amountText(e.target.value))}
             />
           </div>
         )}
@@ -213,7 +214,7 @@ function PaymentForm({
               className="input"
               inputMode="decimal"
               value={tendered}
-              onChange={(e) => setTendered(e.target.value)}
+              onChange={(e) => setTendered(amountText(e.target.value))}
             />
             {change && !change.isNegative() && (
               <span className="strong" data-testid="pay-change">

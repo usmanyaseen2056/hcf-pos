@@ -11,7 +11,7 @@ import {
   titleCase,
 } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
 import type { Me } from '../api/session';
@@ -26,6 +26,8 @@ interface Piece {
   width: string;
   depth: string;
   height: string;
+  /** Categories that use sizes (Beds): the size instead of W × D × H ("" = not given). */
+  size: string;
   sellSeparately: boolean;
   /** Sets: the same for every colour of this piece. */
   price: string;
@@ -128,7 +130,7 @@ const emptySku = (price = '', cost = ''): Sku => ({
   price,
   cost,
   lowStockLevel: '1',
-  restockLevel: '',
+  restockLevel: '3',
   isActive: true,
   openingShowroom: '0',
   openingWarehouse: '0',
@@ -138,6 +140,10 @@ const percent = (part: { toString(): string }, whole: { toString(): string }) =>
   money(part.toString()).dividedBy(money(whole.toString())).times(100).toFixed(1);
 const isAmount = (v: string) => /^\d{1,8}(\.\d{1,2})?$/.test(v.trim());
 const whole = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : 0);
+/** Whole numbers as typed, without leading zeros ("08" → "8"). */
+const int = (v: string) => v.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+/** Amounts as typed, without leading zeros ("0249.50" → "249.50", "0.5" stays). */
+const amt = (v: string) => v.replace(/[^\d.]/g, '').replace(/^0+(?=\d)/, '');
 
 let nextKey = 0;
 const newKey = (prefix: string) => `${prefix}${(nextKey += 1)}`;
@@ -163,6 +169,7 @@ function blankForm(sellAs: 'SINGLE' | 'SET'): FormState {
           width: '',
           depth: '',
           height: '',
+          size: '',
           sellSeparately: true,
           price: '',
           cost: '',
@@ -193,6 +200,7 @@ function blankForm(sellAs: 'SINGLE' | 'SET'): FormState {
         width: '',
         depth: '',
         height: '',
+        size: '',
         sellSeparately: true,
         price: '',
         cost: '',
@@ -203,6 +211,7 @@ function blankForm(sellAs: 'SINGLE' | 'SET'): FormState {
         width: '',
         depth: '',
         height: '',
+        size: '',
         sellSeparately: true,
         price: '',
         cost: '',
@@ -256,9 +265,9 @@ function fromDetail(d: ProductDetail): FormState {
         id: p.id,
         key: d.sellAs === 'SINGLE' ? MAIN : p.key,
         name: p.name,
-        ...(p.dimensions
-          ? (parseDimensions(p.dimensions) ?? { width: '', depth: '', height: '' })
-          : { width: '', depth: '', height: '' }),
+        ...(parseDimensions(p.dimensions ?? '') ?? { width: '', depth: '', height: '' }),
+        // Not W × D × H: the size of a category that uses sizes (Beds).
+        size: p.dimensions && !parseDimensions(p.dimensions) ? p.dimensions : '',
         sellSeparately: p.sellSeparately,
         price: first?.price ?? '',
         cost: first?.cost ?? '',
@@ -326,9 +335,33 @@ function ProductForm({
   const seeCost = me.permissions.includes('SEE_COST_PROFIT');
   const [f, setF] = useState<FormState>(initial);
   // A message about the form as it was: it disappears as soon as anything is changed.
-  const [problem, setProblem] = useState<{ message: string; form: FormState } | null>(null);
+  const [problem, setProblem] = useState<{
+    message: string;
+    form: FormState;
+    /** The field the message is about: red border, message under it, scrolled into view. */
+    field?: string;
+  } | null>(null);
   const error = problem && problem.form === f ? problem.message : null;
-  const setError = (message: string | null) => setProblem(message ? { message, form: f } : null);
+  const badField = problem && problem.form === f ? problem.field : undefined;
+  const setError = (message: string | null, field?: string) =>
+    setProblem(message ? { message, form: f, ...(field ? { field } : {}) } : null);
+  /** Props for a field that can be named in an error. */
+  const at = (key: string) => ({
+    'data-field': key,
+    ...(badField === key ? { 'aria-invalid': true as const } : {}),
+  });
+  const fieldError = (key: string) =>
+    badField === key ? (
+      <span className="field__error small block" role="alert">
+        {error}
+      </span>
+    ) : null;
+  useEffect(() => {
+    if (!problem?.field) return;
+    const el = document.querySelector<HTMLElement>(`[data-field="${CSS.escape(problem.field)}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el?.focus({ preventScroll: true });
+  }, [problem]);
   const [saving, setSaving] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
   const categories = useCategories();
@@ -384,6 +417,7 @@ function ProductForm({
             width: '',
             depth: '',
             height: '',
+            size: '',
             sellSeparately: true,
             price: '',
             cost: '',
@@ -513,7 +547,10 @@ function ProductForm({
         quantity: whole(size.qty[p.key] ?? '0'),
       }));
     if (!parts.length || !isAmount(size.price)) return null;
-    return setSummary({ setPrice: size.price, pieces: parts });
+    const missingPrices = f.pieces
+      .filter((p) => whole(size.qty[p.key] ?? '0') > 0)
+      .some((p) => !isAmount(p.price) || money(p.price).isZero());
+    return { ...setSummary({ setPrice: size.price, pieces: parts }), missingPrices };
   };
   const singleProfit =
     !isSet && isAmount(topPrice) && isAmount(topCost) && money(topPrice).greaterThan(0)
@@ -529,9 +566,11 @@ function ProductForm({
       key: p.id ?? p.key,
       name: isSet ? p.name.trim() : f.name.trim() || 'Item',
       dimensions:
-        isInches(p.width) && isInches(p.depth) && isInches(p.height)
-          ? formatDimensions({ width: p.width, depth: p.depth, height: p.height })
-          : null,
+        category && !category.usesDimensions
+          ? p.size.trim() || null
+          : isInches(p.width) && isInches(p.depth) && isInches(p.height)
+            ? formatDimensions({ width: p.width, depth: p.depth, height: p.height })
+            : null,
       sellSeparately: p.sellSeparately,
     }));
     const pieceKeyOf = (p: Piece) => p.id ?? p.key;
@@ -598,34 +637,70 @@ function ProductForm({
 
   async function save() {
     setError(null);
-    if (!payload.name) return setError('Write the product name.');
-    if (!payload.categoryId) return setError('Choose a category.');
-    const unnamed = payload.variants.findIndex((v) => !v.name);
-    if (unnamed >= 0)
-      return setError(
-        `${isSet ? 'Colour' : 'Finish'} ${unnamed + 1} has no name: type one, or remove the row.`,
-      );
-    if (duplicateFinishes.size)
-      return setError(
-        `“${titleCase([...duplicateFinishes][0]!)}” is there twice: each ${isSet ? 'colour' : 'finish'} once.`,
-      );
-    if (duplicateCodes.size)
-      return setError(`SKU ${[...duplicateCodes][0]!} is used twice in this form.`);
+    if (!payload.categoryId) return setError('Choose a category.', 'category');
+    if (!payload.name) return setError('Write the product name.', 'name');
     const missing = (category?.attributes ?? []).find(
       (a) => a.isRequired && !(f.attributes[a.name] ?? '').trim(),
     );
-    if (missing) return setError(`${missing.name} is required for ${category!.name}.`);
-    const halfSized = activePieces.find((p) => {
-      const given = [p.width, p.depth, p.height].filter((x) => x.trim() !== '');
-      return given.length > 0 && !(given.length === 3 && given.every(isInches));
-    });
-    if (halfSized)
+    if (missing)
+      return setError(`${missing.name} is required for ${category!.name}.`, `attr-${missing.name}`);
+    if (isSet) {
+      const unnamedPiece = activePieces.find((p) => !p.name.trim());
+      if (unnamedPiece)
+        return setError('Every piece needs a name.', `piece-name-${unnamedPiece.key}`);
+    }
+    if (!category || category.usesDimensions) {
+      const halfSized = activePieces.find((p) => {
+        const given = [p.width, p.depth, p.height].filter((x) => x.trim() !== '');
+        return given.length > 0 && !(given.length === 3 && given.every(isInches));
+      });
+      if (halfSized)
+        return setError(
+          'Fill in width, depth and height in inches (e.g. 88, 35, 31), or leave all three empty.',
+          `dims-${halfSized.key}`,
+        );
+    }
+    if (isSet) {
+      const noPrice = activePieces.find((p) => !isAmount(p.price));
+      if (noPrice)
+        return setError(
+          'Every selling price must be an amount like 249.00.',
+          `piece-price-${noPrice.key}`,
+        );
+      const noSetPrice = f.setSizes.find((size) => size.isActive && !isAmount(size.price));
+      if (noSetPrice)
+        return setError('Write the set price, like 3599.99.', `size-price-${noSetPrice.key}`);
+    }
+    const unnamed = f.variants.find((v) => !v.name.trim());
+    if (unnamed)
       return setError(
-        `Dimensions${isSet ? ` of ${halfSized.name || 'a piece'}` : ''}: fill in width, depth and height in inches (e.g. 88, 35, 31), or leave all three empty.`,
+        `This ${isSet ? 'colour' : 'finish'} has no name: type one, or remove the row.`,
+        `finish-${unnamed.key}`,
       );
-    if (isSet && payload.pieces.some((p) => !p.name)) return setError('Every piece needs a name.');
-    if (payload.skus.some((s) => !isAmount(s.price)))
-      return setError('Every selling price must be an amount like 249.00.');
+    if (duplicateFinishes.size) {
+      const twin = f.variants.filter((v) =>
+        duplicateFinishes.has(titleCase(v.name).toLowerCase()),
+      )[1];
+      return setError(
+        `“${titleCase([...duplicateFinishes][0]!)}” is there twice: each ${isSet ? 'colour' : 'finish'} once.`,
+        twin ? `finish-${twin.key}` : undefined,
+      );
+    }
+    if (duplicateCodes.size) {
+      const [k] = [...codes].filter(([, c]) => duplicateCodes.has(c))[1] ?? [];
+      return setError(
+        `SKU ${[...duplicateCodes][0]!} is used twice in this form.`,
+        k ? `sku-${k}` : undefined,
+      );
+    }
+    if (!isSet) {
+      const v = f.variants.find((x) => !isAmount(f.skus[skuKey(x.key, MAIN)]?.price ?? ''));
+      if (v)
+        return setError(
+          'Every selling price must be an amount like 249.00.',
+          `price-${skuKey(v.key, MAIN)}`,
+        );
+    }
     setSaving(true);
     try {
       const saved = await api<{ id: string }>(id ? `/products/${id}` : '/products', {
@@ -671,19 +746,11 @@ function ProductForm({
         <h2 className="card__title">Product details</h2>
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="p-name">Product name</label>
-            <input
-              id="p-name"
-              className="input"
-              value={f.name}
-              onChange={(e) => update({ name: e.target.value })}
-            />
-          </div>
-          <div className="field">
             <label htmlFor="p-category">Category</label>
             <select
               id="p-category"
               className="input"
+              {...at('category')}
               value={f.categoryId}
               onChange={(e) => update({ categoryId: e.target.value })}
             >
@@ -696,6 +763,21 @@ function ProductForm({
                   </option>
                 ))}
             </select>
+            {fieldError('category')}
+            {!f.categoryId && (
+              <span className="muted small">Choose it first: it decides the fields below.</span>
+            )}
+          </div>
+          <div className="field">
+            <label htmlFor="p-name">Product name</label>
+            <input
+              id="p-name"
+              className="input"
+              {...at('name')}
+              value={f.name}
+              onChange={(e) => update({ name: e.target.value })}
+            />
+            {fieldError('name')}
           </div>
           <div className="field">
             <label htmlFor="p-supplier">Supplier</label>
@@ -773,8 +855,8 @@ function ProductForm({
                     inputMode="decimal"
                     value={topCost}
                     onChange={(e) => {
-                      setTopCost(e.target.value);
-                      fillDefaults({ cost: e.target.value });
+                      setTopCost(amt(e.target.value));
+                      fillDefaults({ cost: amt(e.target.value) });
                     }}
                   />
                 </div>
@@ -789,18 +871,18 @@ function ProductForm({
                   inputMode="decimal"
                   value={topPrice}
                   onChange={(e) => {
-                    setTopPrice(e.target.value);
-                    fillDefaults({ price: e.target.value });
+                    setTopPrice(amt(e.target.value));
+                    fillDefaults({ price: amt(e.target.value) });
                   }}
                 />
               </div>
-              <div className="field">
-                <span className="label">Dimensions (inches)</span>
-                <DimensionInputs
-                  label=""
+              <div className="field form-grid__full" {...at(`dims-${f.pieces[0]!.key}`)}>
+                <PieceSizeFields
                   piece={f.pieces[0]!}
+                  category={category}
                   onChange={(patch) => updatePiece(f.pieces[0]!.key, patch)}
                 />
+                {fieldError(`dims-${f.pieces[0]!.key}`)}
               </div>
               {seeCost && singleProfit && (
                 <p className="muted" data-testid="profit">
@@ -832,6 +914,7 @@ function ProductForm({
                   <select
                     id={`attr-${a.id}`}
                     className="input"
+                    {...at(`attr-${a.name}`)}
                     value={f.attributes[a.name] ?? ''}
                     onChange={(e) =>
                       update({ attributes: { ...f.attributes, [a.name]: e.target.value } })
@@ -846,13 +929,20 @@ function ProductForm({
                   <input
                     id={`attr-${a.id}`}
                     className="input"
+                    {...at(`attr-${a.name}`)}
                     inputMode={a.type === 'NUMBER' ? 'decimal' : undefined}
                     value={f.attributes[a.name] ?? ''}
                     onChange={(e) =>
-                      update({ attributes: { ...f.attributes, [a.name]: e.target.value } })
+                      update({
+                        attributes: {
+                          ...f.attributes,
+                          [a.name]: a.type === 'NUMBER' ? amt(e.target.value) : e.target.value,
+                        },
+                      })
                     }
                   />
                 )}
+                {fieldError(`attr-${a.name}`)}
               </div>
             ))}
           </div>
@@ -870,10 +960,10 @@ function ProductForm({
               <thead>
                 <tr>
                   <th>Piece</th>
-                  <th>W × D × H (in)</th>
-                  <th>Sell separately</th>
+                  <th className="num">Qty in set</th>
                   {seeCost && <th className="num">Purchase cost</th>}
                   <th className="num">Individual price</th>
+                  <th>Sell separately</th>
                   <th />
                 </tr>
               </thead>
@@ -884,23 +974,38 @@ function ProductForm({
                       <input
                         aria-label={`Piece ${i + 1} name`}
                         className="input"
+                        {...at(`piece-name-${p.key}`)}
                         value={p.name}
                         onChange={(e) => updatePiece(p.key, { name: e.target.value })}
                       />
+                      {fieldError(`piece-name-${p.key}`)}
+                      <div className="piece-details" {...at(`dims-${p.key}`)}>
+                        <span className="muted small">Details:</span>
+                        <PieceSizeFields
+                          compact
+                          label={`Piece ${i + 1} `}
+                          piece={p}
+                          category={category}
+                          onChange={(patch) => updatePiece(p.key, patch)}
+                        />
+                      </div>
+                      {fieldError(`dims-${p.key}`)}
                     </td>
-                    <td>
-                      <DimensionInputs
-                        label={`Piece ${i + 1} `}
-                        piece={p}
-                        onChange={(patch) => updatePiece(p.key, patch)}
-                      />
-                    </td>
-                    <td>
+                    <td className="num">
                       <input
-                        type="checkbox"
-                        aria-label={`Sell piece ${i + 1} separately`}
-                        checked={p.sellSeparately}
-                        onChange={(e) => updatePiece(p.key, { sellSeparately: e.target.checked })}
+                        aria-label={`Piece ${i + 1} qty in set`}
+                        className="input qty-input"
+                        inputMode="numeric"
+                        value={f.setSizes[0]?.qty[p.key] ?? '1'}
+                        onChange={(e) =>
+                          update({
+                            setSizes: f.setSizes.map((size, k) =>
+                              k === 0
+                                ? { ...size, qty: { ...size.qty, [p.key]: int(e.target.value) } }
+                                : size,
+                            ),
+                          })
+                        }
                       />
                     </td>
                     {seeCost && (
@@ -910,7 +1015,7 @@ function ProductForm({
                           className="input"
                           inputMode="decimal"
                           value={p.cost}
-                          onChange={(e) => updatePiece(p.key, { cost: e.target.value })}
+                          onChange={(e) => updatePiece(p.key, { cost: amt(e.target.value) })}
                         />
                       </td>
                     )}
@@ -919,9 +1024,23 @@ function ProductForm({
                         aria-label={`Piece ${i + 1} individual price`}
                         className="input"
                         inputMode="decimal"
+                        {...at(`piece-price-${p.key}`)}
                         value={p.price}
-                        onChange={(e) => updatePiece(p.key, { price: e.target.value })}
+                        onChange={(e) => updatePiece(p.key, { price: amt(e.target.value) })}
                       />
+                      {fieldError(`piece-price-${p.key}`)}
+                    </td>
+                    <td>
+                      <label className="switch">
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-label={`Sell piece ${i + 1} separately`}
+                          checked={p.sellSeparately}
+                          onChange={(e) => updatePiece(p.key, { sellSeparately: e.target.checked })}
+                        />
+                        <span className="switch__track" aria-hidden="true" />
+                      </label>
                     </td>
                     <td>
                       {!p.id && f.pieces.length > 1 && (
@@ -936,13 +1055,13 @@ function ProductForm({
                     </td>
                   </tr>
                 ))}
-                <tr>
-                  <td colSpan={3} className="strong">
+                <tr className="total-row">
+                  <td colSpan={2} className="strong">
                     Total ({f.setSizes[0]?.name || 'first set size'})
                   </td>
                   {seeCost && <td className="num strong">{formatMoney(pieceTotal('cost'))}</td>}
                   <td className="num strong">{formatMoney(pieceTotal('price'))}</td>
-                  <td />
+                  <td colSpan={2} />
                 </tr>
               </tbody>
             </table>
@@ -1004,7 +1123,9 @@ function ProductForm({
                             min={0}
                             step={1}
                             value={size.qty[p.key] ?? '1'}
-                            onChange={(e) => set({ qty: { ...size.qty, [p.key]: e.target.value } })}
+                            onChange={(e) =>
+                              set({ qty: { ...size.qty, [p.key]: int(e.target.value) } })
+                            }
                           />
                         </td>
                       ))}
@@ -1013,9 +1134,11 @@ function ProductForm({
                           aria-label={`Set size ${i + 1} price`}
                           className="input"
                           inputMode="decimal"
+                          {...at(`size-price-${size.key}`)}
                           value={size.price}
-                          onChange={(e) => set({ price: e.target.value })}
+                          onChange={(e) => set({ price: amt(e.target.value) })}
                         />
+                        {fieldError(`size-price-${size.key}`)}
                       </td>
                       <td className="small">
                         {fig && (
@@ -1030,11 +1153,23 @@ function ProductForm({
                                 <br />
                               </span>
                             )}
-                            Customer saves {formatMoney(fig.savings)}
-                            {fig.individualTotal.greaterThan(0)
-                              ? ` (${percent(fig.savings, fig.individualTotal)}%)`
-                              : ''}{' '}
-                            vs individual prices
+                            {fig.missingPrices ? (
+                              <span className="muted">
+                                Enter individual prices to see the saving
+                              </span>
+                            ) : fig.savings.isNegative() ? (
+                              <span className="field__error" role="status">
+                                Set price is higher than buying pieces separately
+                              </span>
+                            ) : (
+                              <>
+                                Customer saves {formatMoney(fig.savings)}
+                                {fig.individualTotal.greaterThan(0)
+                                  ? ` (${percent(fig.savings, fig.individualTotal)}%)`
+                                  : ''}{' '}
+                                vs individual prices
+                              </>
+                            )}
                           </>
                         )}
                       </td>
@@ -1131,8 +1266,6 @@ function ProductForm({
                 {!isSet && <th className="num">Price</th>}
                 <th className="num">Showroom</th>
                 <th className="num">Warehouse</th>
-                <th className="num">Low-stock alert</th>
-                <th className="num">Re-stock to</th>
                 {isSet && <th className="num">Sets available</th>}
                 <th />
               </tr>
@@ -1174,9 +1307,12 @@ function ProductForm({
                             <input
                               aria-label={`${isSet ? 'Colour' : 'Finish'} ${vi + 1}`}
                               className="input"
+                              {...at(`finish-${v.key}`)}
                               value={v.name}
                               aria-invalid={
-                                duplicateFinishes.has(titleCase(v.name).toLowerCase()) || undefined
+                                duplicateFinishes.has(titleCase(v.name).toLowerCase()) ||
+                                badField === `finish-${v.key}` ||
+                                undefined
                               }
                               onChange={(e) =>
                                 update({
@@ -1193,9 +1329,13 @@ function ProductForm({
                                 })
                               }
                             />
-                            {duplicateFinishes.has(titleCase(v.name).toLowerCase()) && (
-                              <span className="field__error small block">Already in the list</span>
-                            )}
+                            {duplicateFinishes.has(titleCase(v.name).toLowerCase()) &&
+                              badField !== `finish-${v.key}` && (
+                                <span className="field__error small block">
+                                  Already in the list
+                                </span>
+                              )}
+                            {fieldError(`finish-${v.key}`)}
                             <label className="checkbox small">
                               <input
                                 type="checkbox"
@@ -1227,11 +1367,14 @@ function ProductForm({
                         <input
                           aria-label={`SKU ${label}`}
                           className="input sku-input"
+                          {...at(`sku-${skuKey(v.key, p.key)}`)}
                           placeholder="Auto"
                           value={codes.get(skuKey(v.key, p.key)) ?? ''}
                           readOnly={!!s.id}
                           aria-invalid={
-                            duplicateCodes.has(codes.get(skuKey(v.key, p.key)) ?? '') || undefined
+                            duplicateCodes.has(codes.get(skuKey(v.key, p.key)) ?? '') ||
+                            badField === `sku-${skuKey(v.key, p.key)}` ||
+                            undefined
                           }
                           onChange={(e) =>
                             setSku(v.key, p.key, {
@@ -1252,7 +1395,7 @@ function ProductForm({
                             inputMode="decimal"
                             value={s.cost}
                             onChange={(e) =>
-                              setSku(v.key, p.key, { cost: e.target.value, costTouched: true })
+                              setSku(v.key, p.key, { cost: amt(e.target.value), costTouched: true })
                             }
                           />
                         </td>
@@ -1263,11 +1406,16 @@ function ProductForm({
                             aria-label={`Price ${label}`}
                             className="input"
                             inputMode="decimal"
+                            {...at(`price-${skuKey(v.key, p.key)}`)}
                             value={s.price}
                             onChange={(e) =>
-                              setSku(v.key, p.key, { price: e.target.value, priceTouched: true })
+                              setSku(v.key, p.key, {
+                                price: amt(e.target.value),
+                                priceTouched: true,
+                              })
                             }
                           />
+                          {fieldError(`price-${skuKey(v.key, p.key)}`)}
                         </td>
                       )}
                       {s.id && s.stock ? (
@@ -1284,7 +1432,7 @@ function ProductForm({
                               inputMode="numeric"
                               value={s.openingShowroom}
                               onChange={(e) =>
-                                setSku(v.key, p.key, { openingShowroom: e.target.value })
+                                setSku(v.key, p.key, { openingShowroom: int(e.target.value) })
                               }
                             />
                           </td>
@@ -1295,45 +1443,12 @@ function ProductForm({
                               inputMode="numeric"
                               value={s.openingWarehouse}
                               onChange={(e) =>
-                                setSku(v.key, p.key, { openingWarehouse: e.target.value })
+                                setSku(v.key, p.key, { openingWarehouse: int(e.target.value) })
                               }
                             />
                           </td>
                         </>
                       )}
-                      <td className="num">
-                        <input
-                          aria-label={`Low-stock alert ${label}`}
-                          className="input"
-                          type="number"
-                          min={0}
-                          step={1}
-                          value={s.lowStockLevel}
-                          onChange={(e) => setSku(v.key, p.key, { lowStockLevel: e.target.value })}
-                        />
-                      </td>
-                      <td className="num">
-                        <input
-                          aria-label={`Re-stock to ${label}`}
-                          className="input"
-                          type="number"
-                          min={0}
-                          step={1}
-                          placeholder="—"
-                          value={s.restockLevel}
-                          aria-invalid={
-                            restockLevelProblem(whole(s.lowStockLevel), whole(s.restockLevel))
-                              ? true
-                              : undefined
-                          }
-                          onChange={(e) => setSku(v.key, p.key, { restockLevel: e.target.value })}
-                        />
-                        {restockLevelProblem(whole(s.lowStockLevel), whole(s.restockLevel)) && (
-                          <span className="field__error small block">
-                            More than the alert, or empty
-                          </span>
-                        )}
-                      </td>
                       {isSet && (
                         <td className="num">
                           {setsAvailable === null ? '' : `${setsAvailable} sets`}
@@ -1360,6 +1475,65 @@ function ProductForm({
             {isSet ? 'Add colour' : 'Add finish / colour'}
           </button>
         </div>
+        <details className="stock-alerts">
+          <summary>Stock alerts (optional)</summary>
+          <p className="muted small">
+            Low-stock alert: warn when this many or fewer are left. Re-stock to: the Re-stock list
+            suggests ordering up to this many. Normally 1 and 3.
+          </p>
+          <table className="table form-table" aria-label="Stock alerts">
+            <thead>
+              <tr>
+                <th>{isSet ? 'Colour · piece' : 'Finish'}</th>
+                <th className="num">Low-stock alert</th>
+                <th className="num">Re-stock to</th>
+              </tr>
+            </thead>
+            <tbody>
+              {f.variants.flatMap((v, vi) =>
+                rowPieces.map((p, pi) => {
+                  const s = f.skus[skuKey(v.key, p.key)] ?? emptySku();
+                  const label = `${v.name || `Colour ${vi + 1}`}${isSet ? ` ${p.name || `piece ${pi + 1}`}` : ''}`;
+                  const wrong = restockLevelProblem(whole(s.lowStockLevel), whole(s.restockLevel));
+                  return (
+                    <tr key={`${v.key}|${p.key}`}>
+                      <td>{label}</td>
+                      <td className="num">
+                        <input
+                          aria-label={`Low-stock alert ${label}`}
+                          className="input qty-input"
+                          inputMode="numeric"
+                          value={s.lowStockLevel}
+                          onChange={(e) =>
+                            setSku(v.key, p.key, { lowStockLevel: int(e.target.value) })
+                          }
+                        />
+                      </td>
+                      <td className="num">
+                        <input
+                          aria-label={`Re-stock to ${label}`}
+                          className="input qty-input"
+                          inputMode="numeric"
+                          placeholder="—"
+                          value={s.restockLevel}
+                          aria-invalid={wrong ? true : undefined}
+                          onChange={(e) =>
+                            setSku(v.key, p.key, { restockLevel: int(e.target.value) })
+                          }
+                        />
+                        {wrong && (
+                          <span className="field__error small block">
+                            More than the alert, or empty
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                }),
+              )}
+            </tbody>
+          </table>
+        </details>
         <p className="muted small">
           {id
             ? 'Stock of saved SKUs is shown, not typed: change it with “Adjust / transfer” (reason, PIN, history). A new colour gets its opening stock here.'
@@ -1401,32 +1575,66 @@ function ProductForm({
   );
 }
 
-/** Width, depth and height in inches: three number fields, saved as "W × D × H in". */
-function DimensionInputs({
-  label,
+/**
+ * A piece's size: width, depth and height in inches (three labelled number fields on one line,
+ * saved as "W × D × H in"), or — for a category that uses sizes, like Beds — a size pick-list.
+ */
+function PieceSizeFields({
   piece,
+  category,
   onChange,
+  label = '',
+  compact = false,
 }: {
-  label: string;
   piece: Piece;
+  category: Category | undefined;
   onChange: (patch: Partial<Piece>) => void;
+  label?: string;
+  compact?: boolean;
 }) {
+  if (category && !category.usesDimensions) {
+    return (
+      <div className={compact ? 'dims dims--compact' : 'field'}>
+        {!compact && <label htmlFor={`size-${piece.key}`}>Size</label>}
+        <select
+          id={`size-${piece.key}`}
+          aria-label={compact ? `${label}size` : undefined}
+          className={compact ? 'input input--small' : 'input'}
+          value={piece.size}
+          onChange={(e) => onChange({ size: e.target.value })}
+        >
+          <option value="">Choose size…</option>
+          {category.sizeOptions.map((o) => (
+            <option key={o}>{o}</option>
+          ))}
+          {piece.size && !category.sizeOptions.includes(piece.size) && (
+            <option>{piece.size}</option>
+          )}
+        </select>
+      </div>
+    );
+  }
   const field = (key: 'width' | 'depth' | 'height', name: string) => (
-    <input
-      aria-label={`${label}${name} (in)`}
-      className="input dim-input"
-      type="number"
-      min={0}
-      step="any"
-      placeholder={name[0]}
-      value={piece[key]}
-      onChange={(e) => onChange({ [key]: e.target.value })}
-    />
+    <label className="dims__field">
+      <span className={compact ? 'muted small' : 'label'}>
+        {compact ? name[0] : `${name} (in)`}
+      </span>
+      <input
+        aria-label={`${label}${compact ? name.toLowerCase() : name} (in)`}
+        className={compact ? 'input input--small dim-input' : 'input'}
+        inputMode="decimal"
+        value={piece[key]}
+        onChange={(e) => onChange({ [key]: amt(e.target.value) })}
+      />
+    </label>
   );
   return (
-    <span className="dims">
-      {field('width', label ? 'width' : 'Width')} × {field('depth', label ? 'depth' : 'Depth')} ×{' '}
-      {field('height', label ? 'height' : 'Height')}
-    </span>
+    <div className={compact ? 'dims dims--compact' : 'dims'}>
+      {!compact && <span className="label dims__title">Dimensions (inches)</span>}
+      {field('width', 'Width')}
+      {field('depth', 'Depth')}
+      {field('height', 'Height')}
+      {compact && <span className="muted small">in</span>}
+    </div>
   );
 }

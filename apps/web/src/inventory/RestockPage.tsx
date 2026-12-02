@@ -7,6 +7,7 @@ import { PrintHeader } from '../layout/PrintHeader';
 import { LoadState } from '../settings/common';
 import { useRestock, type RestockLine } from './api';
 import { InventoryTabs } from './InventoryPage';
+import { wholeNumber } from '../numbers';
 
 const REASON: Record<RestockLine['reasons'][number], { label: string; pill: string }> = {
   out: { label: 'Out', pill: 'pill--danger' },
@@ -146,7 +147,9 @@ export function RestockPage({ me }: { me: Me }) {
                           inputMode="numeric"
                           aria-label={`Order qty ${item} ${l.variant}`}
                           value={quantityOf(l)}
-                          onChange={(e) => setQty({ ...qty, [l.skuId]: e.target.value })}
+                          onChange={(e) =>
+                            setQty({ ...qty, [l.skuId]: wholeNumber(e.target.value) })
+                          }
                         />
                       </td>
                       {seeCost && (

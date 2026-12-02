@@ -23,6 +23,7 @@ import {
   type PricedLine,
 } from './api';
 import { CustomerDialog } from './CustomerDialog';
+import { amountText } from '../numbers';
 
 const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryCharge: '0' };
 const KEY = 'hcf-cart';
@@ -335,7 +336,8 @@ export function PosPage({ me }: { me: Me }) {
                   placeholder="0.00"
                   onChange={(e) =>
                     update({
-                      deliveryCharge: e.target.value.trim() === '' ? '0' : e.target.value.trim(),
+                      deliveryCharge:
+                        amountText(e.target.value) === '' ? '0' : amountText(e.target.value),
                     })
                   }
                 />
@@ -810,7 +812,7 @@ function DiscountDialog({
           className="input"
           inputMode="decimal"
           value={amount}
-          onChange={(e) => setAmount(e.target.value)}
+          onChange={(e) => setAmount(amountText(e.target.value))}
         />
       </div>
       <div className="sum-row">

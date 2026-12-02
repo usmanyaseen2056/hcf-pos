@@ -33,14 +33,14 @@ export const MENU: readonly MenuItem[] = [
     ),
   },
   {
-    label: 'POS (New Sale)',
-    path: '/pos',
-    anyOf: ['SALE_CREATE'],
+    label: 'Customers',
+    path: '/customers',
+    anyOf: ['CUSTOMER_MANAGE', 'SALE_CREATE'],
     icon: (
       <svg {...iconProps}>
-        <path d="M3 4h2l2.4 11h11l2-8H6.2" />
-        <circle cx="9" cy="19" r="1.5" />
-        <circle cx="17" cy="19" r="1.5" />
+        <circle cx="9" cy="8" r="3.5" />
+        <path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5" />
+        <path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2" />
       </svg>
     ),
   },
@@ -56,14 +56,14 @@ export const MENU: readonly MenuItem[] = [
     ),
   },
   {
-    label: 'Customers',
-    path: '/customers',
-    anyOf: ['CUSTOMER_MANAGE', 'SALE_CREATE'],
+    label: 'POS (New Sale)',
+    path: '/pos',
+    anyOf: ['SALE_CREATE'],
     icon: (
       <svg {...iconProps}>
-        <circle cx="9" cy="8" r="3.5" />
-        <path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5" />
-        <path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.5 3.5 5.2" />
+        <path d="M3 4h2l2.4 11h11l2-8H6.2" />
+        <circle cx="9" cy="19" r="1.5" />
+        <circle cx="17" cy="19" r="1.5" />
       </svg>
     ),
   },

@@ -56,9 +56,10 @@ function renderAt(path: string, who: Me): string {
 
 const EXPECTED_MENU = [
   'Dashboard',
-  'POS (New Sale)',
-  'Sales & Invoices',
+  // Owner, 2026-12-01: Customers and POS swapped.
   'Customers',
+  'Sales & Invoices',
+  'POS (New Sale)',
   'Inventory',
   'Purchases',
   'Suppliers',
@@ -72,7 +73,7 @@ const EXPECTED_MENU = [
 const html = (label: string) => label.replace('&', '&amp;');
 
 describe('main menu', () => {
-  it('has all 13 items in the mock-up order', () => {
+  it('has all 13 items in the mock-up order (Customers and POS swapped by the owner)', () => {
     expect(MENU.map((item) => item.label)).toEqual(EXPECTED_MENU);
   });
 

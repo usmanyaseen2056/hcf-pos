@@ -48,3 +48,32 @@ export function parseDimensions(text: string): Dimensions | null {
   const [width, depth, height] = parts as [string, string, string];
   return { width, depth, height };
 }
+
+/** How a category describes its pieces: W × D × H in inches, or a size from its own list (Beds). */
+export interface PieceSizing {
+  usesDimensions: boolean;
+  sizeOptions: readonly string[];
+}
+
+/**
+ * A piece's dimensions or size, as stored: "88 × 35 × 31 in", or the category's size ("Queen",
+ * matched without caring about capitals). Empty → null. Not valid for the category → undefined.
+ */
+export function pieceDetail(
+  text: string | null | undefined,
+  sizing: PieceSizing,
+): string | null | undefined {
+  const t = (text ?? '').trim();
+  if (!t) return null;
+  if (!sizing.usesDimensions)
+    return sizing.sizeOptions.find((o) => o.toLowerCase() === t.toLowerCase());
+  const d = parseDimensions(t);
+  return d ? formatDimensions(d) : undefined;
+}
+
+/** "Pick one of: Single, Double, Queen, King/Master" / "write width × depth × height in inches …". */
+export function pieceDetailProblem(text: string, sizing: PieceSizing): string {
+  return sizing.usesDimensions
+    ? `Dimensions "${text}" must be width × depth × height in inches, e.g. 88 × 35 × 31`
+    : `Size "${text}" must be one of: ${sizing.sizeOptions.join(', ')}`;
+}

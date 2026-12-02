@@ -73,6 +73,9 @@ export interface Category {
   id: string;
   name: string;
   isActive: boolean;
+  /** Pieces have W × D × H (true), or a size from sizeOptions (false, e.g. Beds). */
+  usesDimensions: boolean;
+  sizeOptions: string[];
   products: number;
   attributes: {
     id: string;

@@ -825,6 +825,39 @@ describe('add / edit product: owner testing fixes (B)', () => {
     expect(JSON.stringify(refused.body)).toContain('width × depth × height in inches');
   });
 
+  it('Beds: each piece has a size from the category’s list instead of W × D × H', async () => {
+    const beds = (
+      (await owner.get('/api/categories')).body as {
+        id: string;
+        name: string;
+        usesDimensions: boolean;
+        sizeOptions: string[];
+      }[]
+    ).find((c) => c.name === 'Beds')!;
+    expect([beds.usesDimensions, beds.sizeOptions]).toEqual([
+      false,
+      ['Single', 'Double', 'Queen', 'King/Master'],
+    ]);
+    const bed = (dimensions: string) => {
+      const body = sideTable(`Odin Bed ${tag()}`);
+      body.categoryId = beds.id;
+      body.attributes = {} as typeof body.attributes;
+      body.pieces[0]!.dimensions = dimensions as unknown as null;
+      return body;
+    };
+    const ok = await post(bed('queen'));
+    expect(ok.status).toBe(201);
+    const piece = await t.prisma.piece.findFirstOrThrow({
+      where: { productId: (ok.body as { id: string }).id },
+    });
+    expect(piece.dimensions).toBe('Queen');
+    const refused = await post(bed('60x80x14'));
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(
+      'Size \\"60x80x14\\" must be one of: Single, Double, Queen, King/Master',
+    );
+  });
+
   it('B7 a required category field must be filled in (Side Tables: Shape)', async () => {
     const body = sideTable(`Odin No Shape ${tag()}`);
     body.attributes = { 'Diameter (in)': 18 } as typeof body.attributes;

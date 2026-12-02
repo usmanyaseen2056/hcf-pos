@@ -32,6 +32,8 @@ class CategoryDto extends zodDto(
   z.object({
     name: z.string().trim().min(1).max(60),
     isActive: z.boolean(),
+    usesDimensions: z.boolean().default(true),
+    sizeOptions: z.array(z.string().trim().min(1).max(30)).max(20).default([]),
     attributes: z
       .array(
         z.object({

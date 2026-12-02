@@ -8,6 +8,7 @@ import { ListTable } from '../components/ListTable';
 import { useLocations } from '../inventory/api';
 import { LoadState } from '../settings/common';
 import { SALE_LISTS, openPdf, useDeliveryPeople, type DeliveryRow } from './api';
+import { amountText } from '../numbers';
 
 /** "Today" in the shop's time zone, as YYYY-MM-DD. */
 function shopToday(timeZone: string | undefined) {
@@ -381,7 +382,7 @@ function MarkDeliveredForm({ d }: { d: DeliveryRow }) {
                 className="input"
                 inputMode="decimal"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => setAmount(amountText(e.target.value))}
               />
             </div>
           )}
@@ -418,7 +419,7 @@ function MarkDeliveredForm({ d }: { d: DeliveryRow }) {
                 className="input"
                 inputMode="decimal"
                 value={pay}
-                onChange={(e) => setPay(e.target.value)}
+                onChange={(e) => setPay(amountText(e.target.value))}
               />
             </div>
           </div>

@@ -5,6 +5,7 @@
  */
 import nodemailer from 'nodemailer';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { EmailService } from '../src/sales/email.service.js';
 import { SalesService } from '../src/sales/sales.service.js';
 import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
@@ -585,6 +586,27 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
       where: { sourceId: cn.id },
     });
     expect(credit.amount.toFixed(2)).toBe('500.00');
+  });
+
+  it('a bed’s size is printed on the invoice and the delivery note', async () => {
+    const nordic = await t.prisma.sku.findUniqueOrThrow({ where: { code: 'NOR-BQ-OAK' } });
+    const sale = await post(ayesha, '/api/sales', {
+      customerId: ids.sarah,
+      lines: [item(nordic.id, 1, null, 'DELIVERY')],
+      billDiscount: null,
+      deliveryCharge: '0',
+    });
+    expect(sale.status).toBe(201);
+    const docs = t.app.get(DocumentsService);
+    expect((await docs.html('invoice', sale.body.id as string)).html).toContain('Size Queen');
+    const comp = await t.prisma.invoiceLineComponent.findFirstOrThrow({
+      where: { line: { invoiceId: sale.body.id as string } },
+    });
+    const d = await post(ayesha, `/api/invoices/${sale.body.id as string}/deliveries`, {
+      type: 'DELIVERY',
+      items: [{ componentId: comp.id, quantity: 1 }],
+    });
+    expect((await docs.html('delivery-note', d.body.id as string)).html).toContain('Size Queen');
   });
 
   it('5. email is queued (offline or not set up) and sent when it can be', async () => {

@@ -8,6 +8,7 @@ import { LoadState } from '../settings/common';
 import { formatLongDate } from '../time';
 import { STOCK_LISTS, useCategories, useLocations } from './api';
 import { PinFields, pinBody, type PinValue } from './PinFields';
+import { wholeNumber } from '../numbers';
 
 // ── Stock count (docs/screens/StockCount.dc.html) ────────────────────────
 
@@ -193,7 +194,7 @@ export function StockCountPage() {
                             onChange={(e) =>
                               setCounted({
                                 ...counted,
-                                [`${open.id}|${l.skuId}`]: e.target.value.replace(/\D/g, ''),
+                                [`${open.id}|${l.skuId}`]: wholeNumber(e.target.value),
                               })
                             }
                           />

@@ -70,7 +70,7 @@ export const SAMPLE_ROWS = [
     stockWarehouse: '2',
     lowStock: '1',
     restockTo: '4',
-    details: 'Size: King',
+    dimensions: 'King/Master',
   }),
   row({
     product: 'Bistro Dining Set',

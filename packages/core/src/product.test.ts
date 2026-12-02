@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { formatDimensions, isInches, parseDimensions, titleCase } from './product.js';
+import {
+  formatDimensions,
+  isInches,
+  parseDimensions,
+  pieceDetail,
+  pieceDetailProblem,
+  titleCase,
+} from './product.js';
 
 describe('finish names in Title Case (owner testing B6)', () => {
   it('capitalises each word and keeps the rest as typed', () => {
@@ -33,5 +40,26 @@ describe('dimensions W × D × H in inches (owner testing B7)', () => {
     expect(isInches('12.345')).toBe(false);
     expect(isInches('1000')).toBe(false);
     expect(isInches('18.5')).toBe(true);
+  });
+});
+
+describe('a piece: W × D × H, or a size for categories like Beds (owner testing, Phases 05/06)', () => {
+  const dims = { usesDimensions: true, sizeOptions: [] };
+  const beds = { usesDimensions: false, sizeOptions: ['Single', 'Double', 'Queen', 'King/Master'] };
+  it('keeps dimensions as "W × D × H in" and sizes from the list', () => {
+    expect(pieceDetail('88x35x31', dims)).toBe('88 × 35 × 31 in');
+    expect(pieceDetail('queen', beds)).toBe('Queen');
+    expect(pieceDetail('  ', beds)).toBeNull();
+    expect(pieceDetail(null, dims)).toBeNull();
+  });
+  it('refuses what does not fit the category, with a clear message', () => {
+    expect(pieceDetail('88x35x31', beds)).toBeUndefined();
+    expect(pieceDetail('Queen', dims)).toBeUndefined();
+    expect(pieceDetailProblem('Huge', beds)).toBe(
+      'Size "Huge" must be one of: Single, Double, Queen, King/Master',
+    );
+    expect(pieceDetailProblem('18 by 18', dims)).toBe(
+      'Dimensions "18 by 18" must be width × depth × height in inches, e.g. 88 × 35 × 31',
+    );
   });
 });

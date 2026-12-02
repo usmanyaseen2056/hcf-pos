@@ -85,10 +85,10 @@ export const PRODUCT_COLUMNS = [
   },
   {
     key: 'dimensions',
-    header: 'Dimensions (in)',
+    header: 'Dimensions or size',
     required: false,
-    width: 16,
-    help: 'Optional: width × depth × height in inches, e.g. 88 × 35 × 31 (or 88x35x31).',
+    width: 18,
+    help: 'Optional: width × depth × height in inches, e.g. 88 × 35 × 31 (or 88x35x31). Beds: the size instead (Single, Double, Queen, King/Master).',
     example: '88 × 35 × 31',
   },
   {

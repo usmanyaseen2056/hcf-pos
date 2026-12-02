@@ -338,16 +338,25 @@ test('10. add product: SKU follows the finish, defaults only for new finishes, n
   await expect(page.getByLabel('SKU Colour 2')).toHaveValue('');
   await expect(page.getByLabel('Price Colour 2')).toHaveValue('999');
   await page.getByRole('button', { name: 'Save product' }).click();
-  await expect(page.getByRole('alert')).toHaveText(
-    'Finish 2 has no name: type one, or remove the row.',
+  // The message sits under that finish (red border) and at the bottom.
+  await expect(page.getByLabel('Finish 2', { exact: true })).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  await expect(page.getByRole('alert').first()).toHaveText(
+    'This finish has no name: type one, or remove the row.',
   );
   // B6: the same finish twice is shown before saving.
   await page.getByLabel('Finish 2', { exact: true }).fill('GREY');
   await expect(page.getByText('Already in the list').first()).toBeVisible();
   await page.getByLabel('Finish 2', { exact: true }).fill('Charcoal');
   // B4: Re-stock to is a number field.
-  await expect(page.getByLabel('Re-stock to Grey')).toHaveAttribute('type', 'number');
-  await page.getByLabel('Re-stock to Grey').fill('4');
+  // Stock alerts are tucked away; defaults alert 1, re-stock to 3; "08" is kept as 8.
+  await page.getByText('Stock alerts (optional)').click();
+  await expect(page.getByLabel('Low-stock alert Grey')).toHaveValue('1');
+  await expect(page.getByLabel('Re-stock to Grey')).toHaveValue('3');
+  await page.getByLabel('Re-stock to Grey').fill('08');
+  await expect(page.getByLabel('Re-stock to Grey')).toHaveValue('8');
   await snap(page, 'add-product');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByRole('table', { name: 'Products' })).toBeVisible();
@@ -457,3 +466,94 @@ async function snapFull(page: Page, name: string) {
   await page.setViewportSize({ width: 1440, height });
   await page.screenshot({ path: `${dir}/${name}.png` });
 }
+
+test('12. owner testing: menu order, category first, Beds sizes, set contents, errors at their field', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, OWNER);
+  // 1. Menu: Customers where POS was, POS where Customers was.
+  const links = await mainMenu(page).getByRole('link').allInnerTexts();
+  expect(links.slice(0, 4)).toEqual([
+    'Dashboard',
+    'Customers',
+    'Sales & Invoices',
+    'POS (New Sale)',
+  ]);
+  await snap(page, 'sidebar');
+
+  // A bed set: sizes instead of W × D × H.
+  await page.goto('/inventory/new/set');
+  // 2. Category comes first.
+  await expect(page.getByLabel('Category')).toBeVisible();
+  const labels = await page
+    .getByRole('region', { name: 'Product details' })
+    .locator('label')
+    .allInnerTexts();
+  expect(labels[0]).toMatch(/^Category/);
+  expect(labels[1]).toBe('Product name');
+  await page.getByLabel('Category').selectOption({ label: 'Beds' });
+  await page.getByLabel('Product name').fill('Aurora Bedroom Set');
+  await page.getByLabel('Piece 1 name').fill('Bed frame');
+  await page.getByLabel('Piece 2 name').fill('Nightstand');
+  // 3. Beds: a size pick-list, no W × D × H boxes.
+  await expect(page.getByLabel('Piece 1 width (in)')).toHaveCount(0);
+  await page.getByLabel('Piece 1 size').selectOption('Queen');
+  await page.getByLabel('Piece 2 qty in set').fill('02');
+  await expect(page.getByLabel('Piece 2 qty in set')).toHaveValue('2'); // 8. no leading zero
+  await page.getByLabel('Piece 1 purchase cost').fill('600');
+  await page.getByLabel('Piece 2 purchase cost').fill('90');
+  // 7. Missing individual price → no negative saving, a clear hint instead.
+  await page.getByLabel('Piece 1 individual price').fill('1299');
+  await page.getByLabel('Set size 1 price').fill('1499');
+  await expect(page.getByText('Enter individual prices to see the saving')).toBeVisible();
+  await page.getByLabel('Colour 1', { exact: true }).fill('Walnut');
+  // 6. Saving with a missing price points at that field.
+  await page.getByRole('button', { name: 'Save product' }).click();
+  const price2 = page.getByLabel('Piece 2 individual price');
+  await expect(price2).toHaveAttribute('aria-invalid', 'true');
+  await expect(price2).toBeInViewport();
+  await expect(
+    page.getByText('Every selling price must be an amount like 249.00.').first(),
+  ).toBeVisible();
+  await page.getByLabel('Piece 2 individual price').fill('199');
+  // Pieces alone: 1,299 + 2 × 199 = 1,697. A set price above that is a warning, never "−".
+  await page.getByLabel('Set size 1 price').fill('1799');
+  await expect(page.getByText('Set price is higher than buying pieces separately')).toBeVisible();
+  await page.getByLabel('Set size 1 price').fill('1599');
+  await expect(page.getByText(/Customer saves \$98\.00/)).toBeVisible();
+  await snapFull(page, 'add-set-bed');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // A sofa set: W × D × H in a small "Details" line under each piece.
+  await page.goto('/inventory/new/set');
+  await page.getByLabel('Category').selectOption({ label: 'Sofas' });
+  await page.getByLabel('Product name').fill('Haven Sofa Set');
+  for (const [i, [name, cost, price, w]] of [
+    ['Sofa', '900', '1699.99', '88'],
+    ['Loveseat', '650', '1299.99', '64'],
+  ].entries()) {
+    await page.getByLabel(`Piece ${i + 1} name`).fill(name!);
+    await page.getByLabel(`Piece ${i + 1} width (in)`).fill(w!);
+    await page.getByLabel(`Piece ${i + 1} depth (in)`).fill('38');
+    await page.getByLabel(`Piece ${i + 1} height (in)`).fill('34');
+    await page.getByLabel(`Piece ${i + 1} purchase cost`).fill(cost!);
+    await page.getByLabel(`Piece ${i + 1} individual price`).fill(price!);
+  }
+  await page.getByLabel('Set size 1 price').fill('2799.99');
+  await page.getByLabel('Colour 1', { exact: true }).fill('Grey');
+  await expect(page.getByLabel('Sell piece 1 separately')).toBeChecked();
+  await snapFull(page, 'add-set-sofa');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // 5. Single item: W, D, H on one line, same size.
+  await page.goto('/inventory/new/single');
+  await page.getByLabel('Category').selectOption({ label: 'Coffee Tables' });
+  const boxes = await Promise.all(
+    ['Width (in)', 'Depth (in)', 'Height (in)'].map((l) => page.getByLabel(l).boundingBox()),
+  );
+  expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(1);
+  expect(new Set(boxes.map((b) => Math.round(b!.height))).size).toBe(1);
+  expect(new Set(boxes.map((b) => Math.round(b!.width))).size).toBe(1);
+  await snapFull(page, 'add-single');
+});

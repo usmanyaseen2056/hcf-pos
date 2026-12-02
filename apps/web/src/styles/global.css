@@ -929,15 +929,111 @@ input[type='radio'] {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-/* Width × depth × height in inches: three small number fields on one line. */
+/* Width × depth × height (inches): three labelled fields on one line, same size. */
 .dims {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 16px;
+  align-items: end;
+}
+.dims__title {
+  grid-column: 1 / -1;
+}
+.dims__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dims--compact {
   display: inline-flex;
   align-items: center;
+  gap: 8px;
+}
+.dims--compact .dims__field {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+}
+.input--small {
+  height: 32px;
+  font-size: 14px;
+  padding: 0 8px;
+}
+.dims--compact .dim-input {
+  width: 50px;
+}
+.dims--compact {
   gap: 6px;
+  flex-wrap: nowrap;
+}
+.piece-details {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
   white-space: nowrap;
 }
-.dim-input {
-  width: 72px;
+.form-table td {
+  vertical-align: top;
+}
+/* A gold on/off switch (checkbox underneath). */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  margin-top: 10px;
+}
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.switch__track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background 0.15s;
+  pointer-events: none;
+}
+.switch__track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s;
+}
+.switch input:checked + .switch__track {
+  background: var(--accent);
+}
+.switch input:checked + .switch__track::after {
+  transform: translateX(20px);
+}
+.switch input:focus-visible + .switch__track {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+.stock-alerts summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.total-row td {
+  border-top: 2px solid var(--ink);
+}
+[aria-invalid='true'].input,
+.input[aria-invalid='true'] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
 }
 .field > .label {
   font-weight: 600;

@@ -10,6 +10,7 @@ import { formatLogTime } from '../time';
 import { SALE_LISTS, openPdf } from './api';
 import { CustomerDialog } from './CustomerDialog';
 import { EmailDialog, EmailStatus } from './InvoicePage';
+import { amountText, wholeNumber } from '../numbers';
 
 type Filter =
   'all' | 'estimates' | 'quotations' | 'delivery' | 'balance' | 'completed' | 'cancelled';
@@ -606,7 +607,9 @@ export function NewEstimatePage() {
                     value={l.quantity}
                     onChange={(e) =>
                       setLines(
-                        lines.map((x, j) => (j === k ? { ...x, quantity: e.target.value } : x)),
+                        lines.map((x, j) =>
+                          j === k ? { ...x, quantity: wholeNumber(e.target.value) } : x,
+                        ),
                       )
                     }
                   />
@@ -619,7 +622,9 @@ export function NewEstimatePage() {
                     value={l.estUnitPrice}
                     onChange={(e) =>
                       setLines(
-                        lines.map((x, j) => (j === k ? { ...x, estUnitPrice: e.target.value } : x)),
+                        lines.map((x, j) =>
+                          j === k ? { ...x, estUnitPrice: amountText(e.target.value) } : x,
+                        ),
                       )
                     }
                   />

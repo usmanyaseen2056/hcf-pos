@@ -1,9 +1,9 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   availableQuantity,
-  formatDimensions,
   normalizeSkuCode,
-  parseDimensions,
+  pieceDetail,
+  pieceDetailProblem,
   setAvailableQuantity,
   setSummary,
   SKU_CODE_PATTERN,
@@ -211,21 +211,8 @@ export class ProductsService {
     } = {},
   ) {
     const seeCost = by.permissions.has('SEE_COST_PROFIT');
-    // Finish names in Title Case ("grey" → "Grey"); dimensions always as "W × D × H in".
-    input = {
-      ...input,
-      variants: input.variants.map((v) => ({ ...v, name: titleCase(v.name) })),
-      pieces: input.pieces.map((p) => {
-        if (!p.dimensions) return { ...p, dimensions: null };
-        const d = parseDimensions(p.dimensions);
-        if (!d)
-          throw invalid(
-            `Dimensions "${p.dimensions}": write width × depth × height in inches, e.g. 88 × 35 × 31.`,
-            'pieces',
-          );
-        return { ...p, dimensions: formatDimensions(d) };
-      }),
-    };
+    // Finish names in Title Case ("grey" → "Grey").
+    input = { ...input, variants: input.variants.map((v) => ({ ...v, name: titleCase(v.name) })) };
     const existing = id
       ? await tx.product.findUnique({
           where: { id },
@@ -247,6 +234,19 @@ export class ProductsService {
     if (!category || (!category.isActive && category.id !== existing?.categoryId)) {
       throw invalid('Choose a category.', 'categoryId');
     }
+    // Each piece: "W × D × H in", or the category's size (Beds: Single, Double, Queen, King/Master).
+    input = {
+      ...input,
+      pieces: input.pieces.map((p, i) => {
+        const detail = pieceDetail(p.dimensions, category);
+        if (detail === undefined)
+          throw invalid(
+            `${pieceDetailProblem(p.dimensions ?? '', category)}.`,
+            `pieces.${i}.dimensions`,
+          );
+        return { ...p, dimensions: detail };
+      }),
+    };
     const tax = await tx.taxCategory.findUnique({ where: { id: input.taxCategoryId } });
     if (!tax) throw invalid('Choose the tax.', 'taxCategoryId');
     const twin = await tx.product.findFirst({

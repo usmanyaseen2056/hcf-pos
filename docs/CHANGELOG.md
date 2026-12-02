@@ -1,5 +1,20 @@
 # Changelog
 
+## Fix — owner testing of Phases 05/06: product forms and menu (2026-12-01)
+
+- Menu: Customers and POS (New Sale) swapped. Product forms: Category first, then Product name.
+- Categories can use sizes instead of W × D × H (Settings → Categories: "Uses W × D × H" + its own
+  size list). Schema: `Category.usesDimensions`, `Category.sizeOptions` (migration
+  `category_sizes`; Beds = Single, Double, Queen, King/Master; the Beds "Size" detail moved to the
+  piece). The size prints on invoices and delivery notes. Core `pieceDetail` checks it everywhere
+  (form, API, Excel import; template column "Dimensions or size").
+- Set contents: one row per piece (name with a small Details line, Qty in set, Purchase cost,
+  Individual price, gold "Sell separately" switch); "Low-stock alert" / "Re-stock to" moved into a
+  collapsed "Stock alerts (optional)" section (defaults 1 and 3).
+- Single item: Width, Depth, Height on one line, same size. Errors point to their field (red
+  border, message, scrolled into view). "Customer saves" never negative (hint or warning instead).
+  Number fields drop leading zeros ("08" → 8).
+
 ## Phases 05–06 — POS sale, payments, documents, estimates, quotations, deliveries, email (2026-11-29)
 
 - **Sale** (`POST /sales/price` for the live screen, `POST /sales` to confirm): priced on the server

@@ -359,8 +359,7 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
     category: 'Beds',
     supplier: '[Supplier B]',
     sellAs: 'SINGLE',
-    attributes: { Size: 'Queen' },
-    pieces: [{ name: 'Nordic Bed Queen' }],
+    pieces: [{ name: 'Nordic Bed Queen', dimensions: 'Queen' }],
     skus: [
       {
         code: 'NOR-BQ-OAK',

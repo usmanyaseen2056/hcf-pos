@@ -16,6 +16,7 @@ import {
   type CustomerProfile,
 } from './api';
 import { NewCustomerForm, useAddressSuggestions } from './CustomerDialog';
+import { amountText } from '../numbers';
 
 /** Customers (docs/screens/Customers.dc.html): search, add and view customer accounts. */
 export function CustomersPage({ me }: { me: Me }) {
@@ -256,7 +257,7 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
                 className="input"
                 inputMode="decimal"
                 value={f.creditLimit}
-                onChange={(e) => setF({ ...f, creditLimit: e.target.value })}
+                onChange={(e) => setF({ ...f, creditLimit: amountText(e.target.value) })}
               />
             </div>
           )}

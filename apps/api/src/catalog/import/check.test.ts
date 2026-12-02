@@ -27,6 +27,8 @@ function context(overrides: Partial<ImportContext> = {}): ImportContext {
       id: `cat-${i}`,
       name: c.name,
       isActive: true,
+      usesDimensions: !c.sizeOptions,
+      sizeOptions: c.sizeOptions ?? [],
       attributes: c.attributes.map((a) => ({
         name: a.name,
         type: a.type,
@@ -165,7 +167,7 @@ describe('every bad row is listed with its row number and the reason', () => {
           product: 'Nordic Bed',
           category: 'Beds',
           sku: 'NOR-BQ-OAK',
-          details: 'Size: Queen',
+          dimensions: 'Queen',
         }),
         side({ product: 'Arlo Sofa', category: 'Sofa' }),
         side({ product: 'Pia Table', cost: '300', price: '250' }),
@@ -202,6 +204,16 @@ describe('every bad row is listed with its row number and the reason', () => {
         '5: Selling price "abc" is not an amount',
       ]),
     );
+  });
+
+  it('Beds: the size column holds the size from the category’s list, not W × D × H', async () => {
+    const bed = (product: string, dimensions: string) =>
+      side({ product, category: 'Beds', dimensions });
+    const r = await check([bed('Nova Bed', '60x80x14'), bed('Luna Bed', 'queen')]);
+    expect(messages(r)).toEqual([
+      '2: Size "60x80x14" must be one of: Single, Double, Queen, King/Master',
+    ]);
+    expect(r.plan[0]!.pieces[0]!.dimensions).toBe('Queen');
   });
 
   it('reads dimensions as width × depth × height in inches (owner testing B7)', async () => {

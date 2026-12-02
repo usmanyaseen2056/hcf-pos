@@ -7,6 +7,7 @@ import { LoadState } from '../settings/common';
 import { formatDateTime } from '../time';
 import { STOCK_LISTS, useInventory, useLocations } from './api';
 import { PinFields, pinBody, type PinValue } from './PinFields';
+import { wholeNumber } from '../numbers';
 
 interface SkuHistory {
   id: string;
@@ -271,7 +272,7 @@ export function StockAdjustPage() {
                   className="input"
                   inputMode="numeric"
                   value={quantity}
-                  onChange={(e) => setQuantity(e.target.value.replace(/\D/g, ''))}
+                  onChange={(e) => setQuantity(wholeNumber(e.target.value))}
                 />
               </div>
               {!isMove && (

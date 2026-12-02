@@ -17,6 +17,7 @@ import {
   useInvoice,
   type InvoiceDetail,
 } from './api';
+import { amountText } from '../numbers';
 
 const ACTION: Record<string, string> = {
   SALE_CREATED: 'Order confirmed & invoice issued',
@@ -674,7 +675,7 @@ function ScheduleDialog({
                 className="input"
                 inputMode="decimal"
                 value={pay}
-                onChange={(e) => setPay(e.target.value)}
+                onChange={(e) => setPay(amountText(e.target.value))}
               />
             </div>
           </>

@@ -64,6 +64,8 @@ const SHAPES = ['Rectangle', 'Round', 'Square', 'Oval'];
  */
 export const DEFAULT_CATEGORIES: {
   name: string;
+  /** Beds: a size per piece instead of W × D × H. */
+  sizeOptions?: string[];
   attributes: {
     name: string;
     type: 'TEXT' | 'NUMBER' | 'SELECT';
@@ -82,14 +84,9 @@ export const DEFAULT_CATEGORIES: {
   },
   {
     name: 'Beds',
-    attributes: [
-      {
-        name: 'Size',
-        type: 'SELECT',
-        options: ['Twin', 'Double', 'Queen', 'King'],
-        isRequired: true,
-      },
-    ],
+    // The size is chosen per piece (Single, Double, Queen, King/Master), not as a detail.
+    sizeOptions: ['Single', 'Double', 'Queen', 'King/Master'],
+    attributes: [],
   },
   {
     name: 'Dining',
@@ -194,6 +191,8 @@ export async function seedBaseInTx(tx: Tx, options: BaseSeedOptions = {}): Promi
       await tx.category.create({
         data: {
           name: category.name,
+          usesDimensions: !category.sizeOptions,
+          sizeOptions: category.sizeOptions ?? [],
           attributes: {
             create: category.attributes.map((attr, sortOrder) => ({
               sortOrder,

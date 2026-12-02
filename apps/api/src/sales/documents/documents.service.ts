@@ -318,7 +318,18 @@ export class DocumentsService {
             deliveryPerson: true,
             items: {
               include: {
-                component: { include: { sku: { include: { variant: true } }, line: true } },
+                component: {
+                  include: {
+                    sku: {
+                      include: {
+                        variant: true,
+                        piece: true,
+                        product: { include: { category: true } },
+                      },
+                    },
+                    line: true,
+                  },
+                },
               },
             },
           },
@@ -339,7 +350,7 @@ export class DocumentsService {
             address: d.addressText,
             instructions: d.instructions,
             items: d.items.map((i) => ({
-              name: `${i.component.line.description.replace(/ \(.*\)$/, '')}${i.component.line.lineType === 'SET' ? ` — ${i.component.pieceName}` : ''} — ${i.component.sku.variant.name}`,
+              name: `${i.component.line.description.replace(/ \(.*\)$/, '')}${i.component.line.lineType === 'SET' ? ` — ${i.component.pieceName}` : ''} — ${i.component.sku.variant.name}${sizeOf(i.component.sku) ? ` · ${sizeOf(i.component.sku)}` : ''}`,
               code: i.component.sku.code,
               quantity: i.quantity,
             })),
@@ -360,7 +371,15 @@ export class DocumentsService {
         workstation: { select: { name: true } },
         lines: {
           orderBy: { lineNo: 'asc' },
-          include: { components: { include: { sku: { include: { variant: true } } } } },
+          include: {
+            components: {
+              include: {
+                sku: {
+                  include: { variant: true, piece: true, product: { include: { category: true } } },
+                },
+              },
+            },
+          },
         },
         allocations: { include: { payment: true } },
         deliveries: true,
@@ -379,10 +398,15 @@ export class DocumentsService {
       sub:
         l.lineType === 'SET'
           ? `${colour}${l.priceRule ? ' · pieces removed' : ''}`
-          : `${colour} · SKU ${first?.sku.code ?? ''}`,
+          : [colour, first ? sizeOf(first.sku) : null, `SKU ${first?.sku.code ?? ''}`]
+              .filter(Boolean)
+              .join(' · '),
       pieces:
         l.lineType === 'SET'
-          ? l.components.map((c) => `${c.quantity / l.quantity} × ${c.pieceName} (${c.sku.code})`)
+          ? l.components.map(
+              (c) =>
+                `${c.quantity / l.quantity} × ${c.pieceName} (${c.sku.code})${sizeOf(c.sku) ? ` · ${sizeOf(c.sku)}` : ''}`,
+            )
           : [],
       quantity: l.quantity,
       unitPrice: l.unitPrice.toFixed(2),
@@ -390,4 +414,14 @@ export class DocumentsService {
       amount: l.lineTotal.toFixed(2),
     };
   }
+}
+
+/** "Size Queen" for pieces of a category that uses sizes (Beds); null otherwise. */
+function sizeOf(sku: {
+  piece: { dimensions: string | null };
+  product: { category: { usesDimensions: boolean } };
+}): string | null {
+  return !sku.product.category.usesDimensions && sku.piece.dimensions
+    ? `Size ${sku.piece.dimensions}`
+    : null;
 }

@@ -13,6 +13,9 @@ interface Field {
 interface Draft {
   name: string;
   isActive: boolean;
+  usesDimensions: boolean;
+  /** Sizes, separated by commas (when W × D × H is off). */
+  sizes: string;
   fields: Field[];
 }
 
@@ -20,6 +23,8 @@ const TYPE_LABEL = { TEXT: 'Text', NUMBER: 'Number', SELECT: 'Pick-list' } as co
 const toDraft = (c?: Category): Draft => ({
   name: c?.name ?? '',
   isActive: c?.isActive ?? true,
+  usesDimensions: c?.usesDimensions ?? true,
+  sizes: c?.sizeOptions.join(', ') ?? '',
   fields:
     c?.attributes.map((a) => ({
       name: a.name,
@@ -32,6 +37,13 @@ const toDraft = (c?: Category): Draft => ({
 const toBody = (d: Draft) => ({
   name: d.name.trim(),
   isActive: d.isActive,
+  usesDimensions: d.usesDimensions,
+  sizeOptions: d.usesDimensions
+    ? []
+    : d.sizes
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
   attributes: d.fields
     .filter((f) => f.name.trim())
     .map((f) => ({
@@ -77,6 +89,11 @@ export function CategoriesTab() {
                   <td className="small">
                     {c.attributes.map((a) => `${a.name}${a.isRequired ? ' *' : ''}`).join(', ') ||
                       '—'}
+                    <span className="muted block">
+                      {c.usesDimensions
+                        ? 'Pieces: W × D × H'
+                        : `Sizes: ${c.sizeOptions.join(', ')}`}
+                    </span>
                   </td>
                   <td className="num">{c.products}</td>
                   <td>
@@ -144,6 +161,30 @@ function CategoryForm({ category }: { category?: Category | undefined }) {
           Active (can be chosen for products)
         </label>
       </div>
+      <p className="strong">Size of each piece</p>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={d.usesDimensions}
+          onChange={(e) => setD({ ...d, usesDimensions: e.target.checked })}
+        />
+        Uses W × D × H (width, depth and height in inches)
+      </label>
+      {!d.usesDimensions && (
+        <div className="field">
+          <label htmlFor="cat-sizes">Sizes to choose from (separated by commas)</label>
+          <input
+            id="cat-sizes"
+            className="input"
+            placeholder="Single, Double, Queen, King/Master"
+            value={d.sizes}
+            onChange={(e) => setD({ ...d, sizes: e.target.value })}
+          />
+          <span className="muted small">
+            Shown instead of W × D × H, and printed on invoices and delivery notes.
+          </span>
+        </div>
+      )}
       <p className="strong">Details asked for on each product</p>
       {d.fields.map((f, i) => (
         <div className="row" key={i}>

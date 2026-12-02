@@ -460,6 +460,9 @@ model Category {
   id         String              @id @default(uuid()) @db.Uuid
   name       String              @unique
   isActive   Boolean             @default(true)
+  /// Pieces have width × depth × height (true), or a size from sizeOptions instead (Beds).
+  usesDimensions Boolean         @default(true)
+  sizeOptions    String[]        @default([]) // e.g. Single, Double, Queen, King/Master
   attributes CategoryAttribute[]
   products   Product[]
 }

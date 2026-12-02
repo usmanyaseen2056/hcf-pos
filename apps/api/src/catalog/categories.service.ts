@@ -8,6 +8,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
 export interface CategoryInput {
   name: string;
   isActive: boolean;
+  /** Pieces have W × D × H (true), or a size from sizeOptions (false, e.g. Beds). */
+  usesDimensions: boolean;
+  sizeOptions: string[];
   attributes: {
     name: string;
     type: 'TEXT' | 'NUMBER' | 'SELECT';
@@ -37,6 +40,8 @@ export class CategoriesService {
       id: c.id,
       name: c.name,
       isActive: c.isActive,
+      usesDimensions: c.usesDimensions,
+      sizeOptions: c.sizeOptions,
       products: c._count.products,
       attributes: c.attributes.map((a) => ({
         id: a.id,
@@ -59,6 +64,13 @@ export class CategoriesService {
         throw refuse(`"${a.name}" is a pick-list: add its choices, separated by commas.`);
       }
     }
+    const sizes = [...new Set(input.sizeOptions.map((o) => o.trim()).filter(Boolean))];
+    if (!input.usesDimensions && sizes.length === 0)
+      throw refuse('Write the sizes (e.g. Single, Double, Queen, King/Master), or use W × D × H.');
+    const sizing = {
+      usesDimensions: input.usesDimensions,
+      sizeOptions: input.usesDimensions ? [] : sizes,
+    };
     return runInTransaction(this.prisma, async (tx) => {
       const twin = await tx.category.findFirst({
         where: {
@@ -75,9 +87,11 @@ export class CategoriesService {
       const category = id
         ? await tx.category.update({
             where: { id },
-            data: { name: input.name, isActive: input.isActive },
+            data: { name: input.name, isActive: input.isActive, ...sizing },
           })
-        : await tx.category.create({ data: { name: input.name, isActive: input.isActive } });
+        : await tx.category.create({
+            data: { name: input.name, isActive: input.isActive, ...sizing },
+          });
       // Fields are configuration, not records: the list is replaced. Products keep their values.
       await tx.categoryAttribute.deleteMany({ where: { categoryId: category.id } });
       await tx.categoryAttribute.createMany({
