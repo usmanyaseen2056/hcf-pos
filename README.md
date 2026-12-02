@@ -252,6 +252,28 @@ stopped database does.
 - **Credit note** CN-12 … (PDF, US Letter) for every return; listed with a PDF button on the
   invoice. The invoice itself never changes. The customer profile shows the store credit history.
 
+## Purchases and suppliers (Phase 08)
+
+Menu **Purchases** and **Suppliers** (permission "Purchase orders, goods receipts and supplier
+payments" — the Owner, or a Manager it is given to; whoever has it sees purchase costs).
+
+- **Purchase orders** PO-31 …: Draft → Sent → Partly received → Received; a Draft or Sent order can
+  be changed or cancelled until goods arrive, a partly received one closed ("the rest will not
+  come"). Print / email to the supplier (PDF, US Letter). **Add low-stock items** fills in this
+  supplier's Re-stock suggestions; a line can be a **special order** for a customer's invoice piece
+  that is not delivered yet. Inventory → Re-stock → **Create purchase orders** makes one draft per
+  supplier with the quantities on screen; the list's **On order** = ordered − received on open
+  orders (drafts too).
+- **Receive goods** (GR-1 …) into the Warehouse (default) or Showroom: good units become stock,
+  damaged ones go to Damaged stock ("Goods receipt GR-…"). The average cost is updated from the
+  good units (calculations §10).
+- **Suppliers**: balance (we owe), unpaid bills, paid this month, open POs; the ledger (bills,
+  payments, returns with the running balance). **Enter bill** (pre-filled from the goods received;
+  GST pre-filled at 5% and can be changed to match the paper); **Record payment** (e-Transfer,
+  card, cash, cheque — shared over the ticked bills oldest first, never more than owed); **Return
+  items** (damaged or good stock): credit = cost + GST, put on the chosen bill first, anything left
+  is used by the next bill (calculations §16).
+
 ## Sample data
 
 - **Base** (every installation): roles and permissions, GST 5% from 2026-01-01, tax categories,
@@ -270,8 +292,11 @@ stopped database does.
   ($45.99) for the cash-sale test. Two finished sample sales for trying returns (only with
   `pnpm db:seed`, Phase 07): **#182** Daniel — Oslo Coffee Table Walnut, picked up 20 days ago
   (past the return window); **#183** Sarah — Milano Sofa + Oslo Coffee Table 10% off + $79
-  delivery = $1,776.71, delivered 2 days ago, paid by card. Document numbers then continue at
-  invoice **184**, E-17, Q-41, CN-12, R-312, DN-71, PO-31.
+  delivery = $1,776.71, delivered 2 days ago, paid by card. Sample purchasing (Phase 08, only
+  with `pnpm db:seed`): **PO-29** `[Supplier B]` 2 × Nordic Bed Queen, received (GR-1), bill
+  PI-2201 $1,344.00 with $500.00 paid → owes $844.00; **PO-30** `[Supplier C]` 4 × Oslo Coffee
+  Table Walnut, sent, not received. `[Supplier A]` is left empty for the Phase 08 test. Document
+  numbers then continue at invoice **184**, E-17, Q-41, CN-12, R-312, DN-71, PO-31, GR-2, SR-1.
 
 To look at the data: `pnpm --filter api prisma studio`, then open the address it prints
 (e.g. http://localhost:51212).
@@ -281,7 +306,8 @@ To look at the data: `pnpm --filter api prisma studio`, then open the address it
 The database refuses bad data on its own, even if the app is bypassed (see
 [docs/database-rules.md](docs/database-rules.md)): stock can never go negative, issued invoices
 cannot be changed, money and stock records cannot be deleted, payments cannot be allocated beyond
-their amount, store credit never goes below zero, and invoice numbers are taken with a lock so two
+their amount, store credit never goes below zero, supplier bills and credits add up and are never
+paid or credited beyond their total, and invoice numbers are taken with a lock so two
 PCs never get the same number. Every rule has a test.
 
 **Tests use their own database.** `pnpm test` creates `hcf_pos_test` from scratch every time, so your

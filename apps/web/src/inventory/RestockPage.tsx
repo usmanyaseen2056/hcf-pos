@@ -1,6 +1,8 @@
 import { formatMoney } from '@hcf/core';
+import { useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
-import { downloadFile, errorMessage } from '../api/client';
+import { Link } from 'react-router';
+import { api, downloadFile, errorMessage } from '../api/client';
 import type { Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { PrintHeader } from '../layout/PrintHeader';
@@ -15,7 +17,7 @@ const REASON: Record<RestockLine['reasons'][number], { label: string; pill: stri
   'blocks-set': { label: 'Blocks set', pill: 'pill--warn' },
 };
 
-const dash = (n: number | null) => (n === null || n === 0 ? '—' : String(n));
+const dash = (n: number) => (n === 0 ? '—' : String(n));
 const whole = (v: string) => (/^\d+$/.test(v.trim()) ? Number(v.trim()) : 0);
 
 /**
@@ -27,6 +29,36 @@ export function RestockPage({ me }: { me: Me }) {
   const seeCost = me.permissions.includes('SEE_COST_PROFIT');
   const [qty, setQty] = useState<Record<string, string>>({});
   const [exportError, setExportError] = useState<string | null>(null);
+  const [made, setMade] = useState<
+    { id: string; label: string; supplier: string; lines: number }[]
+  >([]);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const qc = useQueryClient();
+  const canOrder = me.permissions.includes('PURCHASING');
+
+  /** One draft purchase order per supplier, with the quantities as they are on screen. */
+  const createOrders = async () => {
+    setExportError(null);
+    const quantities: Record<string, number> = {};
+    for (const [skuId, v] of Object.entries(qty)) quantities[skuId] = whole(v);
+    setBusy(true);
+    try {
+      const r = await api<{
+        created: { id: string; label: string; supplier: string; lines: number }[];
+        skipped: string[];
+      }>('/purchasing/orders/from-restock', { method: 'POST', body: { quantities } });
+      setMade(r.created);
+      setSkipped(r.skipped);
+      setQty({});
+      await qc.invalidateQueries({ queryKey: ['inventory'] });
+      await qc.invalidateQueries({ queryKey: ['purchasing'] });
+    } catch (e) {
+      setExportError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const r = list.data;
   const columns = 10 + (seeCost ? 1 : 0);
   const quantityOf = (l: RestockLine) => qty[l.skuId] ?? String(l.suggested);
@@ -62,7 +94,32 @@ export function RestockPage({ me }: { me: Me }) {
         <button type="button" className="btn" onClick={() => void exportExcel()}>
           Export Excel
         </button>
+        {canOrder && (
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={busy || !r || r.count === 0}
+            onClick={() => void createOrders()}
+          >
+            Create purchase orders
+          </button>
+        )}
       </div>
+      {made.length > 0 && (
+        <div className="alert alert--ok no-print" role="status" data-testid="restock-orders">
+          Draft purchase order{made.length === 1 ? '' : 's'} made:{' '}
+          {made.map((m, k) => (
+            <span key={m.id}>
+              {k > 0 ? ', ' : ''}
+              <Link to={`/purchases/orders/${m.id}`}>{m.label}</Link> ({m.supplier}, {m.lines} item
+              {m.lines === 1 ? '' : 's'})
+            </span>
+          ))}
+          . Check them, then mark them as sent.
+          {skipped.length > 0 &&
+            ` Not ordered (no supplier on the product): ${skipped.join(', ')}.`}
+        </div>
+      )}
       {exportError && (
         <p className="alert alert--danger" role="alert">
           {exportError}
@@ -179,8 +236,9 @@ export function RestockPage({ me }: { me: Me }) {
         <p className="muted small">
           Showroom and Warehouse count every unit there, damaged ones too; Available is what can be
           sold. Order qty = Re-stock to − available − on order (when Re-stock to is not set: one
-          more than the low-stock alert). For a set only the pieces that are missing are listed.
-          Sold and on order fill in once sales (Phase 05) and purchase orders (Phase 08) are in use.
+          more than the low-stock alert). For a set only the pieces that are missing are listed. On
+          order = ordered on purchase orders (drafts too) and not received yet. Create purchase
+          orders makes one draft order per supplier with these order quantities.
           {seeCost ? ' Last purchase cost is visible to the Owner only.' : ''}
         </p>
       </section>

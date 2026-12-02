@@ -30,6 +30,6 @@ import { SalesService } from './sales.service.js';
     JobsService,
     ReturnsService,
   ],
-  exports: [EmailService, PdfService],
+  exports: [EmailService, PdfService, DocumentsService],
 })
 export class SalesModule {}

@@ -1,8 +1,8 @@
 /** Loads a document's data, fills its template and renders the PDF (US Letter or 80 mm). */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, round2 } from '@hcf/core';
+import { money, purchaseTotals, round2, taxRateOn } from '@hcf/core';
 import { AppError } from '../../common/app-error.js';
-import { DEFAULT_TIME_ZONE, localParts } from '../../common/shop-time.js';
+import { DEFAULT_TIME_ZONE, localParts, shopDate } from '../../common/shop-time.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SettingsService } from '../../settings/settings.service.js';
 import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
@@ -12,6 +12,7 @@ import {
   deliveryNoteHtml,
   estimateHtml,
   invoiceHtml,
+  purchaseOrderHtml,
   quotationHtml,
   receiptHtml,
   thermalHtml,
@@ -20,7 +21,14 @@ import {
 } from './templates.js';
 
 export type DocumentKind =
-  'invoice' | 'receipt' | 'thermal' | 'estimate' | 'quotation' | 'delivery-note' | 'credit-note';
+  | 'invoice'
+  | 'receipt'
+  | 'thermal'
+  | 'estimate'
+  | 'quotation'
+  | 'delivery-note'
+  | 'credit-note'
+  | 'purchase-order';
 
 const notFound = (what: string) =>
   new AppError('NOT_FOUND', `${what} not found.`, HttpStatus.NOT_FOUND);
@@ -389,6 +397,71 @@ export class DocumentsService {
             settled,
             balanceNow:
               cn.invoice.status === 'CANCELLED' ? '0.00' : invoiceOwing(cn.invoice).toFixed(2),
+          }),
+        };
+      }
+      case 'purchase-order': {
+        const o = await this.prisma.purchaseOrder.findUnique({
+          where: { id },
+          include: {
+            supplier: true,
+            createdBy: { select: { fullName: true } },
+            lines: {
+              orderBy: { id: 'asc' },
+              include: {
+                sku: { include: { product: true, variant: true, piece: true } },
+                forComponent: { include: { line: { include: { invoice: true } } } },
+              },
+            },
+          },
+        });
+        if (!o) throw notFound('Purchase order');
+        const rates = await this.prisma.taxRate.findMany({ where: { code: 'GST' } });
+        const gstPct = taxRateOn(
+          rates.map((r) => ({
+            ratePct: r.ratePct.toString(),
+            effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
+            effectiveTo: r.effectiveTo?.toISOString().slice(0, 10) ?? null,
+          })),
+          shopDate(new Date(), tz),
+        ).toString();
+        const t = purchaseTotals(
+          o.lines.map((l) => ({ quantity: l.quantity, unitCost: l.unitCost.toString() })),
+          gstPct,
+        );
+        const label = `PO-${o.number}`;
+        return {
+          paper: 'Letter',
+          fileName: `purchase-order-${label}.pdf`,
+          title: `Purchase order ${label}`,
+          html: purchaseOrderHtml(b, {
+            label,
+            date: o.orderedAt?.toISOString().slice(0, 10) ?? null,
+            expectedAt: o.expectedAt?.toISOString().slice(0, 10) ?? null,
+            status: o.status,
+            orderedBy: o.createdBy.fullName,
+            supplier: {
+              name: o.supplier.name,
+              contactName: o.supplier.contactName,
+              address: o.supplier.address,
+              phone: o.supplier.phone,
+              email: o.supplier.email,
+            },
+            lines: o.lines.map((l) => ({
+              description:
+                l.sku.product.sellAs === 'SET'
+                  ? `${l.sku.product.name} — ${l.sku.piece.name}`
+                  : l.sku.product.name,
+              sub: `${l.sku.variant.name} · ${l.sku.code}${l.forComponent ? ` · Special order (our ref. #${l.forComponent.line.invoice.number})` : ''}`,
+              quantity: l.quantity,
+              unitCost: l.unitCost.toFixed(2),
+              amount: round2(money(l.unitCost.toString()).times(l.quantity)).toFixed(2),
+            })),
+            subtotal: t.subtotal.toFixed(2),
+            gstPct: money(gstPct).toString(),
+            gst: t.gst.toFixed(2),
+            total: t.total.toFixed(2),
+            notes: o.notes,
           }),
         };
       }

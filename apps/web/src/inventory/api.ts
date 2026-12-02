@@ -113,7 +113,7 @@ export interface RestockLine {
   restockLevel: number;
   target: number;
   soldLast30Days: number;
-  onOrder: number | null;
+  onOrder: number;
   suggested: number;
   reasons: RestockReason[];
   blocked: string[];

@@ -45,7 +45,7 @@ export class EmailService {
   ) {}
 
   /** Put an email in the queue. Returns at once, online or not. */
-  async queue(input: z.output<typeof EmailSchema>, by: AuthContext) {
+  async queue(input: { kind: DocumentKind; id: string; to: string }, by: AuthContext) {
     const doc = await this.documents.html(input.kind, input.id);
     const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
     const payload: EmailPayload = {

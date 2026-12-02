@@ -27,6 +27,13 @@ the API is bypassed (run SQL directly in the test).
 | BusinessSettings | `id = 1`, `"minProfitPct" BETWEEN 0 AND 100`, `"returnWindowDays" >= 0` |
 | DocumentCounter | `"nextNumber" >= 1` |
 | StockTransfer | `"fromLocationId" <> "toLocationId"` |
+| PurchaseOrderLine *(Phase 08)* | `quantity > 0 AND "receivedQty" BETWEEN 0 AND quantity`, `"unitCost" >= 0` |
+| GoodsReceiptLine *(Phase 08)* | `quantity >= 0 AND "damagedQty" >= 0 AND quantity + "damagedQty" > 0`, `"unitCost" >= 0` |
+| SupplierBill *(Phase 08)* | `subtotal > 0`, `0 <= "taxTotal" <= subtotal`, `total = subtotal + "taxTotal"`, `"amountPaid" >= 0`, `"amountCredited" >= 0`, `"amountPaid" + "amountCredited" <= total` |
+| SupplierPayment *(Phase 08)* | `amount > 0` |
+| SupplierReturn *(Phase 08)* | `subtotal > 0`, `"taxTotal" >= 0`, `"creditAmount" = subtotal + "taxTotal"` (credit = cost + GST, owner 2026-12-02) |
+| SupplierReturnLine *(Phase 08)* | `quantity > 0 AND "unitCost" >= 0` |
+| SupplierCreditAllocation *(Phase 08)* | `amount > 0` |
 
 ## Triggers
 
@@ -34,6 +41,9 @@ the API is bypassed (run SQL directly in the test).
 2. **No deletes on money/stock documents** — `Invoice`, `InvoiceLine`, `InvoiceLineComponent`, `CreditNote`, `CreditNoteLine`, `Payment`, `PaymentAllocation`, `Refund`, `ReturnRecord`, `ReturnRecordLine`, `StoreCreditTransaction`, `Expense`, `GoodsReceipt`, `GoodsReceiptLine`, `SupplierBill`, `SupplierPayment`: `BEFORE DELETE` → raise exception.
 3. **Issued invoices are frozen** — `BEFORE UPDATE` on `Invoice`: only `status`, `amountPaid`, `amountCredited`, `notes` may change. Same idea for `InvoiceLine` (nothing may change) and `InvoiceLineComponent` (only `deliveredQty`, `returnedQty`).
 4. **Allocation limits** — after insert on `PaymentAllocation`: Σ allocations of the payment ≤ payment.amount; Σ allocations of the invoice ≤ invoice.total − invoice.amountCredited.
+4b. **Supplier allocation limits** *(Phase 08)* — after insert/update on `SupplierPaymentAllocation`: Σ allocations of the payment ≤ payment.amount; on `SupplierCreditAllocation`: Σ allocations of the supplier return ≤ its `creditAmount`.
+4c. **Supplier bills are entered once** *(Phase 08)* — `BEFORE UPDATE` on `SupplierBill`: only `status`, `amountPaid`, `amountCredited`, `dueDate` may change (void and enter again). `GoodsReceipt` and `GoodsReceiptLine` never change (append-only).
+4d. **No deletes** *(Phase 08)* — also `SupplierPaymentAllocation`, `SupplierReturn`, `SupplierReturnLine`, `SupplierCreditAllocation`.
 5. **Store credit never negative** — after insert on `StoreCreditTransaction`: Σ amount for the customer ≥ 0.
 6. **Set availability is never stored** — no trigger needed; document only.
 

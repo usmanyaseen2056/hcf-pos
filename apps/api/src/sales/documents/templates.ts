@@ -473,3 +473,54 @@ export function creditNoteHtml(b: Business, d: CreditNoteDoc): string {
     <div class="foot"><p>This credit note reduces invoice #${d.invoiceNumber}. The original invoice is not changed.</p></div>`,
   );
 }
+
+// ── Purchase order (to the supplier) ──────────────────────────────────────
+
+export interface PurchaseOrderDoc {
+  label: string;
+  date: string | null;
+  expectedAt: string | null;
+  status: string;
+  orderedBy: string;
+  supplier: {
+    name: string;
+    contactName: string | null;
+    address: string | null;
+    phone: string | null;
+    email: string | null;
+  };
+  lines: { description: string; sub: string; quantity: number; unitCost: string; amount: string }[];
+  subtotal: string;
+  gstPct: string;
+  gst: string;
+  total: string;
+  notes: string | null;
+}
+
+export function purchaseOrderHtml(b: Business, d: PurchaseOrderDoc): string {
+  return page(
+    `Purchase order ${d.label}`,
+    `${header(b, 'PURCHASE ORDER', [
+      `<p>No.</p><p class="no">${esc(d.label)}</p>`,
+      `<p>Date: ${esc(d.date ?? '—')}</p>`,
+      d.expectedAt ? `<p>Expected: ${esc(d.expectedAt)}</p>` : '',
+      `<p>Ordered by: ${esc(d.orderedBy)}</p>`,
+    ])}
+    <div class="parties">
+      <div><p class="label">SUPPLIER</p><p><strong>${esc(d.supplier.name)}</strong></p>${
+        d.supplier.contactName ? `<p>Attn: ${esc(d.supplier.contactName)}</p>` : ''
+      }<p>${esc(d.supplier.address ?? '')}</p><p>${esc([d.supplier.phone, d.supplier.email].filter(Boolean).join(' · '))}</p></div>
+      <div><p class="label">DELIVER TO</p><p><strong>${esc(b.name)}</strong></p><p>${esc(b.address)}</p></div>
+    </div>
+    <table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Unit cost</th><th class="num">Amount</th></tr></thead><tbody>
+    ${d.lines.map((l) => `<tr><td>${esc(l.description)}<div class="sub">${esc(l.sub)}</div></td><td class="num">${l.quantity}</td><td class="num">${n(l.unitCost)}</td><td class="num">${n(l.amount)}</td></tr>`).join('')}
+    </tbody></table>
+    ${totalsTable([
+      ['Subtotal', $(d.subtotal)],
+      [`GST ${d.gstPct}%`, $(d.gst)],
+      ['Total', $(d.total), 'grand'],
+    ])}
+    ${d.notes ? `<p style="margin-top:10px"><strong>Notes:</strong> ${esc(d.notes)}</p>` : ''}
+    <div class="foot"><p>Please quote ${esc(d.label)} on your delivery note and bill. Prices in Canadian dollars, before GST.</p></div>`,
+  );
+}

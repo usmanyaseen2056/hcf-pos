@@ -1324,10 +1324,13 @@ model SupplierBill {
   taxTotal        Decimal                   @db.Decimal(12, 2)
   total           Decimal                   @db.Decimal(12, 2)
   amountPaid      Decimal                   @default(0) @db.Decimal(12, 2)
+  /// Supplier credit (returns) applied to this bill (Phase 08). Open = total − amountPaid − amountCredited.
+  amountCredited  Decimal                   @default(0) @db.Decimal(12, 2)
   status          BillStatus                @default(OPEN)
   supplier        Supplier                  @relation(fields: [supplierId], references: [id])
   goodsReceipt    GoodsReceipt?             @relation(fields: [goodsReceiptId], references: [id])
   allocations     SupplierPaymentAllocation[]
+  creditAllocations SupplierCreditAllocation[]
 
   @@unique([supplierId, supplierBillNo])
 }
@@ -1360,11 +1363,17 @@ model SupplierReturn {
   number       Int                  @unique
   supplierId   String               @db.Uuid
   at           DateTime             @default(now()) @db.Timestamptz(3)
+  /// Returned units × cost (before GST).
+  subtotal     Decimal              @default(0) @db.Decimal(12, 2)
+  /// GST on the supplier credit (lowers GST paid for the GST report).
+  taxTotal     Decimal              @default(0) @db.Decimal(12, 2)
+  /// subtotal + taxTotal (owner 2026-12-02: the credit is cost + GST).
   creditAmount Decimal              @db.Decimal(12, 2)
   note         String?
   createdById  String               @db.Uuid
   supplier     Supplier             @relation(fields: [supplierId], references: [id])
   lines        SupplierReturnLine[]
+  allocations  SupplierCreditAllocation[]
   createdBy User @relation("SupplierReturn_createdById", fields: [createdById], references: [id])
 }
 
@@ -1379,6 +1388,19 @@ model SupplierReturnLine {
   return     SupplierReturn @relation(fields: [returnId], references: [id])
   sku Sku @relation("SupplierReturnLine_skuId", fields: [skuId], references: [id])
   location Location @relation("SupplierReturnLine_locationId", fields: [locationId], references: [id])
+}
+
+/// A supplier credit (from a return) applied to a bill (Phase 08). What is not applied yet stays as
+/// supplier credit and is applied to the next bill.
+model SupplierCreditAllocation {
+  returnId String         @db.Uuid
+  billId   String         @db.Uuid
+  amount   Decimal        @db.Decimal(12, 2)
+  at       DateTime       @default(now()) @db.Timestamptz(3)
+  return   SupplierReturn @relation(fields: [returnId], references: [id])
+  bill     SupplierBill   @relation(fields: [billId], references: [id])
+
+  @@id([returnId, billId])
 }
 
 // ───────────────────────────── EXPENSES ─────────────────────────────

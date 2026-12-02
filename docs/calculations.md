@@ -197,6 +197,10 @@ where `onHandAll` = sellable on-hand across all locations before the receipt.
 |---|---|---|
 | 10.1 | 4 on hand @ 720.0000, receive 4 @ 760.00 | 740.0000 |
 | 10.2 | 0 on hand, receive 3 @ 95.00 | 95.0000 |
+| 10.3 | 1 on hand @ 720.0000, receive 3 good @ 760.00 + 1 damaged *(Phase 08)* | 750.0000 — damaged units are not in `q` (they go to Damaged stock, never sellable) |
+
+Only good units change the average. A supplier return takes units out at their cost without changing
+the average of what is left.
 
 ## 11. Availability
 
@@ -279,3 +283,34 @@ are never suggested. The suggestion can be changed on screen before printing or 
 | 15.7 | Modern Sofa Set Grey: Sofa 2, Loveseat 2, Chair 0 (alert 1 each, Re-stock to 4) | only the Chair is listed (Out, blocks the set), suggested **4**; Sofa and Loveseat not listed |
 | 15.8 | Ria Chair Grey: available 4, alert 2, Re-stock to 0, sizes "Table + 4 chairs" and "Table + 6 chairs" (setNeed 6) | on the list (blocks "Table + 6 chairs"), target 6, suggested **2** |
 | 15.9 | Re-stock to 1 with alert 1 | refused: "Re-stock to (1) must be more than the low-stock alert (1), or empty." |
+
+## 16. Purchases, supplier bills, payments and credits *(added in Phase 08, owner 2026-12-02)*
+
+```
+PO / bill / return subtotal = Σ quantity × unit cost         (cost before GST, 2 decimals)
+GST                         = round2(subtotal × rate)         once per document (pre-filled; on a bill or
+                                                              supplier credit it may be changed to match
+                                                              the supplier's paper, 0 ≤ GST ≤ subtotal)
+bill open                   = total − paid − credit applied   (never below 0)
+bill status                 = Paid when open = 0; Partly paid when anything is paid or credited; else Open
+supplier balance (we owe)   = Σ bills − Σ payments − Σ return credits   (below 0 = the supplier owes us)
+```
+- **Goods in**: good + damaged on a line ≤ ordered − received before. Damaged units count as received
+  and go to Damaged stock.
+- **Payment** (e-Transfer, card, cash, cheque): shared over the ticked bills **oldest first**; it may not
+  be more than what is open on them (no deposits before go-live).
+- **Supplier return credit** = returned units × unit cost **+ GST** (supplier credit note). It goes on the
+  chosen bill first, then on the other open bills oldest first; what is left stays as supplier credit and
+  is used automatically by the next bill. A void bill is never paid or credited.
+
+| # | Case | Expected |
+|---|---|---|
+| 16.1 | PO 4 × Milano Charcoal @ 760.00 | subtotal 3,040.00 · GST 152.00 · total 3,192.00 |
+| 16.2 | Pay 1,596.00 on bill 3,192.00 | bill Partly paid, open 1,596.00; supplier balance 1,596.00 |
+| 16.3 | Return 1 damaged @ 760.00 (credit 760.00 + GST 38.00 = 798.00) to that bill | bill open 798.00; supplier balance 798.00 |
+| 16.4 | Pay 1,000.00 on bills open 500.00 (older) and 800.00 | 500.00 · 500.00; the older bill Paid |
+| 16.5 | Pay 1,400.00 on bills open 500.00 and 800.00 | refused: 100.00 more than owed (1,300.00) |
+| 16.6 | Credit 900.00 on a bill open 798.00 | 798.00 applied (Paid), 102.00 left as supplier credit; balance −102.00 |
+| 16.7 | Next bill 500.00 with 102.00 supplier credit left | 102.00 applied; bill open 398.00 |
+| 16.8 | Line ordered 4, received 3 before; receive 1 good + 1 damaged | refused: only 1 still to come |
+

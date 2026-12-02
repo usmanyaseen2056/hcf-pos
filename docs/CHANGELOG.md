@@ -1,5 +1,41 @@
 # Changelog
 
+## Phase 08 — purchases and suppliers (2026-12-03)
+
+- **Owner decisions (2026-12-02)**: a supplier return credits cost **+ GST**; the credit goes on a
+  chosen bill first, then the oldest open bills, and what is left is used by the next bill; anyone
+  with `PURCHASING` sees purchase costs (average cost and profit still need `SEE_COST_PROFIT`); no
+  supplier deposits before go-live (a payment is never more than what is owed on the ticked bills).
+- **Purchase orders** (`/api/purchasing/orders`): Draft / Sent / Partly received / Received /
+  Closed / Cancelled; change until goods arrive; special-order lines linked to an
+  `InvoiceLineComponent`; "Add low-stock items"; PDF (`purchase-order` document, US Letter) and
+  email (outbox); one draft per supplier from the Re-stock list (`POST orders/from-restock`).
+- **Goods in** (`POST orders/:id/receive`, GR-n): partial receipts, damaged on arrival → Damaged
+  stock with a `DamagedItem`, weighted average cost from the good units (core
+  `weightedAverageCost`; vector **10.3** = 750.0000). Stock movements carry the purchase cost.
+- **Re-stock list**: "On order" = ordered − received on Draft / Sent / Partly received orders;
+  "Last purchase cost" from the latest goods receipt.
+- **Suppliers** (`/api/purchasing/suppliers`): add / edit / deactivate, balances, ledger, bills
+  (GST paid, pre-filled from the goods receipt, void while unpaid), payments (e-Transfer, card,
+  cash, cheque) shared oldest first, supplier returns (damaged or good stock) with credit.
+- **Core** `purchasing.ts` (calculations **§16**, vectors 16.1–16.8): `purchaseTotals`,
+  `documentTotal`, `billOpen`, `billState`, `allocateSupplierPayment`, `applySupplierCredit`,
+  `supplierBalance`, `checkReceive`.
+- **Schema** (both copies + `database-rules.md`, migration `purchasing`): `SupplierBill.amountCredited`,
+  `SupplierReturn.subtotal` + `taxTotal` (the credit's GST lowers GST paid in the Phase 09 GST
+  report) and the new table `SupplierCreditAllocation` (credit → bill) — 71 tables. CHECKs on
+  purchase-order, receipt, bill, payment and return amounts; bills frozen except paid / credited /
+  status / due date; receipts append-only; supplier allocation limits; no deletes.
+- **Screens**: Purchases (orders, supplier payments, supplier returns), New / edit purchase order
+  with Receive goods, Suppliers (cards, list, ledger, bills; Enter bill, Record payment, Return
+  items). Re-stock: "Create purchase orders".
+- **Sample data** (`pnpm db:seed` only): PO-29 received + bill PI-2201 part paid ([Supplier B]
+  owes 844.00), PO-30 sent ([Supplier C]); next PO is still PO-31.
+- Tests: `apps/api/test/purchasing.test.ts` (checklist 1–4 with the exact numbers, partial / close
+  / cancel, Re-stock "On order" and orders from it, special orders, PDF and email, leftover credit,
+  permissions, database rules, sample seed), `e2e/sales3-purchasing.spec.ts` (checklist in the
+  browser).
+
 ## Phase 07 — returns, exchanges, credit notes, store credit (2026-12-02)
 
 - **Returns** (`GET /invoices/:id/returnable`, `POST /returns/preview`, `POST /returns`): only

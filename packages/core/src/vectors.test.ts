@@ -18,6 +18,16 @@ import { restockLevelProblem, restockSuggestion } from './restock.js';
 import { availableQuantity, setAvailableQuantity } from './stock.js';
 import { documentTotals, taxRateOn } from './totals.js';
 import { invoiceBalance } from './balance.js';
+import {
+  allocateSupplierPayment,
+  applySupplierCredit,
+  billOpen,
+  billState,
+  checkReceive,
+  documentTotal,
+  purchaseTotals,
+  supplierBalance,
+} from './purchasing.js';
 
 /** Decimal → "1234.56" so expectations show the exact cents. */
 const c = (value: Decimal) => value.toFixed(2);
@@ -506,6 +516,16 @@ describe('§10 weighted average cost', () => {
     });
     expect(c4(avg)).toBe('95.0000');
   });
+
+  it('10.3 1 on hand @ 720.0000, receive 3 good @ 760.00 (+1 damaged, not counted) → 750.0000', () => {
+    const avg = weightedAverageCost({
+      onHandAll: 1,
+      oldAvgCost: '720.0000',
+      receivedQuantity: 3,
+      unitCost: '760.00',
+    });
+    expect(c4(avg)).toBe('750.0000');
+  });
 });
 
 // §11 Availability ──────────────────────────────────────────────────────────
@@ -711,5 +731,87 @@ describe('§15 re-stock list', () => {
   it('refuses parts that are not whole numbers', () => {
     expectError(() => r(1.5, 1, 5), 'INVALID_INPUT');
     expectError(() => r(1, -1, 5), 'INVALID_INPUT');
+  });
+});
+
+// §16 Purchases, supplier bills, payments and credits ─────────────────────────
+
+describe('§16 purchases and suppliers', () => {
+  it('16.1 PO 4 × Milano Charcoal @ 760.00 → 3,040.00 + GST 152.00 = 3,192.00', () => {
+    const t = purchaseTotals([{ quantity: 4, unitCost: '760.00' }], '5');
+    expect([c(t.subtotal), c(t.gst), c(t.total)]).toEqual(['3040.00', '152.00', '3192.00']);
+    expect(c(documentTotal(t.subtotal, t.gst))).toBe('3192.00');
+  });
+
+  it('16.2 pay 1,596.00 on bill 3,192.00 → Partly paid, open 1,596.00, balance 1,596.00', () => {
+    expect(cents(allocateSupplierPayment('1596.00', ['3192.00']))).toEqual(['1596.00']);
+    expect(c(billOpen('3192.00', '1596.00', '0'))).toBe('1596.00');
+    expect(billState('3192.00', '1596.00', '0')).toBe('PARTIALLY_PAID');
+    expect(c(supplierBalance({ bills: ['3192.00'], payments: ['1596.00'], credits: [] }))).toBe(
+      '1596.00',
+    );
+  });
+
+  it('16.3 return 1 damaged @ 760.00 → credit 798.00 on the bill; open 798.00, balance 798.00', () => {
+    const credit = purchaseTotals([{ quantity: 1, unitCost: '760.00' }], '5');
+    expect([c(credit.subtotal), c(credit.gst), c(credit.total)]).toEqual([
+      '760.00',
+      '38.00',
+      '798.00',
+    ]);
+    const applied = applySupplierCredit(credit.total, ['1596.00']);
+    expect(cents(applied.parts)).toEqual(['798.00']);
+    expect(c(applied.left)).toBe('0.00');
+    expect(c(billOpen('3192.00', '1596.00', '798.00'))).toBe('798.00');
+    expect(
+      c(supplierBalance({ bills: ['3192.00'], payments: ['1596.00'], credits: ['798.00'] })),
+    ).toBe('798.00');
+  });
+
+  it('16.4 pay 1,000.00 on bills open 500.00 and 800.00 → 500.00 · 500.00', () => {
+    expect(cents(allocateSupplierPayment('1000.00', ['500.00', '800.00']))).toEqual([
+      '500.00',
+      '500.00',
+    ]);
+    expect(billState('500.00', '500.00', '0')).toBe('PAID');
+  });
+
+  it('16.5 pay 1,400.00 on bills open 500.00 and 800.00 → refused', () => {
+    expectError(
+      () => allocateSupplierPayment('1400.00', ['500.00', '800.00']),
+      'PAYMENT_EXCEEDS_OWED',
+    );
+  });
+
+  it('16.6 credit 900.00 on a bill open 798.00 → 798.00 applied, 102.00 left, balance −102.00', () => {
+    const r = applySupplierCredit('900.00', ['798.00']);
+    expect(cents(r.parts)).toEqual(['798.00']);
+    expect(c(r.left)).toBe('102.00');
+    expect(
+      c(
+        supplierBalance({
+          bills: ['3192.00'],
+          payments: ['1596.00'],
+          credits: ['798.00', '900.00'],
+        }),
+      ),
+    ).toBe('-102.00');
+  });
+
+  it('16.7 next bill 500.00 with 102.00 credit left → 102.00 applied, open 398.00', () => {
+    const r = applySupplierCredit('102.00', ['500.00']);
+    expect(cents(r.parts)).toEqual(['102.00']);
+    expect(c(billOpen('500.00', '0', '102.00'))).toBe('398.00');
+    expect(billState('500.00', '0', '102.00')).toBe('PARTIALLY_PAID');
+  });
+
+  it('16.8 ordered 4, received 3; receive 1 good + 1 damaged → refused', () => {
+    expectError(
+      () => checkReceive({ ordered: 4, receivedBefore: 3, good: 1, damaged: 1 }),
+      'RECEIPT_EXCEEDS_ORDER',
+    );
+    expect(checkReceive({ ordered: 4, receivedBefore: 0, good: 3, damaged: 1 })).toEqual({
+      stillToCome: 0,
+    });
   });
 });

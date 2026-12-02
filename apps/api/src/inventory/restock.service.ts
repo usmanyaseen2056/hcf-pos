@@ -33,8 +33,8 @@ export interface RestockLine {
   restockLevel: number;
   target: number;
   soldLast30Days: number;
-  /** Purchase orders arrive in Phase 08; until then null ("—"). */
-  onOrder: number | null;
+  /** Ordered from the supplier and not received yet (open purchase orders, Phase 08). */
+  onOrder: number;
   suggested: number;
   reasons: RestockReason[];
   /** "Set blocked: Chair (Grey) out of stock". */
@@ -61,6 +61,25 @@ function blockedMessages(row: InventoryRow, sku: SkuStock): string[] {
   });
 }
 
+/**
+ * Units on purchase orders not received yet (calculations.md §15 "onOrder"): ordered − received on
+ * every line of a Draft, Sent or Partly received order. A draft counts, so a list turned into draft
+ * orders is not suggested a second time.
+ */
+export async function onOrderBySku(
+  db: Pick<PrismaService, '$queryRaw'>,
+  skuIds?: string[],
+): Promise<Map<string, number>> {
+  const rows = await db.$queryRaw<{ skuId: string; qty: number }[]>`
+    SELECT l."skuId", sum(l.quantity - l."receivedQty")::int AS qty
+    FROM "PurchaseOrderLine" l JOIN "PurchaseOrder" o ON o.id = l."poId"
+    WHERE o.status IN ('DRAFT', 'SENT', 'PARTIALLY_RECEIVED')
+      AND (${skuIds ?? null}::uuid[] IS NULL OR l."skuId" = ANY(${skuIds ?? null}::uuid[]))
+    GROUP BY l."skuId"
+    HAVING sum(l.quantity - l."receivedQty") > 0`;
+  return new Map(rows.map((r) => [r.skuId, r.qty]));
+}
+
 @Injectable()
 export class RestockService {
   constructor(
@@ -75,6 +94,7 @@ export class RestockService {
     const rows = (await loadInventory(this.prisma, { isActive: true }, 100_000)).filter(
       (r) => r.active,
     );
+    const ordered = await onOrderBySku(this.prisma);
     const candidates = rows.flatMap((row) =>
       row.skus
         .filter((s) => s.isActive)
@@ -83,7 +103,7 @@ export class RestockService {
           sku,
           r: restockSuggestion({
             available: sku.available,
-            onOrder: 0,
+            onOrder: ordered.get(sku.skuId) ?? 0,
             lowStockLevel: sku.lowStockLevel,
             restockLevel: sku.restockLevel,
             setNeed: sku.setNeed,
@@ -114,7 +134,7 @@ export class RestockService {
       restockLevel: sku.restockLevel,
       target: r.target,
       soldLast30Days: sold.get(sku.skuId) ?? 0,
-      onOrder: null,
+      onOrder: ordered.get(sku.skuId) ?? 0,
       suggested: r.suggested,
       reasons: r.reasons,
       blocked: blockedMessages(row, sku),
@@ -153,8 +173,8 @@ export class RestockService {
     return new Map(rows.map((r) => [r.skuId, r.sold]));
   }
 
-  /** The cost on the latest goods-in line of each SKU (Phase 08 fills these). */
-  private async lastCosts(skuIds: string[]): Promise<Map<string, string>> {
+  /** The cost on the latest goods-in line of each SKU. */
+  async lastCosts(skuIds: string[]): Promise<Map<string, string>> {
     if (skuIds.length === 0) return new Map();
     const rows = await this.prisma.$queryRaw<{ skuId: string; cost: string }[]>`
       SELECT DISTINCT ON (gl."skuId") gl."skuId", gl."unitCost"::text AS cost
@@ -200,7 +220,7 @@ export class RestockService {
           l.warehouse,
           l.available,
           l.soldLast30Days,
-          l.onOrder ?? '—',
+          l.onOrder,
           qty,
           // Excel keeps numbers as its own floating point; the cost is only shown there.
           ...(seeCost ? [Number(l.lastCost)] : []),

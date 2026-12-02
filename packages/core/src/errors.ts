@@ -11,7 +11,9 @@ export type CalculationErrorCode =
   | 'DELIVERY_ALREADY_REFUNDED'
   | 'NOTHING_TO_PAY'
   | 'STOCK_NEGATIVE'
-  | 'STOCK_RESERVED';
+  | 'STOCK_RESERVED'
+  | 'PAYMENT_EXCEEDS_OWED'
+  | 'RECEIPT_EXCEEDS_ORDER';
 
 export class CalculationError extends Error {
   constructor(

@@ -22,6 +22,13 @@ import { InvoicePage } from './sales/InvoicePage';
 import { PaymentPage } from './sales/PaymentPage';
 import { ReturnsPage } from './sales/ReturnsPage';
 import { PosPage } from './sales/PosPage';
+import {
+  OrderPage,
+  PurchaseOrdersPage,
+  SupplierPaymentsPage,
+  SupplierReturnsPage,
+} from './purchasing/PurchasingPages';
+import { SuppliersPage } from './purchasing/SuppliersPage';
 import { EstimatePage, NewEstimatePage, QuotationPage, SalesListPage } from './sales/SalesPages';
 
 /** A page only for people with one of these permissions. The API refuses the rest anyway. */
@@ -62,6 +69,8 @@ export function AppRoutes({ me }: { me: Me }) {
     '/deliveries',
     '/expenses',
     '/returns',
+    '/purchases',
+    '/suppliers',
   ]);
   const placeholders = MENU.filter((item) => !built.has(item.path));
   const guard = (anyOf: PermissionCode[] | undefined, page: ReactNode) => (
@@ -153,6 +162,15 @@ export function AppRoutes({ me }: { me: Me }) {
           path="returns"
           element={guard(['RETURNS', 'SALE_CREATE'], <ReturnsPage me={me} />)}
         />
+        <Route path="purchases" element={guard(['PURCHASING'], <PurchaseOrdersPage />)} />
+        <Route path="purchases/orders/new" element={guard(['PURCHASING'], <OrderPage />)} />
+        <Route path="purchases/orders/:id" element={guard(['PURCHASING'], <OrderPage />)} />
+        <Route
+          path="purchases/payments"
+          element={guard(['PURCHASING'], <SupplierPaymentsPage />)}
+        />
+        <Route path="purchases/returns" element={guard(['PURCHASING'], <SupplierReturnsPage />)} />
+        <Route path="suppliers" element={guard(['PURCHASING'], <SuppliersPage />)} />
         <Route path="expenses" element={guard(['EXPENSE_ADD', 'REPORTS_ALL'], <ExpensesPage />)} />
         <Route path="sign-in" element={<Navigate to="/" replace />} />
         <Route path="*" element={<NotFoundPage />} />

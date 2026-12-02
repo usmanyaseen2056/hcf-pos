@@ -12,6 +12,8 @@ export interface StockChange {
   qty: number;
   reason: StockReason;
   note?: string | null;
+  /** Cost per unit written on the movement; default the SKU's average cost. Goods in: the purchase cost. */
+  unitCost?: string;
 }
 
 /** Who made the change and which document it belongs to (written on every movement). */
@@ -110,7 +112,7 @@ export class StockService {
         status: c.status,
         qtyChange: c.qty,
         reason: c.reason,
-        unitCost: cost.get(c.skuId) ?? 0,
+        unitCost: c.unitCost ?? cost.get(c.skuId) ?? 0,
         sourceType: source.sourceType,
         sourceId: source.sourceId,
         userId: source.userId,

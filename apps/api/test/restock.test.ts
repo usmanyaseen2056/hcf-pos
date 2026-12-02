@@ -28,7 +28,7 @@ interface Line {
   target: number;
   suggested: number;
   soldLast30Days: number;
-  onOrder: number | null;
+  onOrder: number;
   reasons: string[];
   blocked: string[];
   lastCost?: string;
@@ -161,7 +161,7 @@ describe('the Re-stock list', () => {
       suggested: 3,
       reasons: ['low'],
       soldLast30Days: 0,
-      onOrder: null,
+      onOrder: 0, // no purchase orders in this test
     });
   });
 
@@ -232,7 +232,7 @@ describe('the Re-stock list', () => {
     expect(rows.some((r) => r[0] === `Supplier: ${supplier}`)).toBe(true);
     const tableRow = rows.find((r) => r[0] === table.code)!;
     // SKU | Item | Showroom | Warehouse | Available | Sold | On order | Order qty | Cost | Note
-    expect(tableRow.slice(2, 9)).toEqual([0, 1, 1, 0, '—', 7, 400]);
+    expect(tableRow.slice(2, 9)).toEqual([0, 1, 1, 0, 0, 7, 400]);
     const skuRows = rows.filter(
       (r) => typeof r[0] === 'string' && lines(list).some((l) => l.code === r[0]),
     );
