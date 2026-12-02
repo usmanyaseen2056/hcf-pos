@@ -353,7 +353,8 @@ export const useEmails = (documentId: string) =>
 
 /** Open a printable PDF in a new tab (the browser's Print prints it on Letter). */
 export function openPdf(
-  kind: 'invoice' | 'receipt' | 'thermal' | 'estimate' | 'quotation' | 'delivery-note',
+  kind:
+    'invoice' | 'receipt' | 'thermal' | 'estimate' | 'quotation' | 'delivery-note' | 'credit-note',
   id: string,
 ) {
   window.open(`/api/documents/${kind}/${id}.pdf`, '_blank', 'noopener');

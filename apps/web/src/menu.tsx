@@ -114,7 +114,8 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Returns',
     path: '/returns',
-    anyOf: ['RETURNS'],
+    // A Cashier starts a return; a Manager or the Owner approves it with a PIN.
+    anyOf: ['RETURNS', 'SALE_CREATE'],
     icon: (
       <svg {...iconProps}>
         <path d="M9 14l-5-5 5-5" />

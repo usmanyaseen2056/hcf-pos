@@ -1,5 +1,32 @@
 # Changelog
 
+## Phase 07 — returns, exchanges, credit notes, store credit (2026-12-02)
+
+- **Returns** (`GET /invoices/:id/returnable`, `POST /returns/preview`, `POST /returns`): only
+  delivered / picked-up pieces; Manager/Owner PIN (approval action `RETURN`, permission `RETURNS`);
+  a Cashier may start it. Money from core `creditNote` (§7: allocated share, GST once per note and
+  capped, last-return rule, delivery only when ticked). The credit first lowers the open balance;
+  the rest goes back by a method used on the invoice (capped per method) or store credit; cash
+  refunds rounded to 5¢ with `Refund.cashRounding`. Stock back to the chosen location (RETURN
+  movement) or to Damaged stock with a `DamagedItem`. Free items: stock back, no credit note, still
+  recorded. Activity log `RETURN_RECORDED`.
+- **Return window**: `BusinessSettings.returnWindowDays` (default 14, Settings → Business), counted
+  from the day of delivery or pickup; after it the approver must be the Owner, with a reason.
+- **Exchange** (`POST /exchanges`): the return and the new invoice in one transaction; the credit
+  pays the new invoice (store credit used at once), the customer pays the difference (8.1 = 68.14)
+  or gets it back / keeps it as store credit. `Exchange` row links the two.
+- **Credit note PDF** (CN-…, from the CreditNote mock-up; GST per line shared out of the note's
+  GST so the lines add up). Credit notes with a PDF button on the invoice; store credit history on
+  the customer profile (`GET /customers/:id/store-credit`).
+- **Schema** (both copies + `database-rules.md`, migration `returns`): `ReturnRecord` +
+  `ReturnRecordLine` (who, why, condition, location, override reason — 70 tables),
+  `BusinessSettings.returnWindowDays` default 14, `Refund.cashRounding`; no-delete triggers and
+  CHECKs for the new tables. Core now also exports `allocateProportionally`.
+- **Sample data** (`pnpm db:seed` only): finished sales #182 (past the window) and #183 (vector
+  3.1, delivered); next numbers stay 184 / R-312 / DN-71. Return policy text says 14 days.
+- Tests: `apps/api/test/returns.test.ts` (checklist 1–5, PINs, window, method caps, cash rounding,
+  not-delivered), `e2e/sales2-returns.spec.ts` (return to store credit, full return, exchange).
+
 ## Fix — owner testing of Phases 05/06: product forms and menu (2026-12-01)
 
 - Menu: Customers and POS (New Sale) swapped. Product forms: Category first, then Product name.

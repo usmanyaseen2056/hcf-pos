@@ -20,11 +20,11 @@ describe('Prisma client through the PostgreSQL driver adapter', () => {
     expect(rows).toEqual([{ ok: 1 }]);
   });
 
-  it('sees the migrated schema (all 68 tables)', async () => {
+  it('sees the migrated schema (all 70 tables)', async () => {
     const rows = await prisma.$queryRaw<{ count: bigint }[]>`
       SELECT count(*) AS count FROM information_schema.tables
       WHERE table_schema = 'public' AND table_name <> '_prisma_migrations'`;
-    expect(Number(rows[0]?.count)).toBe(68);
+    expect(Number(rows[0]?.count)).toBe(70);
     // A typed model query also works through the adapter.
     await expect(prisma.documentCounter.count()).resolves.toBeGreaterThanOrEqual(0);
   });

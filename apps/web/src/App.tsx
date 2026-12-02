@@ -20,6 +20,7 @@ import { CustomersPage } from './sales/CustomersPage';
 import { DeliveriesPage, ExpensesPage, MarkDeliveredPage } from './sales/DeliveriesPages';
 import { InvoicePage } from './sales/InvoicePage';
 import { PaymentPage } from './sales/PaymentPage';
+import { ReturnsPage } from './sales/ReturnsPage';
 import { PosPage } from './sales/PosPage';
 import { EstimatePage, NewEstimatePage, QuotationPage, SalesListPage } from './sales/SalesPages';
 
@@ -60,6 +61,7 @@ export function AppRoutes({ me }: { me: Me }) {
     '/customers',
     '/deliveries',
     '/expenses',
+    '/returns',
   ]);
   const placeholders = MENU.filter((item) => !built.has(item.path));
   const guard = (anyOf: PermissionCode[] | undefined, page: ReactNode) => (
@@ -146,6 +148,10 @@ export function AppRoutes({ me }: { me: Me }) {
         <Route
           path="deliveries/:id/done"
           element={guard(['DELIVERY_MANAGE'], <MarkDeliveredPage />)}
+        />
+        <Route
+          path="returns"
+          element={guard(['RETURNS', 'SALE_CREATE'], <ReturnsPage me={me} />)}
         />
         <Route path="expenses" element={guard(['EXPENSE_ADD', 'REPORTS_ALL'], <ExpensesPage />)} />
         <Route path="sign-in" element={<Navigate to="/" replace />} />

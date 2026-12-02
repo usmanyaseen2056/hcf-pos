@@ -32,6 +32,7 @@ import { DocumentsService, type DocumentKind } from './documents/documents.servi
 import { EmailSchema, EmailService } from './email.service.js';
 import { CancelSchema, InvoicesService, type ListFilter } from './invoices.service.js';
 import { PaymentSchema, PaymentsService } from './payments.service.js';
+import { ExchangeSchema, PreviewSchema, ReturnSchema, ReturnsService } from './returns.service.js';
 import { CartSchema } from './pricing.js';
 import { ConfirmSchema, EstimateSchema, QuotationSchema, SalesService } from './sales.service.js';
 
@@ -46,6 +47,9 @@ class ScheduleDto extends zodDto(ScheduleSchema) {}
 class UpdateDeliveryDto extends zodDto(UpdateDeliverySchema) {}
 class DoneDto extends zodDto(DoneSchema) {}
 class EmailDto extends zodDto(EmailSchema) {}
+class ReturnDto extends zodDto(ReturnSchema) {}
+class ReturnPreviewDto extends zodDto(PreviewSchema) {}
+class ExchangeDto extends zodDto(ExchangeSchema) {}
 class ConvertDto extends zodDto(
   z.object({
     fulfilment: z
@@ -76,6 +80,7 @@ const DOCS: DocumentKind[] = [
   'estimate',
   'quotation',
   'delivery-note',
+  'credit-note',
 ];
 
 function sendPdf(res: Response, file: { bytes: Buffer; fileName: string }) {
@@ -95,6 +100,7 @@ export class SalesController {
     private readonly deliveries: DeliveriesService,
     private readonly documents: DocumentsService,
     private readonly email: EmailService,
+    private readonly returns: ReturnsService,
     private readonly prisma: PrismaService,
     private readonly config: AppConfigService,
     private readonly clock: Clock,
@@ -307,6 +313,38 @@ export class SalesController {
     @Auth() auth: AuthContext,
   ) {
     return this.invoices.cancel(id, body, auth);
+  }
+
+  // ── Returns & exchanges (Phase 07). A Cashier may start one; the approval token is the PIN. ──
+  @RequirePermission('SALE_CREATE', 'RETURNS')
+  @Get('invoices/:id/returnable')
+  returnable(@Param('id', ParseUUIDPipe) id: string) {
+    return this.returns.returnable(id);
+  }
+
+  @RequirePermission('SALE_CREATE', 'RETURNS')
+  @Post('returns/preview')
+  @HttpCode(200)
+  returnPreview(@Body() body: ReturnPreviewDto) {
+    return this.returns.preview(body);
+  }
+
+  @RequirePermission('SALE_CREATE', 'RETURNS')
+  @Post('returns')
+  createReturn(@Body() body: ReturnDto, @Auth() auth: AuthContext) {
+    return this.returns.createReturn(body, auth);
+  }
+
+  @RequirePermission('SALE_CREATE')
+  @Post('exchanges')
+  exchange(@Body() body: ExchangeDto, @Auth() auth: AuthContext) {
+    return this.returns.exchange(body, auth);
+  }
+
+  @RequirePermission('CUSTOMER_MANAGE', 'SALE_CREATE')
+  @Get('customers/:id/store-credit')
+  storeCredit(@Param('id', ParseUUIDPipe) id: string) {
+    return this.returns.storeCreditLedger(id);
   }
 
   // ── Documents & email ───────────────────────────────────────────────────────

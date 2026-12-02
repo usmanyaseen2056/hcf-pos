@@ -3,6 +3,7 @@ export * from './money.js';
 export * from './errors.js';
 export * from './lines.js';
 export * from './billDiscount.js';
+export * from './allocate.js';
 export * from './totals.js';
 export * from './cash.js';
 export * from './sets.js';

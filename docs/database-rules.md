@@ -11,6 +11,9 @@ the API is bypassed (run SQL directly in the test).
 | StockLevel | `"onHand" >= 0 AND "damaged" >= 0` |
 | SetSizeComponent | `quantity > 0` |
 | DamagedItem | `quantity > 0` |
+| ReturnRecordLine | `quantity > 0 AND amount >= 0` |
+| ReturnRecord | `"appliedToBalance" >= 0 AND refunded >= 0` |
+| Refund | `"cashRounding" = 0 OR method = 'CASH'`; `abs("cashRounding") <= 0.02` |
 | Sku | `price >= 0 AND "avgCost" >= 0 AND "lowStockLevel" >= 0 AND "restockLevel" >= 0` |
 | InvoiceLine | `quantity > 0`, `"discountAmount" >= 0`, `"lineTotal" >= 0`, `"lineTotal" = round(quantity * "unitPrice", 2) - "discountAmount"` |
 | InvoiceLineComponent | `quantity > 0`, `"deliveredQty" BETWEEN 0 AND quantity`, `"returnedQty" BETWEEN 0 AND quantity` (a delivered piece can later be returned, so the two are not added together) |
@@ -28,7 +31,7 @@ the API is bypassed (run SQL directly in the test).
 ## Triggers
 
 1. **Append-only tables** — `ActivityLog`, `StockMovement`: `BEFORE UPDATE OR DELETE` → raise exception.
-2. **No deletes on money/stock documents** — `Invoice`, `InvoiceLine`, `InvoiceLineComponent`, `CreditNote`, `CreditNoteLine`, `Payment`, `PaymentAllocation`, `Refund`, `StoreCreditTransaction`, `Expense`, `GoodsReceipt`, `GoodsReceiptLine`, `SupplierBill`, `SupplierPayment`: `BEFORE DELETE` → raise exception.
+2. **No deletes on money/stock documents** — `Invoice`, `InvoiceLine`, `InvoiceLineComponent`, `CreditNote`, `CreditNoteLine`, `Payment`, `PaymentAllocation`, `Refund`, `ReturnRecord`, `ReturnRecordLine`, `StoreCreditTransaction`, `Expense`, `GoodsReceipt`, `GoodsReceiptLine`, `SupplierBill`, `SupplierPayment`: `BEFORE DELETE` → raise exception.
 3. **Issued invoices are frozen** — `BEFORE UPDATE` on `Invoice`: only `status`, `amountPaid`, `amountCredited`, `notes` may change. Same idea for `InvoiceLine` (nothing may change) and `InvoiceLineComponent` (only `deliveredQty`, `returnedQty`).
 4. **Allocation limits** — after insert on `PaymentAllocation`: Σ allocations of the payment ≤ payment.amount; Σ allocations of the invoice ≤ invoice.total − invoice.amountCredited.
 5. **Store credit never negative** — after insert on `StoreCreditTransaction`: Σ amount for the customer ≥ 0.

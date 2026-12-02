@@ -22,6 +22,12 @@ const schema = z.object({
   email: optional,
   gstNumber: optional,
   returnPolicyText: z.string().trim().min(1, 'Required'),
+  returnWindowDays: z
+    .string()
+    .trim()
+    .regex(/^\d{1,3}$/, 'Whole days, 0 to 365')
+    .refine((v) => Number(v) <= 365, 'Whole days, 0 to 365')
+    .transform(Number),
   thankYouText: optional,
   timeZone: z.string().trim().min(1, 'Required'),
 });
@@ -53,9 +59,18 @@ export function BusinessTab() {
   useEffect(() => {
     if (business.data) {
       const d = business.data;
-      form.reset(Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v ?? ''])));
+      form.reset(
+        Object.fromEntries(
+          Object.entries(d).map(([k, v]) => [k, typeof v === 'number' ? String(v) : (v ?? '')]),
+        ),
+      );
     } else if (business.isSuccess) {
-      form.reset({ province: 'AB', timeZone: 'America/Edmonton', city: 'Calgary' });
+      form.reset({
+        province: 'AB',
+        timeZone: 'America/Edmonton',
+        city: 'Calgary',
+        returnWindowDays: '14',
+      });
     }
   }, [business.data, business.isSuccess, form]);
   const save = useSave(
@@ -125,6 +140,18 @@ export function BusinessTab() {
               className="input textarea"
               rows={3}
               {...reg('returnPolicyText')}
+            />
+          </FormField>
+          <FormField
+            label="Return window (days after delivery or pickup)"
+            htmlFor="b-return-days"
+            error={e.returnWindowDays}
+          >
+            <input
+              id="b-return-days"
+              className="input"
+              inputMode="numeric"
+              {...reg('returnWindowDays')}
             />
           </FormField>
           <FormField label="Thank-you message" htmlFor="b-thanks" error={e.thankYouText}>

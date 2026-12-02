@@ -8,6 +8,7 @@ import { SettingsService } from '../../settings/settings.service.js';
 import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
 import { PdfService } from './pdf.service.js';
 import {
+  creditNoteHtml,
   deliveryNoteHtml,
   estimateHtml,
   invoiceHtml,
@@ -19,7 +20,7 @@ import {
 } from './templates.js';
 
 export type DocumentKind =
-  'invoice' | 'receipt' | 'thermal' | 'estimate' | 'quotation' | 'delivery-note';
+  'invoice' | 'receipt' | 'thermal' | 'estimate' | 'quotation' | 'delivery-note' | 'credit-note';
 
 const notFound = (what: string) =>
   new AppError('NOT_FOUND', `${what} not found.`, HttpStatus.NOT_FOUND);
@@ -307,6 +308,87 @@ export class DocumentsService {
             taxRatePct: pct(q.taxRatePct),
             taxTotal: q.taxTotal.toFixed(2),
             total: q.total.toFixed(2),
+          }),
+        };
+      }
+      case 'credit-note': {
+        const cn = await this.prisma.creditNote.findUnique({
+          where: { id },
+          include: {
+            invoice: { include: { customer: true } },
+            createdBy: { select: { fullName: true } },
+            approvedBy: { select: { fullName: true } },
+            refunds: true,
+            returnRecord: true,
+            exchange: { include: { newInvoice: { select: { number: true } } } },
+            lines: {
+              include: {
+                component: { include: { line: true, sku: { include: { variant: true } } } },
+              },
+            },
+          },
+        });
+        if (!cn) throw notFound('Credit note');
+        const r = cn.returnRecord;
+        const settled: { label: string; amount: string }[] = [];
+        if (r && r.appliedToBalance.greaterThan(0))
+          settled.push({ label: 'Off the invoice balance', amount: r.appliedToBalance.toFixed(2) });
+        for (const f of cn.refunds)
+          settled.push({
+            label: `Refunded: ${methodLabel(f.method)}${f.cashRounding.isZero() ? '' : ` (cash rounding ${f.cashRounding.toFixed(2)})`}${f.reference ? ` · Ref ${f.reference}` : ''}`,
+            amount: f.amount.toFixed(2),
+          });
+        const refundedOut = cn.refunds.reduce(
+          (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
+          money('0'),
+        );
+        const toCredit = r ? money(r.refunded.toString()).minus(refundedOut) : money('0');
+        if (toCredit.greaterThan(0))
+          settled.push({
+            label: cn.exchange
+              ? `Used on the new invoice #${cn.exchange.newInvoice.number} (exchange)`
+              : 'Store credit',
+            amount: round2(toCredit).toFixed(2),
+          });
+        if (!r && cn.reason === 'CANCELLATION')
+          settled.push({ label: 'Order cancelled', amount: cn.total.toFixed(2) });
+        return {
+          paper: 'Letter',
+          fileName: `credit-note-CN-${cn.number}.pdf`,
+          title: `Credit note CN-${cn.number}`,
+          html: creditNoteHtml(b, {
+            label: `CN-${cn.number}`,
+            date: this.date(cn.issuedAt, tz),
+            invoiceNumber: cn.invoice.number,
+            processedBy: cn.createdBy.fullName,
+            approvedBy: cn.approvedBy?.fullName ?? null,
+            customer: { name: customerName(cn.invoice.customer), phone: cn.invoice.customer.phone },
+            reason: cn.note ?? cn.reason,
+            windowNote: r
+              ? r.windowOverrideReason
+                ? 'After the return window — allowed by the Owner'
+                : 'Within the return window'
+              : null,
+            lines: cn.lines.map((l) => ({
+              description: l.component
+                ? l.component.line.lineType === 'SET'
+                  ? `${l.component.line.description} — ${l.component.pieceName}`
+                  : l.component.line.description
+                : l.description,
+              sub: l.component
+                ? `${l.component.sku.variant.name} · ${l.component.sku.code}${l.returnedToStatus === 'DAMAGED' ? ' · damaged' : ''}`
+                : '',
+              quantity: l.quantity,
+              amount: l.amount.toFixed(2),
+              tax: l.taxAmount.toFixed(2),
+              total: l.amount.plus(l.taxAmount).toFixed(2),
+            })),
+            subtotal: cn.subtotal.toFixed(2),
+            taxTotal: cn.taxTotal.toFixed(2),
+            total: cn.total.toFixed(2),
+            settled,
+            balanceNow:
+              cn.invoice.status === 'CANCELLED' ? '0.00' : invoiceOwing(cn.invoice).toFixed(2),
           }),
         };
       }

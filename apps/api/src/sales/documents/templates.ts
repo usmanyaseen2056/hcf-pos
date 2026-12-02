@@ -417,3 +417,59 @@ export function deliveryNoteHtml(b: Business, d: DeliveryNoteDoc): string {
     <div class="foot"><p>Prices are not shown on the delivery note.</p></div>`,
   );
 }
+
+// ── Credit note ──────────────────────────────────────────────────────────────
+
+export interface CreditNoteDoc {
+  label: string;
+  date: string;
+  invoiceNumber: number;
+  processedBy: string;
+  approvedBy: string | null;
+  customer: { name: string; phone: string | null };
+  reason: string;
+  windowNote: string | null;
+  lines: {
+    description: string;
+    sub: string;
+    quantity: number;
+    amount: string;
+    tax: string;
+    total: string;
+  }[];
+  subtotal: string;
+  taxTotal: string;
+  total: string;
+  /** How the money went: "Off the invoice balance", "Card (original payment)", "Store credit"… */
+  settled: { label: string; amount: string }[];
+  balanceNow: string;
+}
+
+export function creditNoteHtml(b: Business, d: CreditNoteDoc): string {
+  return page(
+    `Credit note ${d.label}`,
+    `${header(b, 'CREDIT NOTE', [
+      `<p>No.</p><p class="no">${esc(d.label)}</p>`,
+      `<p>Date: ${esc(d.date)}</p>`,
+      `<p>For invoice: #${d.invoiceNumber}</p>`,
+      `<p>Processed by: ${esc(d.processedBy)}${d.approvedBy ? ` · Approved: ${esc(d.approvedBy)}` : ''}</p>`,
+    ])}
+    <div class="parties">
+      <div><p class="label">CUSTOMER</p><p><strong>${esc(d.customer.name)}</strong></p><p>${esc(d.customer.phone ?? '')}</p></div>
+      <div><p class="label">REASON</p><p>${esc(d.reason)}</p>${d.windowNote ? `<p>${esc(d.windowNote)}</p>` : ''}</div>
+    </div>
+    <table><thead><tr><th>Item returned</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">GST</th><th class="num">Total</th></tr></thead><tbody>
+    ${d.lines.map((l) => `<tr><td>${esc(l.description)}${l.sub ? `<div class="sub">${esc(l.sub)}</div>` : ''}</td><td class="num">${l.quantity}</td><td class="num">${n(l.amount)}</td><td class="num">${n(l.tax)}</td><td class="num">${n(l.total)}</td></tr>`).join('')}
+    </tbody></table>
+    ${totalsTable([
+      ['Amount', $(d.subtotal)],
+      ['GST reversed', $(d.taxTotal)],
+      ['Total credited', $(d.total), 'grand'],
+    ])}
+    <p class="label" style="margin-top:14px">SETTLED</p>
+    <table><tbody>${d.settled.map((s) => `<tr><td>${esc(s.label)}</td><td class="num">${$(s.amount)}</td></tr>`).join('')}</tbody></table>
+    <p style="margin-top:10px">Invoice #${d.invoiceNumber} balance after this credit: <strong>${$(d.balanceNow)}</strong></p>
+    <div class="sign"><div>Customer signature</div><div>Staff signature</div></div>
+    <div class="foot"><p>This credit note reduces invoice #${d.invoiceNumber}. The original invoice is not changed.</p></div>`,
+  );
+}

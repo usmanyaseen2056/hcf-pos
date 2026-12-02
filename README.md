@@ -231,6 +231,27 @@ stopped database does.
 - **Address suggestions** (optional): `ADDRESS_SUGGEST_URL` (a Photon-type service). Without it, or
   without internet, addresses are simply typed.
 
+## Returns, exchanges, store credit (Phase 07)
+
+- **Returns** (menu Returns, or "Return or exchange items" on an invoice): a Cashier starts it, a
+  Manager or the Owner approves it with a PIN. Only **delivered or picked-up** pieces can be
+  returned; pieces not handed over yet go through **Cancel order**.
+- **Money** (calculations §7): each piece gives back its own share of the sale + GST; the last
+  return takes exactly what is left. The delivery charge is refunded only when "Refund the delivery
+  charge too" is ticked. The credit first lowers what the customer still owes on the invoice; the
+  rest goes back by a method used on the invoice (at most what was paid with it; cash rounded to
+  5¢) or as **store credit** (always offered, never below 0, no expiry).
+- **Return window**: Settings → Business → "Return window" (default 14 days after delivery or
+  pickup). After it only the Owner can allow a return, with a reason (in the Activity log and on
+  the return record).
+- **Condition**: good → back to Showroom or Warehouse stock; damaged → Damaged stock, waiting for
+  the Owner's decision (Inventory → Damaged stock). Free (0.00) pieces: the stock comes back, no
+  credit note.
+- **Exchange**: choose "Exchange for another item", add the new items; the credit pays the new
+  invoice and the customer pays the difference (or gets it back / as store credit).
+- **Credit note** CN-12 … (PDF, US Letter) for every return; listed with a PDF button on the
+  invoice. The invoice itself never changes. The customer profile shows the store credit history.
+
 ## Sample data
 
 - **Base** (every installation): roles and permissions, GST 5% from 2026-01-01, tax categories,
@@ -246,8 +267,11 @@ stopped database does.
   decision). The Gold Pedestal Side Table is **not** in the demo data: you add it yourself in the
   Phase 04 test. Customers Sarah Thompson, Priya Sharma, Daniel
   Okafor, Mark Lee and Walk-in customer (Sarah and Daniel have an address). An Accent Cushion Set
-  ($45.99) for the cash-sale test. Document numbers start at invoice **184**, E-17, Q-41,
-  CN-12, R-312, DN-71, PO-31.
+  ($45.99) for the cash-sale test. Two finished sample sales for trying returns (only with
+  `pnpm db:seed`, Phase 07): **#182** Daniel — Oslo Coffee Table Walnut, picked up 20 days ago
+  (past the return window); **#183** Sarah — Milano Sofa + Oslo Coffee Table 10% off + $79
+  delivery = $1,776.71, delivered 2 days ago, paid by card. Document numbers then continue at
+  invoice **184**, E-17, Q-41, CN-12, R-312, DN-71, PO-31.
 
 To look at the data: `pnpm --filter api prisma studio`, then open the address it prints
 (e.g. http://localhost:51212).

@@ -66,6 +66,9 @@ const ACTION_LABEL: Record<string, string> = {
   DELIVERED: 'Delivered',
   PICKED_UP: 'Picked up',
   EMAIL_QUEUED: 'Email queued',
+  RETURN_RECORDED: 'Return',
+  EXCHANGE_RETURN: 'Exchange (return)',
+  EXCHANGE: 'Exchange',
   APPROVAL_GRANTED: 'Approval',
   APPROVAL_REFUSED: 'Approval refused',
 };

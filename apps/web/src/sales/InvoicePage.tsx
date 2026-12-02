@@ -389,12 +389,33 @@ export function InvoicePage({ me }: { me: Me }) {
             <section className="card">
               <h3 className="card__title">Credit notes</h3>
               {i.creditNotes.map((c) => (
-                <p key={c.id} className="small" style={{ margin: 0 }}>
-                  {c.label} · {c.reason.toLowerCase()} · {formatMoney(c.total)}
+                <p key={c.id} className="small row" style={{ margin: 0 }}>
+                  <span style={{ flex: 1 }}>
+                    {c.label} · {c.reason.toLowerCase()} · {formatMoney(c.total)}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    onClick={() => openPdf('credit-note', c.id)}
+                  >
+                    PDF
+                  </button>
                 </p>
               ))}
             </section>
           )}
+
+          {i.status !== 'CANCELLED' &&
+            i.lines.some((l) => l.components.some((c) => c.deliveredQty > c.returnedQty)) && (
+              <section className="card stack">
+                <h3 className="card__title" style={{ margin: 0 }}>
+                  Returns
+                </h3>
+                <Link className="btn" to={`/returns?invoice=${i.id}`}>
+                  Return or exchange items
+                </Link>
+              </section>
+            )}
 
           {i.canCancel && can('RETURNS') && (
             <section className="card stack">

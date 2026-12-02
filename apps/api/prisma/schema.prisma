@@ -305,6 +305,8 @@ model User {
   supplierReturns SupplierReturn[] @relation("SupplierReturn_createdById")
   expenses Expense[] @relation("Expense_createdById")
   sessions Session[]
+  returnsCreated  ReturnRecord[] @relation("ReturnRecord_createdById")
+  returnsApproved ReturnRecord[] @relation("ReturnRecord_approvedById")
 }
 
 model Workstation {
@@ -403,7 +405,7 @@ model BusinessSettings {
   printLogoAssetId    String?          @db.Uuid // printed documents (PNG/JPG); falls back to logoAssetId
   returnPolicyText    String
   thankYouText        String?
-  returnWindowDays    Int              @default(2)
+  returnWindowDays    Int              @default(14) // days from delivery or pickup (owner, 2026-12-02)
   minProfitPct        Decimal          @default(15) @db.Decimal(5, 2)
   belowFloorAction    BelowFloorAction @default(REQUIRE_PIN)
   cashRoundingEnabled Boolean          @default(true)
@@ -643,6 +645,7 @@ model Location {
   goodsReceipts GoodsReceipt[] @relation("GoodsReceipt_locationId")
   supplierReturnLines SupplierReturnLine[] @relation("SupplierReturnLine_locationId")
   damagedItems DamagedItem[] @relation("DamagedItem_locationId")
+  returnRecordLines ReturnRecordLine[] @relation("ReturnRecordLine_locationId")
 }
 
 /// Current quantity per SKU per location, kept in step with StockMovement in the same transaction.
@@ -972,6 +975,7 @@ model Invoice {
   fromEstimate Estimate? @relation("Estimate_invoiceId")
   quotation Quotation? @relation("Invoice_quotationId", fields: [quotationId], references: [id])
   exchangesInto Exchange[] @relation("Exchange_newInvoiceId")
+  returnRecords ReturnRecord[] @relation("ReturnRecord_invoiceId")
 }
 
 /// ITEM = one SKU; SET = a set size in one colour (pieces in components); DELIVERY_CHARGE = taxable delivery fee.
@@ -1022,6 +1026,7 @@ model InvoiceLineComponent {
   deliveryItems   DeliveryItem[]
   creditLines     CreditNoteLine[]
   specialOrderLines PurchaseOrderLine[] @relation("PurchaseOrderLine_forComponentId")
+  returnLines       ReturnRecordLine[] @relation("ReturnRecordLine_componentId")
 }
 
 /// Reverses all or part of an invoice. Returns, exchanges, cancellations, corrections.
@@ -1043,6 +1048,7 @@ model CreditNote {
   exchange     Exchange?
   createdBy User @relation("CreditNote_createdById", fields: [createdById], references: [id])
   approvedBy User? @relation("CreditNote_approvedById", fields: [approvedById], references: [id])
+  returnRecord ReturnRecord? @relation("ReturnRecord_creditNoteId")
 }
 
 model CreditNoteLine {
@@ -1116,10 +1122,53 @@ model Refund {
   method       PaymentMethod // CARD / ETRANSFER / CASH / STORE_CREDIT
   amount       Decimal       @db.Decimal(12, 2)
   reference    String?
+  /// Cash refunds are rounded to 5¢ like cash sales: amount paid out − amount owed (+ or −).
+  cashRounding Decimal       @default(0) @db.Decimal(4, 2)
   processedById String       @db.Uuid
   customer     Customer      @relation(fields: [customerId], references: [id])
   creditNote   CreditNote?   @relation(fields: [creditNoteId], references: [id])
   processedBy User @relation("Refund_processedById", fields: [processedById], references: [id])
+}
+
+/// Every return, also of free (0.00) items that get no credit note: who, when, which invoice,
+/// which pieces, their condition and where they went, and how the money was settled.
+model ReturnRecord {
+  id                   String             @id @default(uuid()) @db.Uuid
+  at                   DateTime           @default(now()) @db.Timestamptz(3)
+  invoiceId            String             @db.Uuid
+  creditNoteId         String?            @unique @db.Uuid
+  reason               String
+  note                 String?
+  /// Filled when the Owner allowed a return after the return window.
+  windowOverrideReason String?
+  refundDelivery       Boolean            @default(false)
+  /// What lowered the invoice's open balance, and what went back to the customer (and how).
+  appliedToBalance     Decimal            @default(0) @db.Decimal(12, 2)
+  refunded             Decimal            @default(0) @db.Decimal(12, 2)
+  refundMethod         PaymentMethod?
+  createdById          String             @db.Uuid
+  approvedById         String             @db.Uuid
+  lines                ReturnRecordLine[]
+  invoice    Invoice     @relation("ReturnRecord_invoiceId", fields: [invoiceId], references: [id])
+  creditNote CreditNote? @relation("ReturnRecord_creditNoteId", fields: [creditNoteId], references: [id])
+  createdBy  User        @relation("ReturnRecord_createdById", fields: [createdById], references: [id])
+  approvedBy User        @relation("ReturnRecord_approvedById", fields: [approvedById], references: [id])
+
+  @@index([invoiceId])
+}
+
+model ReturnRecordLine {
+  id          String               @id @default(uuid()) @db.Uuid
+  returnId    String               @db.Uuid
+  componentId String               @db.Uuid
+  quantity    Int
+  /// SELLABLE: back to stock at locationId; DAMAGED: to Damaged stock there (Owner decides).
+  condition   StockStatus
+  locationId  String               @db.Uuid
+  amount      Decimal              @db.Decimal(12, 2)
+  returnRecord ReturnRecord        @relation(fields: [returnId], references: [id])
+  component   InvoiceLineComponent @relation("ReturnRecordLine_componentId", fields: [componentId], references: [id])
+  location    Location             @relation("ReturnRecordLine_locationId", fields: [locationId], references: [id])
 }
 
 /// Ledger: balance = Σ amount (+ issued, − used). Raw SQL: balance may never go below 0.

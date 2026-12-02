@@ -10,6 +10,7 @@ import { EmailService } from './email.service.js';
 import { InvoicesService } from './invoices.service.js';
 import { JobsService } from './jobs.service.js';
 import { PaymentsService } from './payments.service.js';
+import { ReturnsService } from './returns.service.js';
 import { SalesController } from './sales.controller.js';
 import { SalesService } from './sales.service.js';
 
@@ -27,6 +28,7 @@ import { SalesService } from './sales.service.js';
     DocumentsService,
     EmailService,
     JobsService,
+    ReturnsService,
   ],
   exports: [EmailService, PdfService],
 })

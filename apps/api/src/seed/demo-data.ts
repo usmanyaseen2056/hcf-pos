@@ -23,7 +23,7 @@ export const DEMO_BUSINESS = {
   postalCode: '[Postal code]',
   gstNumber: '[GST number]',
   returnPolicyText:
-    'Returns and exchanges are accepted within 2 days. Refunds go to the original payment method or store credit. [Owner to confirm final wording]',
+    'Returns and exchanges are accepted within 14 days of delivery or pickup. Refunds go to the original payment method or store credit. [Owner to confirm final wording]',
   thankYouText: 'Thank you for shopping at Home Comfort Furniture.',
 };
 

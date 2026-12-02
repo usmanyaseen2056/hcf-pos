@@ -42,6 +42,7 @@ class BusinessDto extends zodDto(
     email: optionalText(120),
     gstNumber: optionalText(40),
     returnPolicyText: text(2000),
+    returnWindowDays: z.number().int().min(0).max(365).optional(),
     thankYouText: optionalText(500),
     timeZone: text(60),
   }),

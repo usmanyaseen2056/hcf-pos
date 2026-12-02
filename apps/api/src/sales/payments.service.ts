@@ -69,6 +69,7 @@ export class PaymentsService {
     invoiceId: string,
     input: PaymentInput,
     by: AuthContext,
+    options: { exchangeCredit?: boolean } = {},
   ): Promise<PaymentResult> {
     // Lock the invoice: two PCs taking a payment at the same time wait for each other.
     await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId}::uuid FOR UPDATE`;
@@ -146,7 +147,8 @@ export class PaymentsService {
       }
     }
     const settles = !input.pending && applied.greaterThanOrEqualTo(balance);
-    if (invoice.customer.type === 'WALK_IN' && !settles) {
+    // An exchange's credit is used first; the walk-in then pays the rest in full.
+    if (invoice.customer.type === 'WALK_IN' && !settles && !options.exchangeCredit) {
       throw refuse(
         'WALK_IN_PAYS_IN_FULL',
         'A walk-in customer pays the whole amount now. Choose a named customer to leave a balance.',

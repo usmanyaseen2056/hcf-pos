@@ -90,17 +90,11 @@ describe('what each person sees', () => {
     expect(page).toContain('Owner dashboard');
   });
 
-  it('a cashier does not see Settings, Purchases, Returns or Expenses', () => {
+  it('a cashier does not see Settings, Purchases or Expenses; sees Returns (starts them, PIN approves)', () => {
     const page = renderAt('/', me('Cashier', CASHIER));
     expect(page).toContain('POS (New Sale)');
-    for (const hidden of [
-      'Settings',
-      'Purchases',
-      'Suppliers',
-      'Returns',
-      'Expenses',
-      'Owner dashboard',
-    ]) {
+    expect(page).toContain('<span>Returns</span>');
+    for (const hidden of ['Settings', 'Purchases', 'Suppliers', 'Expenses', 'Owner dashboard']) {
       expect(page).not.toContain(`<span>${hidden}</span>`);
     }
     expect(MENU.filter((item) => allowed(item, CASHIER)).map((i) => i.label)).not.toContain(

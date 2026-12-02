@@ -10,7 +10,7 @@ Explain anything he must do himself in short, numbered, plain-English steps.
 | File | What it is |
 |---|---|
 | `docs/srs.md` | Requirements & system design, Draft 1.4. **The spec wins** over anything else. |
-| `docs/schema.prisma` | Approved database design (68 tables; `Session` added in Phase 03, `DamagedItem` in Phase 04). Copy into `apps/api/prisma/schema.prisma`. Change it only when a phase needs it, and say why in the commit message. |
+| `docs/schema.prisma` | Approved database design (70 tables; `Session` added in Phase 03, `DamagedItem` in Phase 04, `ReturnRecord` + `ReturnRecordLine` in Phase 07). Copy into `apps/api/prisma/schema.prisma`. Change it only when a phase needs it, and say why in the commit message. |
 | `docs/calculations.md` | Every money / stock formula with test vectors. Implement exactly; all vectors must be unit tests. |
 | `docs/database-rules.md` | Constraints and triggers that Prisma cannot express — must exist as raw SQL migrations. |
 | `docs/design.md` | Black & gold design tokens and UI rules. |

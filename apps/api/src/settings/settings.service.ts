@@ -21,6 +21,8 @@ export interface BusinessInput {
   email: string | null;
   gstNumber: string | null;
   returnPolicyText: string;
+  /** Days after delivery or pickup a piece can still be returned (Owner may allow later). */
+  returnWindowDays?: number;
   thankYouText: string | null;
   timeZone: string;
 }
@@ -35,6 +37,7 @@ const BUSINESS_FIELDS = [
   'email',
   'gstNumber',
   'returnPolicyText',
+  'returnWindowDays',
   'thankYouText',
   'timeZone',
 ] as const;

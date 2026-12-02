@@ -20,7 +20,10 @@ export const SALE_APPROVAL_TTL_MS = 60 * 60 * 1000;
 export const MAX_WRONG_PINS = 5;
 export const PIN_BLOCK_MS = 15 * 60 * 1000;
 
-export type ApproverPermission = 'APPROVE_DISCOUNT' | 'STOCK_MANAGE';
+export type ApproverPermission = 'APPROVE_DISCOUNT' | 'STOCK_MANAGE' | 'RETURNS';
+
+/** Approvals of returns and exchanges (Phase 07) need someone with the Returns permission. */
+const PERMISSION_OF_ACTION: Record<string, ApproverPermission> = { RETURN: 'RETURNS' };
 
 interface Approval {
   action: string;
@@ -78,11 +81,16 @@ export class ApprovalsService {
     input: { approverId: string; pin: string; action: string; details: Record<string, unknown> },
     requester: AuthContext,
   ): Promise<{ token: string; expiresAt: string }> {
-    const approverId = await this.checkPin(input, 'APPROVE_DISCOUNT', requester);
+    const approverId = await this.checkPin(
+      input,
+      PERMISSION_OF_ACTION[input.action] ?? 'APPROVE_DISCOUNT',
+      requester,
+    );
     const now = this.clock.now().getTime();
     const token = randomBytes(24).toString('base64url');
     const expiresAt =
-      now + (input.action === 'SALE_PRICE' ? SALE_APPROVAL_TTL_MS : APPROVAL_TTL_MS);
+      now +
+      (['SALE_PRICE', 'RETURN'].includes(input.action) ? SALE_APPROVAL_TTL_MS : APPROVAL_TTL_MS);
     this.approvals.set(hash(token), {
       action: input.action,
       detailsKey: keyOf(input.details),

@@ -23,7 +23,7 @@ export class ApprovalsController {
   @Get('approvers')
   approvers(@Query('for') permission?: string) {
     return this.approvals.approvers(
-      permission === 'STOCK_MANAGE' ? 'STOCK_MANAGE' : 'APPROVE_DISCOUNT',
+      permission === 'STOCK_MANAGE' || permission === 'RETURNS' ? permission : 'APPROVE_DISCOUNT',
     );
   }
 

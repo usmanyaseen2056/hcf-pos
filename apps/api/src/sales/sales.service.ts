@@ -98,7 +98,8 @@ export class SalesService {
   }
 
   /** Check the PIN approval (if one is needed) BEFORE the transaction: a token works once. */
-  private approverFor(priced: PricedCart, token: string | null | undefined, by: AuthContext) {
+  /** Also used by an exchange. */
+  approverFor(priced: PricedCart, token: string | null | undefined, by: AuthContext) {
     if (priced.problems.length) throw refuse('CANNOT_SELL', priced.problems.join(' '));
     if (!priced.needsApproval) return null;
     if (!token)
@@ -122,7 +123,8 @@ export class SalesService {
   }
 
   /** The whole invoice, inside one transaction. */
-  private async createInvoice(
+  /** Also used by an exchange (the new sale inside the return's transaction). */
+  async createInvoice(
     tx: Tx,
     input: ConfirmInput,
     priceKey: string,

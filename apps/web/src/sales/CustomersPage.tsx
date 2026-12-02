@@ -1,5 +1,5 @@
 import { formatMoney, normalizePostalCode } from '@hcf/core';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
@@ -191,6 +191,7 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
           <p className="stat__value" data-testid="customer-credit">
             {formatMoney(c.storeCredit)}
           </p>
+          <StoreCreditHistory customerId={c.id} timeZone={timeZone ?? 'America/Edmonton'} />
         </div>
         <div className="card">
           <p className="stat__label muted">Total purchases</p>
@@ -397,5 +398,51 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
         </tbody>
       </table>
     </section>
+  );
+}
+
+const CREDIT_SOURCE: Record<string, string> = {
+  CREDIT_NOTE: 'Return',
+  OVERPAYMENT: 'Overpayment',
+  USED_IN_PAYMENT: 'Used in a payment',
+  ADJUSTMENT: 'Paid out / adjustment',
+};
+
+/** Every change to the customer's store credit (Phase 07): returns add, payments use it. */
+function StoreCreditHistory({ customerId, timeZone }: { customerId: string; timeZone: string }) {
+  const [open, setOpen] = useState(false);
+  const rows = useQuery({
+    queryKey: ['customer', customerId, 'store-credit'],
+    queryFn: () =>
+      api<{ id: string; at: string; amount: string; source: string; note: string | null }[]>(
+        `/customers/${customerId}/store-credit`,
+      ),
+    enabled: open,
+  });
+  return (
+    <div className="stack">
+      <button type="button" className="btn btn--sm" onClick={() => setOpen(!open)}>
+        {open ? 'Hide history' : 'History'}
+      </button>
+      {open &&
+        (rows.data?.length === 0 ? (
+          <p className="muted small">No store credit yet.</p>
+        ) : (
+          <table className="table small" data-testid="store-credit-history">
+            <tbody>
+              {rows.data?.map((r) => (
+                <tr key={r.id}>
+                  <td>{formatLogTime(new Date(r.at), timeZone).slice(0, 10)}</td>
+                  <td>
+                    {CREDIT_SOURCE[r.source] ?? r.source}
+                    {r.note ? <span className="cell-sub">{r.note}</span> : null}
+                  </td>
+                  <td className="num">{formatMoney(r.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ))}
+    </div>
   );
 }
