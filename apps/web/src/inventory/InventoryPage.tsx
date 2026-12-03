@@ -80,6 +80,7 @@ export function InventoryPage({ me }: { me: Me }) {
           className="input"
           type="search"
           aria-label="Search product, SKU or color"
+          data-testid="inventory-search"
           placeholder="Search product, SKU or color"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -278,6 +279,7 @@ function ProductRows({
           <td
             className={`num${manySizes ? ' per-size' : ''}`}
             title={manySizes ? sizeNames : undefined}
+            data-testid={!isSet && single ? `inventory-cost-${single.code}` : undefined}
           >
             {manySizes
               ? perSize((size) => (size.cost ? formatMoney(size.cost) : ''))
@@ -297,7 +299,10 @@ function ProductRows({
         <td className="num">
           {isSet ? '—' : single ? single.showroom + single.showroomDamaged : ''}
         </td>
-        <td className="num">
+        <td
+          className="num"
+          data-testid={!isSet && single ? `inventory-warehouse-${single.code}` : undefined}
+        >
           {isSet ? '—' : single ? single.warehouse + single.warehouseDamaged : ''}
         </td>
         <td className="num col-narrow">{dash(row.reserved)}</td>

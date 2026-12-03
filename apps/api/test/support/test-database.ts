@@ -64,6 +64,11 @@ export async function recreateDatabase(url: string, suffix: ThrowAwaySuffix): Pr
     await admin.end();
   }
 
+  await applyMigrations(url);
+}
+
+/** Run every migration (raw SQL, in order) on an empty database. */
+async function applyMigrations(url: string): Promise<void> {
   const db = new pg.Client({ connectionString: url });
   await db.connect();
   try {
@@ -92,4 +97,21 @@ export async function useOwnTestDatabase(tag: string): Promise<string> {
   await recreateDatabase(url.toString(), '_test');
   process.env.DATABASE_URL = url.toString();
   return url.toString();
+}
+
+/**
+ * Empty a throw-away database's own tables (schema "public") and migrate it again, keeping the
+ * database itself (and pg-boss's schema), so a running API reconnects to it. Browser tests only.
+ */
+export async function resetPublicSchema(url: string, suffix: ThrowAwaySuffix): Promise<void> {
+  databaseName(url, suffix); // refuses anything that is not a throw-away database
+  const db = new pg.Client({ connectionString: url });
+  await db.connect();
+  try {
+    await db.query('DROP SCHEMA public CASCADE');
+    await db.query('CREATE SCHEMA public');
+  } finally {
+    await db.end();
+  }
+  await applyMigrations(url);
 }

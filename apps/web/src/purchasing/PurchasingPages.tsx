@@ -344,7 +344,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
       <PurchasingTabs />
       <section className="card stack">
         <div className="row">
-          <h2 className="card__title" style={{ margin: 0, flex: 1 }}>
+          <h2 className="card__title" style={{ margin: 0, flex: 1 }} data-testid="po-title">
             {order ? `Purchase order ${order.label}` : 'New purchase order'}
           </h2>
           {order && (
@@ -358,6 +358,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
             <label htmlFor="po-supplier">Supplier</label>
             <select
               id="po-supplier"
+              data-testid="po-supplier"
               className="input"
               value={supplierId}
               disabled={!!order}
@@ -445,6 +446,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
                         className="input qty-input"
                         inputMode="numeric"
                         aria-label={`Qty ${l.code}`}
+                        data-testid={`po-qty-${l.code}`}
                         value={l.quantity}
                         onChange={(e) => setLine(k, { quantity: wholeNumber(e.target.value) })}
                       />
@@ -462,6 +464,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
                         style={{ width: 110 }}
                         inputMode="decimal"
                         aria-label={`Cost ${l.code}`}
+                        data-testid={`po-cost-${l.code}`}
                         value={l.unitCost}
                         onChange={(e) => setLine(k, { unitCost: amountText(e.target.value) })}
                       />
@@ -510,6 +513,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
                 className="input"
                 type="search"
                 aria-label="Add item: search this supplier's products"
+                data-testid="po-item-search"
                 placeholder="Add item: search this supplier's products"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -528,7 +532,12 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
                         {it.variant} · {it.code} · last cost {formatMoney(it.unitCost)}
                       </span>
                     </span>
-                    <button type="button" className="btn btn--small" onClick={() => add(it)}>
+                    <button
+                      type="button"
+                      className="btn btn--small"
+                      data-testid={`po-add-${it.code}`}
+                      onClick={() => add(it)}
+                    >
                       Add
                     </button>
                   </li>
@@ -546,7 +555,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
           </div>
           <div className="sum-row">
             <span>GST {gstPct.replace(/\.?0+$/, '')}% (paid to supplier)</span>
-            <span>{totals ? formatMoney(totals.gst) : '—'}</span>
+            <span data-testid="po-gst">{totals ? formatMoney(totals.gst) : '—'}</span>
           </div>
           <div className="sum-row sum-row--total">
             <span>Total</span>
@@ -576,17 +585,30 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
         )}
         <div className="row">
           {editable && (
-            <button type="button" className="btn" disabled={busy} onClick={() => void saveDraft()}>
+            <button
+              type="button"
+              className="btn"
+              data-testid="po-save"
+              disabled={busy}
+              onClick={() => void saveDraft()}
+            >
               {order ? 'Save changes' : 'Save draft'}
             </button>
           )}
-          <button type="button" className="btn" disabled={busy} onClick={() => void printOrEmail()}>
+          <button
+            type="button"
+            className="btn"
+            data-testid="po-print"
+            disabled={busy}
+            onClick={() => void printOrEmail()}
+          >
             Print / email to supplier
           </button>
           {order?.status === 'DRAFT' && (
             <button
               type="button"
               className="btn btn--primary"
+              data-testid="po-send"
               disabled={busy}
               onClick={() => void setStatus('send')}
             >
@@ -597,6 +619,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
             <button
               type="button"
               className="btn btn--primary"
+              data-testid="po-receive"
               disabled={busy || changed}
               title={changed ? 'Save the changes first' : undefined}
               onClick={() => setReceiving(true)}
@@ -822,6 +845,7 @@ function ReceiveForm({ order, onClose }: { order: OrderDetail; onClose: () => vo
           <label htmlFor="gr-location">Into</label>
           <select
             id="gr-location"
+            data-testid="gr-location"
             className="input"
             value={where}
             onChange={(e) => setLocationId(e.target.value)}
@@ -875,6 +899,7 @@ function ReceiveForm({ order, onClose }: { order: OrderDetail; onClose: () => vo
                     className="input qty-input"
                     inputMode="numeric"
                     aria-label={`Receiving now ${l.code}`}
+                    data-testid={`gr-good-${l.code}`}
                     value={r.good}
                     onChange={(e) => set({ good: wholeNumber(e.target.value) })}
                   />
@@ -884,6 +909,7 @@ function ReceiveForm({ order, onClose }: { order: OrderDetail; onClose: () => vo
                     className="input qty-input"
                     inputMode="numeric"
                     aria-label={`Damaged ${l.code}`}
+                    data-testid={`gr-damaged-${l.code}`}
                     value={r.damaged}
                     onChange={(e) => set({ damaged: wholeNumber(e.target.value) })}
                   />
@@ -919,6 +945,7 @@ function ReceiveForm({ order, onClose }: { order: OrderDetail; onClose: () => vo
         <button
           type="button"
           className="btn btn--primary"
+          data-testid="gr-confirm"
           disabled={busy || !where}
           onClick={() => void confirm()}
         >
@@ -971,7 +998,7 @@ function PoEmailDialog({ order, onClose }: { order: OrderDetail; onClose: () => 
         </p>
       )}
       <div className="dialog__actions">
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" data-testid="po-email-close" onClick={onClose}>
           {sent ? 'Close' : 'Print only'}
         </button>
         {!sent && (

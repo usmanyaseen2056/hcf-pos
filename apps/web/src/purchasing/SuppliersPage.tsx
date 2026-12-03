@@ -104,6 +104,7 @@ export function SuppliersPage() {
                     <button
                       type="button"
                       className="link-button"
+                      data-testid={`supplier-${s.name}`}
                       onClick={() => setParams({ id: s.id })}
                     >
                       {s.name}
@@ -192,13 +193,28 @@ function SupplierLedger({
         </button>
       </div>
       <div className="row">
-        <button type="button" className="btn btn--primary" onClick={() => setDialog('pay')}>
+        <button
+          type="button"
+          className="btn btn--primary"
+          data-testid="supplier-pay"
+          onClick={() => setDialog('pay')}
+        >
           Record payment
         </button>
-        <button type="button" className="btn" onClick={() => setDialog('bill')}>
+        <button
+          type="button"
+          className="btn"
+          data-testid="supplier-bill"
+          onClick={() => setDialog('bill')}
+        >
           Enter bill
         </button>
-        <button type="button" className="btn" onClick={() => setDialog('return')}>
+        <button
+          type="button"
+          className="btn"
+          data-testid="supplier-return"
+          onClick={() => setDialog('return')}
+        >
           Return items
         </button>
         <Link className="btn" to={`/purchases/orders/new?supplier=${l.supplier.id}`}>
@@ -296,7 +312,10 @@ function SupplierLedger({
                   <td className="num">{formatMoney(b.credited)}</td>
                   <td className="num">{formatMoney(b.open)}</td>
                   <td>
-                    <span className={`pill ${BILL_STATUS[b.status].pill}`}>
+                    <span
+                      className={`pill ${BILL_STATUS[b.status].pill}`}
+                      data-testid={`bill-status-${b.supplierBillNo}`}
+                    >
                       {BILL_STATUS[b.status].label}
                     </span>
                   </td>
@@ -550,6 +569,7 @@ function BillForm({
               <label htmlFor="bill-no">Supplier's bill number</label>
               <input
                 id="bill-no"
+                data-testid="bill-no"
                 className="input"
                 value={f.supplierBillNo}
                 onChange={(e) => setF({ ...f, supplierBillNo: e.target.value })}
@@ -579,6 +599,7 @@ function BillForm({
               <label htmlFor="bill-subtotal">Amount before GST</label>
               <input
                 id="bill-subtotal"
+                data-testid="bill-subtotal"
                 className="input"
                 inputMode="decimal"
                 value={f.subtotal}
@@ -589,6 +610,7 @@ function BillForm({
               <label htmlFor="bill-gst">GST paid (as on the bill)</label>
               <input
                 id="bill-gst"
+                data-testid="bill-gst"
                 className="input"
                 inputMode="decimal"
                 value={f.taxTotal}
@@ -611,11 +633,16 @@ function BillForm({
       )}
       <Problem text={error} />
       <div className="dialog__actions">
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" data-testid="bill-close" onClick={onClose}>
           {done ? 'Close' : 'Cancel'}
         </button>
         {!done && (
-          <button type="button" className="btn btn--primary" onClick={() => void save()}>
+          <button
+            data-testid="bill-save"
+            type="button"
+            className="btn btn--primary"
+            onClick={() => void save()}
+          >
             Save bill
           </button>
         )}
@@ -728,6 +755,7 @@ function PaymentDialog({ ledger, onClose }: { ledger: Ledger; onClose: () => voi
                 key={value}
                 type="button"
                 className="choice"
+                data-testid={`pay-method-${value}`}
                 aria-pressed={method === value}
                 onClick={() => setMethod(value)}
               >
@@ -740,6 +768,7 @@ function PaymentDialog({ ledger, onClose }: { ledger: Ledger; onClose: () => voi
               <label htmlFor="sp-amount">Amount paid</label>
               <input
                 id="sp-amount"
+                data-testid="pay-amount"
                 className="input"
                 inputMode="decimal"
                 value={amount}
@@ -776,11 +805,12 @@ function PaymentDialog({ ledger, onClose }: { ledger: Ledger; onClose: () => voi
       )}
       <Problem text={error} />
       <div className="dialog__actions">
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" data-testid="pay-close" onClick={onClose}>
           {done ? 'Close' : 'Cancel'}
         </button>
         {!done && bills.length > 0 && (
           <button
+            data-testid="pay-save"
             type="button"
             className="btn btn--primary"
             disabled={!parts}
@@ -904,6 +934,7 @@ function ReturnDialog({ ledger, onClose }: { ledger: Ledger; onClose: () => void
                         className="input qty-input"
                         inputMode="numeric"
                         aria-label={`Return ${r.code} ${r.location} ${r.condition === 'DAMAGED' ? 'damaged' : 'good'}`}
+                        data-testid={`return-qty-${r.code}-${r.location}-${r.condition}`}
                         value={qty[key(r)] ?? ''}
                         onChange={(e) => setQty({ ...qty, [key(r)]: wholeNumber(e.target.value) })}
                       />
@@ -976,11 +1007,12 @@ function ReturnDialog({ ledger, onClose }: { ledger: Ledger; onClose: () => void
       )}
       <Problem text={error} />
       <div className="dialog__actions">
-        <button type="button" className="btn" onClick={onClose}>
+        <button type="button" className="btn" data-testid="return-close" onClick={onClose}>
           {done ? 'Close' : 'Cancel'}
         </button>
         {!done && (
           <button
+            data-testid="return-save"
             type="button"
             className="btn btn--primary"
             disabled={!credit}

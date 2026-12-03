@@ -98,6 +98,7 @@ export function RestockPage({ me }: { me: Me }) {
           <button
             type="button"
             className="btn btn--primary"
+            data-testid="restock-create-orders"
             disabled={busy || !r || r.count === 0}
             onClick={() => void createOrders()}
           >
@@ -197,7 +198,9 @@ export function RestockPage({ me }: { me: Me }) {
                         {dash(l.restockLevel)}
                       </td>
                       <td className="num">{l.soldLast30Days}</td>
-                      <td className="num">{dash(l.onOrder)}</td>
+                      <td className="num" data-testid={`restock-on-order-${l.code}`}>
+                        {dash(l.onOrder)}
+                      </td>
                       <td className="num">
                         <input
                           className="input qty-input"

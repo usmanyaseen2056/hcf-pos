@@ -507,7 +507,7 @@ export function DamagedPage() {
                   </tr>
                 )}
                 {items.data.map((d) => (
-                  <tr key={d.id}>
+                  <tr key={d.id} data-testid={`damaged-${d.code}`}>
                     <td>
                       <span className="strong">{d.product}</span>
                       <br />
@@ -516,8 +516,10 @@ export function DamagedPage() {
                         {d.variant} · {d.code} · {d.location}
                       </span>
                     </td>
-                    <td className="num">{d.quantity}</td>
-                    <td>{d.source}</td>
+                    <td className="num" data-testid={`damaged-qty-${d.code}`}>
+                      {d.quantity}
+                    </td>
+                    <td data-testid={`damaged-source-${d.code}`}>{d.source}</td>
                     <td className="nowrap">{formatDateTime(new Date(d.date), timeZone)}</td>
                     <td>{d.note}</td>
                     <td>

@@ -9,6 +9,8 @@
  *   3. The API runs on port 3100 and the screens on 5174 (the owner's "pnpm dev" uses 3000 / 5173).
  *
  * Switch control (only on this computer): POST http://127.0.0.1:3199/database/down | /database/up
+ * POST http://127.0.0.1:3199/database/reset-sample empties hcf_pos_e2e and loads exactly what
+ * "pnpm db:seed" loads (demo + sample sales + sample purchasing), for tests that follow a checklist.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -20,7 +22,8 @@ import { createPrismaClient } from '../../src/prisma/create-prisma-client.js';
 import { seedBase } from '../../src/seed/base.js';
 import { seedDemo } from '../../src/seed/demo.js';
 import { DEMO_COUNTER_STARTS } from '../../src/seed/demo-data.js';
-import { recreateDatabase, throwAwayDatabaseUrl } from './test-database.js';
+import { seedSample } from '../../src/seed/sample.js';
+import { recreateDatabase, resetPublicSchema, throwAwayDatabaseUrl } from './test-database.js';
 
 export const E2E_PORTS = { api: 3100, web: 5174, databaseSwitch: 5499, control: 3199 } as const;
 
@@ -94,6 +97,22 @@ async function main() {
     await prisma.$disconnect();
   }
 
+  /** Cut the API off, empty and re-seed the database like "pnpm db:seed", switch back on. */
+  const resetToSample = async () => {
+    await dbSwitch.stop();
+    try {
+      await resetPublicSchema(url, '_e2e');
+      const db = createPrismaClient(url);
+      try {
+        await seedSample(db, process.env, { dataDir: DATA_DIR });
+      } finally {
+        await db.$disconnect();
+      }
+    } finally {
+      await dbSwitch.start();
+    }
+  };
+
   // 2. The database switch, and its control address for the tests.
   const real = new URL(url);
   const dbSwitch = databaseSwitch({ host: real.hostname, port: Number(real.port || 5432) });
@@ -104,7 +123,15 @@ async function main() {
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ database: dbSwitch.isOn() ? 'up' : 'down' }));
       };
-      if (req.method === 'POST' && req.url === '/database/down')
+      if (req.method === 'POST' && req.url === '/database/reset-sample')
+        void resetToSample().then(
+          () => answer(200),
+          (error: unknown) => {
+            console.error(error);
+            answer(500);
+          },
+        );
+      else if (req.method === 'POST' && req.url === '/database/down')
         void dbSwitch.stop().then(() => answer(200));
       else if (req.method === 'POST' && req.url === '/database/up') {
         if (dbSwitch.isOn()) answer(200);

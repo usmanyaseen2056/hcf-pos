@@ -16,7 +16,13 @@ export function Sidebar({ me }: { me: Me }) {
         </span>
       </div>
       {MENU.filter((item) => allowed(item, me.permissions)).map((item) => (
-        <NavLink key={item.path} to={item.path} end={item.path === '/'} className="sidebar__link">
+        <NavLink
+          key={item.path}
+          to={item.path}
+          end={item.path === '/'}
+          className="sidebar__link"
+          data-testid={`menu-${item.path.slice(1) || 'home'}`}
+        >
           {item.icon}
           <span>{item.label}</span>
         </NavLink>
