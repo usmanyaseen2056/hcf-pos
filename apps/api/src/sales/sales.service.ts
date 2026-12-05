@@ -381,6 +381,25 @@ export class SalesService {
           ...(seeCost ? { cost: size.cost } : {}),
         });
       }
+      // The pieces that may be sold on their own ("Can be sold alone"): one item tile each,
+      // e.g. "Test Bistro Set — Chair", at the piece's own price and its own stock.
+      for (const s of r.skus) {
+        if (!s.isActive || !p.pieces.find((x) => x.id === s.pieceId)?.sellSeparately) continue;
+        tiles.push({
+          kind: 'ITEM' as const,
+          key: s.skuId,
+          skuId: s.skuId,
+          productId: r.productId,
+          name: `${r.product} — ${s.piece}`,
+          variant: r.variant,
+          code: s.code,
+          category: r.category,
+          hasPhoto: r.hasPhoto,
+          price: s.price,
+          available: s.available,
+          ...(seeCost ? { cost: s.avgCost } : {}),
+        });
+      }
     }
     return tiles;
   }
@@ -483,6 +502,12 @@ export class SalesService {
   // ── Quotations ───────────────────────────────────────────────────────────
 
   async saveQuotation(input: z.output<typeof QuotationSchema>, by: AuthContext) {
+    // A quotation keeps only whole pieces taken or removed (QuotationLine.removedPieceIds).
+    if (input.lines.some((l) => l.kind === 'SET' && l.pieceQuantities.length > 0))
+      throw refuse(
+        'PARTIAL_PIECES_NOT_QUOTED',
+        'A quotation cannot hold part of a piece (e.g. 3 of 4 chairs). Add those pieces on their own instead (search the piece name).',
+      );
     const priced = await priceCart(this.prisma, input, by, this.clock.now());
     // Stock is not reserved by a quotation, so only the price problems count here.
     priced.problems = priced.problems.filter((p) => !/ available, /.test(p));
@@ -598,6 +623,7 @@ export class SalesService {
             setSizeId: l.setSizeId!,
             variantId: l.variantId!,
             removedPieceIds: l.removedPieceIds,
+            pieceQuantities: [],
             quantity: l.quantity,
             discount,
             fulfilment: 'PICKUP' as const,

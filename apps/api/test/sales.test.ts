@@ -639,3 +639,223 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
     expect(status.body[0].status).toBe('SENT');
   });
 });
+
+describe('Owner testing 2026-12-05 — pieces of a set: alone, or fewer of them in the set', () => {
+  /** Test Bistro Set (Dining): Chair × 4 (cost 60, alone 129) + Small Table × 1 (150, 349), 799. */
+  async function bistro(
+    name: string,
+    options: { rule?: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES'; allow?: boolean; alone?: boolean },
+  ) {
+    const dining = await t.prisma.category.findFirstOrThrow({ where: { name: 'Dining' } });
+    const gst = await t.prisma.taxCategory.findFirstOrThrow({ where: { isTaxable: true } });
+    const piece = (key: string, pieceName: string, cost: string, price: string, qty: number) => ({
+      piece: { key, name: pieceName, dimensions: null, sellSeparately: options.alone ?? true },
+      sku: {
+        variantKey: 'w',
+        pieceKey: key,
+        code: '',
+        price,
+        cost,
+        lowStockLevel: 1,
+        restockLevel: 3,
+        isActive: true,
+        openingShowroom: qty,
+        openingWarehouse: 0,
+      },
+    });
+    const parts = [
+      piece('c', 'Chair', '60.00', '129.00', 4),
+      piece('t', 'Small Table', '150.00', '349.00', 1),
+    ];
+    const res = await post(owner, '/api/products', {
+      name,
+      categoryId: dining.id,
+      supplierId: null,
+      newSupplierName: null,
+      taxCategoryId: gst.id,
+      description: null,
+      sellAs: 'SET',
+      attributes: {},
+      allowPieceRemoval: options.allow ?? true,
+      pieceRemovalRule: options.rule ?? 'KEEP_SET_DISCOUNT',
+      isActive: true,
+      pieces: parts.map((p) => p.piece),
+      variants: [{ key: 'w', name: 'Walnut', isActive: true }],
+      skus: parts.map((p) => p.sku),
+      setSizes: [
+        {
+          name: 'Full set',
+          price: '799.00',
+          isActive: true,
+          components: [
+            { pieceKey: 'c', quantity: 4 },
+            { pieceKey: 't', quantity: 1 },
+          ],
+        },
+      ],
+    });
+    expect(res.status).toBe(201);
+    const p = await t.prisma.product.findUniqueOrThrow({
+      where: { id: (res.body as { id: string }).id },
+      include: { pieces: true, setSizes: true, variants: true, skus: { include: { piece: true } } },
+    });
+    const sku = (pieceName: string) => p.skus.find((s) => s.piece.name === pieceName)!;
+    return {
+      setSizeId: p.setSizes[0]!.id,
+      variantId: p.variants[0]!.id,
+      chair: p.pieces.find((x) => x.name === 'Chair')!.id,
+      table: p.pieces.find((x) => x.name === 'Small Table')!.id,
+      chairSku: sku('Chair'),
+      tableSku: sku('Small Table'),
+    };
+  }
+  type Tile = {
+    kind: 'ITEM' | 'SET';
+    name: string;
+    variant: string;
+    code?: string;
+    price: string;
+    available: number;
+    cost?: string;
+  };
+  const catalog = async (agent = owner) => (await agent.get('/api/sales/catalog')).body as Tile[];
+  const setLine = (
+    b: Awaited<ReturnType<typeof bistro>>,
+    pieceQuantities: { pieceId: string; quantity: number }[],
+    removedPieceIds: string[] = [],
+  ) => ({
+    kind: 'SET' as const,
+    setSizeId: b.setSizeId,
+    variantId: b.variantId,
+    removedPieceIds,
+    pieceQuantities,
+    quantity: 1,
+    discount: null,
+    fulfilment: 'PICKUP' as const,
+  });
+  const cart = (line: object) => ({
+    customerId: ids.sarah,
+    lines: [line],
+    billDiscount: null,
+    deliveryCharge: '0',
+  });
+
+  it('catalog: each piece sold alone is an item tile "Test Bistro Set — Chair"; cost only for the Owner', async () => {
+    const b = await bistro('Test Bistro Set', {});
+    const tiles = await catalog();
+    const chair = tiles.find((x) => x.kind === 'ITEM' && x.name === 'Test Bistro Set — Chair')!;
+    expect(chair).toMatchObject({
+      variant: 'Walnut',
+      code: b.chairSku.code,
+      price: '129.00',
+      available: 4,
+    });
+    expect(chair.code).toBe('TST-CHR-WLN');
+    expect(chair.cost).toBeDefined();
+    expect(tiles.find((x) => x.name === 'Test Bistro Set — Small Table')).toMatchObject({
+      price: '349.00',
+      available: 1,
+    });
+    expect(tiles.find((x) => x.kind === 'SET' && x.name === 'Test Bistro Set')!.available).toBe(1);
+    const cashier = await catalog(ayesha);
+    expect(cashier.find((x) => x.name === 'Test Bistro Set — Chair')!.cost).toBeUndefined();
+
+    // A set whose pieces are only sold in the set: no piece tiles.
+    await bistro('Test Bistro Set Only', { alone: false });
+    const again = await catalog();
+    expect(again.filter((x) => x.name.startsWith('Test Bistro Set Only — '))).toEqual([]);
+    expect(again.some((x) => x.kind === 'SET' && x.name === 'Test Bistro Set Only')).toBe(true);
+  });
+
+  it('a) 3 chairs alone: 387.00 + GST 19.35 = 406.35; Chair available 4 → 1; the set → 0', async () => {
+    const chairSku = await t.prisma.sku.findUniqueOrThrow({ where: { code: 'TST-CHR-WLN' } });
+    const sale = cart(item(chairSku.id, 3));
+    const priced = await post(ayesha, '/api/sales/price', sale);
+    expect(priced.status).toBe(200);
+    expect(priced.body.lines[0]).toMatchObject({
+      description: 'Test Bistro Set — Chair',
+      unitPrice: '129.00',
+      lineTotal: '387.00',
+    });
+    expect(priced.body.totals).toMatchObject({
+      subtotal: '387.00',
+      taxTotal: '19.35',
+      total: '406.35',
+    });
+    const res = await post(ayesha, '/api/sales', sale);
+    expect(res.status).toBe(201);
+    expect(res.body.total).toBe('406.35');
+    const tiles = await catalog();
+    expect(tiles.find((x) => x.name === 'Test Bistro Set — Chair')!.available).toBe(1);
+    expect(tiles.find((x) => x.kind === 'SET' && x.name === 'Test Bistro Set')!.available).toBe(0);
+  });
+
+  it('b) 3 of 4 chairs, no table, keep the set discount → 357.47 (§5.6); 3 chairs reserved', async () => {
+    const b = await bistro('Test Bistro Set K', { rule: 'KEEP_SET_DISCOUNT' });
+    const sale = cart(setLine(b, [{ pieceId: b.chair, quantity: 3 }], [b.table]));
+    const priced = await post(ayesha, '/api/sales/price', sale);
+    expect(priced.status).toBe(200);
+    const line = priced.body.lines[0] as {
+      unitPrice: string;
+      detail: string;
+      components: { pieceName: string; quantity: number; allocatedAmount: string }[];
+    };
+    expect(line.unitPrice).toBe('357.47');
+    expect(line.detail).toBe('Walnut · 3 of 4 Chair, without Small Table');
+    expect(line.components.map((c) => [c.pieceName, c.quantity, c.allocatedAmount])).toEqual([
+      ['Chair', 3, '357.47'],
+    ]);
+    expect(priced.body.totals).toMatchObject({ taxTotal: '17.87', total: '375.34' });
+    const res = await post(ayesha, '/api/sales', sale);
+    expect(res.status).toBe(201);
+    const reserved = await t.prisma.stockReservation.findMany({
+      where: { skuId: { in: [b.chairSku.id, b.tableSku.id] }, status: 'ACTIVE' },
+    });
+    expect(reserved.map((r) => [r.skuId, r.quantity])).toEqual([[b.chairSku.id, 3]]);
+    const lines = await t.prisma.invoiceLine.findMany({ where: { invoiceId: res.body.id } });
+    expect(lines.map((l) => [l.lineType, l.priceRule])).toEqual([['SET', 'KEEP_SET_DISCOUNT']]);
+  });
+
+  it('c) the same with "each piece\'s own price" → 3 × 129.00 = 387.00 (§5.7)', async () => {
+    const b = await bistro('Test Bistro Set I', { rule: 'INDIVIDUAL_PRICES' });
+    const priced = await post(
+      ayesha,
+      '/api/sales/price',
+      cart(setLine(b, [{ pieceId: b.chair, quantity: 3 }], [b.table])),
+    );
+    expect(priced.body.lines[0].unitPrice).toBe('387.00');
+    // Chairs only, table kept: 3 × 129 + 349 = 736.00.
+    const withTable = await post(
+      ayesha,
+      '/api/sales/price',
+      cart(setLine(b, [{ pieceId: b.chair, quantity: 3 }])),
+    );
+    expect(withTable.body.lines[0].unitPrice).toBe('736.00');
+  });
+
+  it('refused: fewer pieces when the set is sold complete, more than the set has, or in a quotation', async () => {
+    const complete = await bistro('Test Bistro Set C', { allow: false });
+    const notAllowed = await post(
+      ayesha,
+      '/api/sales/price',
+      cart(setLine(complete, [{ pieceId: complete.chair, quantity: 3 }])),
+    );
+    expect(notAllowed.status).toBe(409);
+    expect(notAllowed.body.code).toBe('PIECE_REMOVAL_NOT_ALLOWED');
+    const b = await bistro('Test Bistro Set X', {});
+    const tooMany = await post(
+      ayesha,
+      '/api/sales/price',
+      cart(setLine(b, [{ pieceId: b.chair, quantity: 5 }])),
+    );
+    expect(tooMany.status).toBe(409);
+    expect(tooMany.body.code).toBe('BAD_PIECE');
+    const quote = await post(
+      ayesha,
+      '/api/quotations',
+      cart(setLine(b, [{ pieceId: b.chair, quantity: 3 }])),
+    );
+    expect(quote.status).toBe(409);
+    expect(quote.body.code).toBe('PARTIAL_PIECES_NOT_QUOTED');
+  });
+});

@@ -1,0 +1,27 @@
+/* Customize set: a piece the set has several of (4 chairs) gets a − n of N + stepper. */
+.piece-row--steps {
+  cursor: default;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.piece-row--steps[data-removed] > span:first-child {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.piece-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.piece-steps .btn--small {
+  min-width: 36px;
+}
+.piece-steps__count {
+  min-width: 56px;
+  text-align: center;
+  font-weight: 600;
+}
+.piece-steps > span:last-child {
+  min-width: 84px;
+  text-align: right;
+}

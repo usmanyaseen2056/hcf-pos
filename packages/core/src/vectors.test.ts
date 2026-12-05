@@ -162,6 +162,17 @@ describe('§3 invoice totals and GST', () => {
     expect(c(totals.total)).toBe('2900.10');
   });
 
+  it('3.5 three set chairs sold alone at 129.00 → 387.00, GST 19.35, total 406.35', () => {
+    const line = lineAmounts({ quantity: 3, unitPrice: '129.00', discount: null });
+    const totals = documentTotals({
+      lines: [{ lineGross: line.lineGross, discountAmount: line.discountAmount }],
+      taxRatePct: '5',
+    });
+    expect(c(totals.itemsTotal)).toBe('387.00');
+    expect(c(totals.taxTotal)).toBe('19.35');
+    expect(c(totals.total)).toBe('406.35');
+  });
+
   it('3.4 rate changes to 6% from 2027-01-01; invoice dated 2026-12-31 → uses 5%', () => {
     const rates = [
       { ratePct: '5.0000', effectiveFrom: '2026-01-01', effectiveTo: '2026-12-31' },
@@ -267,6 +278,26 @@ describe('§5 sets: price when pieces are removed', () => {
   });
 });
 
+/** Test Bistro Set: Chair 129.00 × 4, Small Table 349.00 × 1 (F = 865.00), set price 799.00. */
+const bistro = (chairs: number, table: number) => [
+  { individualPrice: '129.00', quantity: 4, takenQuantity: chairs },
+  { individualPrice: '349.00', quantity: 1, takenQuantity: table },
+];
+
+describe('§5 sets: part of a piece’s quantity (added 2026-12-05)', () => {
+  it('5.6 keep set discount: 3 of 4 chairs, no table = round2(387 × 799 / 865) = 357.47', () => {
+    expect(
+      c(setPrice({ setPrice: '799.00', pieces: bistro(3, 0), rule: 'KEEP_SET_DISCOUNT' })),
+    ).toBe('357.47');
+  });
+
+  it('5.7 individual prices: 3 of 4 chairs, no table = 3 × 129.00 = 387.00', () => {
+    expect(
+      c(setPrice({ setPrice: '799.00', pieces: bistro(3, 0), rule: 'INDIVIDUAL_PRICES' })),
+    ).toBe('387.00');
+  });
+});
+
 // §6 Allocation to pieces ───────────────────────────────────────────────────
 
 describe('§6 sets: allocation of the line price to pieces', () => {
@@ -285,6 +316,20 @@ describe('§6 sets: allocation of the line price to pieces', () => {
       { individualPrice: '799.99', quantity: 1 },
     ]);
     expect(cents(shares)).toEqual(['1231.57', '757.89']);
+  });
+
+  it('6.4 Test Bistro Set full 799.00 → Chair × 4 476.63 · Small Table 322.37', () => {
+    const shares = allocateSetLine('799.00', [
+      { individualPrice: '129.00', quantity: 4 },
+      { individualPrice: '349.00', quantity: 1 },
+    ]);
+    expect(cents(shares)).toEqual(['476.63', '322.37']);
+  });
+
+  it('6.5 three of four chairs 357.47 → Chair × 3 357.47', () => {
+    expect(cents(allocateSetLine('357.47', [{ individualPrice: '129.00', quantity: 3 }]))).toEqual([
+      '357.47',
+    ]);
   });
 
   it('6.3 single item 314.10 → the one component 314.10', () => {

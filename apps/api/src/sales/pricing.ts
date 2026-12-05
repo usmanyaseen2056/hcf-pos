@@ -53,6 +53,14 @@ export const CartLineSchema = z.discriminatedUnion('kind', [
     variantId: z.uuid(),
     /** Pieces the customer does not want (whole pieces, all their units). */
     removedPieceIds: z.array(z.uuid()).max(30).default([]),
+    /**
+     * Pieces the customer takes fewer of (e.g. 3 of the set's 4 chairs): units taken per set.
+     * Pieces not listed are taken in full (or not at all when in removedPieceIds).
+     */
+    pieceQuantities: z
+      .array(z.object({ pieceId: z.uuid(), quantity: z.number().int().min(0).max(1000) }))
+      .max(30)
+      .default([]),
     quantity: qty,
     discount: DiscountSchema,
     fulfilment,
@@ -259,7 +267,21 @@ export async function priceCart(
     for (const id of removed)
       if (!size.components.some((c) => c.pieceId === id))
         throw fail('BAD_PIECE', 'A removed piece is not part of this set.');
-    if (removed.size > 0) {
+    const fewer = new Map(line.pieceQuantities.map((q) => [q.pieceId, q.quantity]));
+    for (const [id, quantity] of fewer) {
+      const c = size.components.find((x) => x.pieceId === id);
+      if (!c) throw fail('BAD_PIECE', 'A piece is not part of this set.');
+      if (quantity > c.quantity)
+        throw fail(
+          'BAD_PIECE',
+          `${product.name} has ${c.quantity} ${c.piece.name}: the customer cannot take more.`,
+        );
+    }
+    /** Units of a piece taken per set: all, fewer (3 of 4 chairs), or none (removed). */
+    const takenOf = (pieceId: string, quantity: number) =>
+      removed.has(pieceId) ? 0 : (fewer.get(pieceId) ?? quantity);
+    const changed = size.components.some((c) => takenOf(c.pieceId, c.quantity) < c.quantity);
+    if (changed) {
       if (!product.allowPieceRemoval)
         throw fail('PIECE_REMOVAL_NOT_ALLOWED', `Pieces cannot be removed from ${product.name}.`);
       if (!viewer.permissions.has('SET_PIECE_REMOVE'))
@@ -279,7 +301,7 @@ export async function priceCart(
           'NOT_FOR_SALE',
           `${product.name} (${full.variant.name}) is not for sale any more.`,
         );
-      return { c, sku: full, taken: removed.has(c.pieceId) ? 0 : c.quantity };
+      return { c, sku: full, taken: takenOf(c.pieceId, c.quantity) };
     });
     if (parts.every((p) => p.taken === 0))
       throw fail('NO_PIECES_TAKEN', 'Choose at least one piece of the set.');
@@ -295,18 +317,20 @@ export async function priceCart(
     const taken = parts.filter((p) => p.taken > 0);
     const colour = parts[0]!.sku.variant.name;
     const without = parts.filter((p) => p.taken === 0).map((p) => p.c.piece.name);
+    const partial = parts
+      .filter((p) => p.taken > 0 && p.taken < p.c.quantity)
+      .map((p) => `${p.taken} of ${p.c.quantity} ${p.c.piece.name}`);
     return {
       line,
       description: `${product.name}${size.name !== 'Full set' ? ` (${size.name})` : ''}`,
       detail: `${colour} · ${
-        without.length
-          ? `without ${without.join(', ')}`
-          : `Set: ${taken.map((p) => p.c.piece.name).join(' + ')}`
+        [...partial, ...(without.length ? [`without ${without.join(', ')}`] : [])].join(', ') ||
+        `Set: ${taken.map((p) => p.c.piece.name).join(' + ')}`
       }`,
       productId: product.id,
       variantId: line.variantId,
       setSizeId: size.id,
-      priceRule: removed.size > 0 ? product.pieceRemovalRule : null,
+      priceRule: changed ? product.pieceRemovalRule : null,
       unitPrice: fixed?.unitPrice ?? unitPrice,
       discount: fixed ? fixed.discount : (line.discount ?? null),
       components: taken.map((p) => ({

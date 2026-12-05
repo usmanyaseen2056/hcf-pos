@@ -1,4 +1,4 @@
-import { formatMoney, money, percentOf, setPrice } from '@hcf/core';
+import { formatMoney, money, percentOf } from '@hcf/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -23,6 +23,7 @@ import {
   type PricedLine,
 } from './api';
 import { CustomerDialog } from './CustomerDialog';
+import { SetDialog } from './SetDialog';
 import { amountText } from '../numbers';
 
 const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryCharge: '0' };
@@ -444,7 +445,7 @@ export function PosPage({ me }: { me: Me }) {
           </button>
         </div>
         <p className="muted small">
-          Sets: tap a set, then remove any piece the customer does not want.
+          Sets: tap a set, then remove a piece or take fewer of it (e.g. 3 of 4 chairs).
         </p>
       </aside>
 
@@ -643,123 +644,6 @@ function Totals({ p, lines, showProfit }: { p: PricedCart; lines: number; showPr
           </p>
         ))}
     </div>
-  );
-}
-
-/** Customize set (docs/screens/SetBuilder.dc.html): tap a piece to remove it from the deal. */
-function SetDialog({
-  tile,
-  canRemove,
-  onClose,
-  onAdd,
-}: {
-  tile: Extract<CatalogTile, { kind: 'SET' }>;
-  canRemove: boolean;
-  onClose: () => void;
-  onAdd: (line: CartLine) => void;
-}) {
-  const [removed, setRemoved] = useState<string[]>([]);
-  const all = tile.pieces.reduce((t, x) => t.plus(money(x.price).times(x.quantity)), money('0'));
-  let price: string | null;
-  try {
-    price = setPrice({
-      setPrice: tile.price,
-      rule: tile.pieceRemovalRule,
-      pieces: tile.pieces.map((x) => ({
-        individualPrice: x.price,
-        quantity: x.quantity,
-        takenQuantity: removed.includes(x.pieceId) ? 0 : x.quantity,
-      })),
-    }).toFixed(2);
-  } catch {
-    price = null;
-  }
-  return (
-    <Dialog title={`${tile.name} — ${tile.variant}`} onClose={onClose} wide>
-      <p className="muted" style={{ margin: 0 }}>
-        Full set price <strong>{formatMoney(tile.price)}</strong> · Pieces bought alone:{' '}
-        {formatMoney(all.toFixed(2))}
-      </p>
-      <div className="stack">
-        {tile.pieces.map((x) => {
-          const taken = !removed.includes(x.pieceId);
-          return (
-            <button
-              key={x.pieceId}
-              type="button"
-              className="piece-row"
-              aria-pressed={taken}
-              disabled={!canRemove}
-              aria-label={`${taken ? 'Remove' : 'Put back'} ${x.name}`}
-              onClick={() =>
-                setRemoved(taken ? [...removed, x.pieceId] : removed.filter((r) => r !== x.pieceId))
-              }
-            >
-              <span>
-                {x.quantity > 1 ? `${x.quantity} × ` : ''}
-                {x.name}{' '}
-                <span className="muted small">
-                  {x.code} · {x.available} available
-                </span>
-              </span>
-              <span>{formatMoney(money(x.price).times(x.quantity).toFixed(2))}</span>
-            </button>
-          );
-        })}
-      </div>
-      <p className="small muted" style={{ margin: 0 }}>
-        {canRemove
-          ? `Price rule when a piece is removed (set by Owner): ${
-              tile.pieceRemovalRule === 'KEEP_SET_DISCOUNT'
-                ? 'keep the set discount on the pieces taken'
-                : 'individual prices for the pieces taken'
-            }.`
-          : 'Pieces cannot be removed from this set.'}
-      </p>
-      {price ? (
-        <div>
-          <div className="sum-row">
-            <span>Price</span>
-            <span data-testid="set-price">{formatMoney(price)}</span>
-          </div>
-          <div className="sum-row">
-            <span>GST 5% (added at payment)</span>
-            <span>{formatMoney(percentOf(price, '5').toFixed(2))}</span>
-          </div>
-        </div>
-      ) : (
-        <p className="alert alert--danger">Choose at least one piece.</p>
-      )}
-      {tile.pieces.some((x) => x.sellSeparately) && (
-        <p className="small muted" style={{ margin: 0 }}>
-          Selling one piece on its own at its own price? Search for it by name or SKU and add it as
-          an item.
-        </p>
-      )}
-      <div className="dialog__actions">
-        <button type="button" className="btn" onClick={onClose}>
-          Cancel
-        </button>
-        <button
-          type="button"
-          className="btn btn--primary"
-          disabled={!price}
-          onClick={() =>
-            onAdd({
-              kind: 'SET',
-              setSizeId: tile.setSizeId,
-              variantId: tile.variantId,
-              removedPieceIds: removed,
-              quantity: 1,
-              discount: null,
-              fulfilment: 'PICKUP',
-            })
-          }
-        >
-          Add to sale
-        </button>
-      </div>
-    </Dialog>
   );
 }
 

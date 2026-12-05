@@ -50,6 +50,7 @@ total          = subtotal + taxTotal
 | 3.2 | subtotal 343.99, GST 5% | GST 17.20, total 361.19 |
 | 3.3 | subtotal 2,762.00 (estimate) | GST 138.10, total 2,900.10 |
 | 3.4 | rate changes to 6% from 2027-01-01; invoice dated 2026-12-31 | uses 5% |
+| 3.5 *(added 2026-12-05)* | 3 × "Test Bistro Set — Chair" sold alone at 129.00 (a set piece with "Can be sold alone") | items 387.00; GST 19.35; total 406.35 |
 
 *Phase 01:* tax-exempt lines are not supported yet (SRS open item #7): every line is taxable, and an
 exempt line is refused with a clear error until the accountant decides how exempt sales are handled.
@@ -98,6 +99,16 @@ Modern Sofa Set (Grey): Sofa 1,699.99 · Loveseat 1,299.99 · Chair 799.99 → F
 | 5.4 | Chair only | KEEP_SET_DISCOUNT | 757.89 |
 | 5.5 | none | — | **error** |
 
+*Added 2026-12-05 — part of a piece's quantity.* A piece can be taken in fewer units than the set
+has (3 of 4 chairs): `T` counts the units taken, the formulas above are unchanged and rounded
+**once**. Test Bistro Set (Walnut): Chair 129.00 × 4 · Small Table 349.00 × 1 → F = 865.00;
+S = 799.00.
+
+| # | Pieces taken | Rule | Price |
+|---|---|---|---|
+| 5.6 | 3 of 4 Chairs, no table (T = 387.00) | KEEP_SET_DISCOUNT | round2(387.00 × 799.00 / 865.00) = round2(357.4717…) = **357.47** — the same as ¾ of the chairs' unrounded share 476.6289… (vector 6.4); the share is not rounded first |
+| 5.7 | 3 of 4 Chairs, no table | INDIVIDUAL_PRICES | 3 × 129.00 = **387.00** |
+
 ## 6. Sets — allocation of the line price to pieces
 
 Each piece's share = `round2(lineTotal × individualPrice_i × qty_i / T)`; the rounding difference goes to
@@ -109,6 +120,8 @@ the **most expensive** piece. Σ shares must equal lineTotal exactly. Saved in
 | 6.1 | full set 3,599.99 | Sofa 1,610.52 · Loveseat 1,231.58 · Chair 757.89 |
 | 6.2 | Loveseat + Chair 1,989.46 | Loveseat 1,231.57 · Chair 757.89 |
 | 6.3 | single item 314.10 | the one component 314.10 |
+| 6.4 *(added 2026-12-05)* | Test Bistro Set, full set 799.00 | Chair × 4 476.63 · Small Table 322.37 |
+| 6.5 *(added 2026-12-05)* | 3 of 4 Chairs 357.47 (5.6) | Chair × 3 357.47 |
 
 ## 7. Returns, credit notes and GST
 

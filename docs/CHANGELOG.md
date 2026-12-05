@@ -1,5 +1,20 @@
 # Changelog
 
+## fix: sell some pieces of a set — piece tiles, "3 of 4 chairs", duplicate customer warning (2026-12-05)
+
+- **POS catalog**: every set piece with "Can be sold alone" is now an item tile of its own, e.g.
+  "Test Bistro Set — Chair" (Walnut, TST-CHR-WLN) at the piece's own price and its own stock (cost
+  only with `SEE_COST_PROFIT`). Searching "Chair" or the SKU finds it.
+- **Set dialog**: a piece the set has several of gets a stepper (1 … 4) besides Remove. Priced with
+  the product's rule by the existing core formula (§5, rounded once): 3 of 4 chairs without the
+  table = 357.47 (keep the set discount) or 387.00 (own prices) — vectors 3.5, 5.6, 5.7, 6.4, 6.5.
+  One set line, the chosen units reserved. Cart set lines take an optional `pieceQuantities`;
+  quotations refuse them (they keep whole pieces only). A set sold complete says: "This set is sold
+  complete. To sell some pieces, use the single pieces (search the piece name)."
+- **New customer**: Save always checks phone / email first, so a fast Save can no longer skip the
+  duplicate warning; "It is a different person: allow saving" lets it through on purpose.
+- No change to packages/core money rules or the database.
+
 ## fix: Add / Edit set form for shop staff, and photo upload (2026-12-05)
 
 - **Photos** (products; also logos and receipts): a phone photo is made smaller in the browser before

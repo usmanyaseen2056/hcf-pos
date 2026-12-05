@@ -103,6 +103,16 @@ export function CustomerDialog({
   );
 }
 
+/** The duplicate search for a phone (7+ digits) and / or an email; null when neither is typed. */
+export function duplicateQuery(phone: string, email: string): string | null {
+  const digits = phone.replace(/\D/g, '');
+  const q = new URLSearchParams({
+    ...(digits.length >= 7 ? { phone } : {}),
+    ...(email.includes('@') ? { email: email.trim() } : {}),
+  });
+  return q.size ? `/customers/duplicates?${q.toString()}` : null;
+}
+
 export function NewCustomerForm({
   onCancel,
   onSaved,
@@ -118,22 +128,20 @@ export function NewCustomerForm({
   const { suggestions, attribution } = useAddressSuggestions(f.line1);
   const set = (patch: Partial<NewCustomerFields>) => setF((x) => ({ ...x, ...patch }));
 
-  // The duplicate warning, while the phone or email is typed.
+  // The duplicate warning, while the phone or email is typed …
   useEffect(() => {
-    const phone = f.phone.replace(/\D/g, '');
-    if (phone.length < 7 && !f.email.includes('@')) return;
+    const url = duplicateQuery(f.phone, f.email);
+    if (!url) return;
     const timer = setTimeout(() => {
-      const q = new URLSearchParams({
-        ...(phone.length >= 7 ? { phone: f.phone } : {}),
-        ...(f.email.includes('@') ? { email: f.email } : {}),
-      });
-      api<CustomerSummary[]>(`/customers/duplicates?${q.toString()}`)
+      api<CustomerSummary[]>(url)
         .then(setDupes)
         .catch(() => setDupes([]));
     }, 300);
     return () => clearTimeout(timer);
   }, [f.phone, f.email]);
-  const shownDupes = f.phone.replace(/\D/g, '').length >= 7 || f.email.includes('@') ? dupes : [];
+  const shownDupes = duplicateQuery(f.phone, f.email) ? dupes : [];
+  /** "Save as a new customer anyway" was pressed for exactly this phone and email. */
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
 
   const save = async () => {
     setError(null);
@@ -143,6 +151,15 @@ export function NewCustomerForm({
       return setError('The postal code must look like A1A 1A1 (e.g. T2X 0A1).');
     setSaving(true);
     try {
+      // … and always again on Save (typing fast and pressing Save must not skip it).
+      const url = duplicateQuery(f.phone, f.email);
+      if (url && confirmedFor !== url) {
+        const found = await api<CustomerSummary[]>(url);
+        if (found.length) {
+          setDupes(found);
+          return;
+        }
+      }
       const saved = await api<{ id: string }>('/customers', {
         method: 'POST',
         body: {
@@ -290,14 +307,25 @@ export function NewCustomerForm({
         </div>
       </div>
       {shownDupes.length > 0 && (
-        <p className="alert alert--danger" role="status">
+        <div className="alert alert--danger" role="status" data-testid="duplicate-warning">
           A customer with this phone number or email already exists:{' '}
           {shownDupes.map((d) => (
             <button key={d.id} type="button" className="link-button" onClick={() => onSaved(d)}>
               {d.name} — use existing
             </button>
           ))}
-        </p>
+          {confirmedFor !== duplicateQuery(f.phone, f.email) && (
+            <div>
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => setConfirmedFor(duplicateQuery(f.phone, f.email))}
+              >
+                It is a different person: allow saving
+              </button>
+            </div>
+          )}
+        </div>
       )}
       {error && (
         <p className="alert alert--danger" role="alert">

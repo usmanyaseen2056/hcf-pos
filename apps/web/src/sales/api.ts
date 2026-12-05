@@ -11,6 +11,8 @@ export type CartLine =
       setSizeId: string;
       variantId: string;
       removedPieceIds: string[];
+      /** Pieces taken in fewer units than the set has (3 of 4 chairs). */
+      pieceQuantities?: { pieceId: string; quantity: number }[];
       quantity: number;
       discount: Discount;
       fulfilment: Fulfilment;
