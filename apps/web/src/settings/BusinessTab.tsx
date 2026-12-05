@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { api } from '../api/client';
 import { FormField, LoadState, Status, useSave } from './common';
+import { uploadErrorMessage } from '../photo';
 
 const optional = z
   .string()
@@ -269,7 +270,13 @@ function LogoCard({
         />
         {!canUpload && <span className="muted small">Save the business details first.</span>}
       </div>
-      <Status mutation={upload} />
+      {upload.isError ? (
+        <p className="alert alert--danger" role="alert">
+          {uploadErrorMessage(upload.error, 'logo', 2)}
+        </p>
+      ) : (
+        <Status mutation={upload} />
+      )}
     </section>
   );
 }

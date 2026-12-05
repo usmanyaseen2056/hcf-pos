@@ -1,5 +1,23 @@
 # Changelog
 
+## fix: Add / Edit set form for shop staff, and photo upload (2026-12-05)
+
+- **Photos** (products; also logos and receipts): a phone photo is made smaller in the browser before
+  it is sent (longest side 1600 px, JPEG 85 %; a PNG under 5 MB is sent as it is). The file type is
+  checked before anything is saved. If the product saves but its photo does not, the form moves to
+  that product's **edit** page and says "Product saved. The photo was not saved: …" — Save then
+  updates it, never adds a second product. 413 / `FILE_TOO_LARGE` → "This photo is too large.
+  Please choose one under 5 MB." (logo: 2 MB, its own limit).
+- **Set form**: one page, four numbered cards — About the set · What comes in the set? · Set price ·
+  Colours and opening stock — then a one-line summary. "Can be sold alone" replaces "Sell
+  separately". **Owner decision (2026-12-05)**: every piece keeps a price box, because the set price
+  is shared out by piece prices (calculations §6, used for refunds): "Price if sold alone" when
+  ticked, "Piece value" when not. Other set sizes are behind a link (shown when a set already has
+  them); "Can a customer buy this set with some pieces left out?" shows worked examples (§5);
+  product codes behind "Show product codes"; "You can sell N full sets in <colour>". The single-item
+  form is unchanged apart from the photo. No change to money or stock rules, the database or the
+  API.
+
 ## Phase 08 — purchases and suppliers (2026-12-03)
 
 - **Owner decisions (2026-12-02)**: a supplier return credits cost **+ GST**; the credit goes on a

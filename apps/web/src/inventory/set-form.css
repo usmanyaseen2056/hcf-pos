@@ -1,0 +1,102 @@
+/* Add / edit set (four numbered cards). Only used by ProductFormPage for sets. */
+.set-form .card__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.step-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+/* One piece / one colour: a light box inside the card. */
+.set-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.set-box__head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.set-box__head > strong {
+  flex: 1;
+}
+.set-box__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px 20px;
+  align-items: start;
+}
+.set-box .checkbox {
+  font-weight: 600;
+  min-height: var(--control-height);
+}
+.set-box .field > .checkbox {
+  color: var(--ink);
+}
+.set-colour-name {
+  flex: 0 1 280px;
+}
+.set-form .input.num {
+  text-align: right;
+}
+.set-price {
+  max-width: 340px;
+}
+.set-price .input {
+  font-size: 18px;
+  font-weight: 600;
+}
+.set-saving {
+  margin: 0;
+  font-size: 16px;
+}
+.set-question {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.set-question legend {
+  font-weight: 700;
+  font-size: 16px;
+  padding: 0;
+  margin-bottom: 4px;
+}
+.set-question__choices {
+  margin-left: 30px;
+  padding-left: 14px;
+  border-left: 3px solid var(--gold);
+}
+.set-stock {
+  max-width: 640px;
+}
+.form-table.set-stock td {
+  vertical-align: middle;
+}
+.set-stock .input {
+  max-width: 110px;
+  margin-left: auto;
+  display: block;
+}
+.set-summary {
+  background: var(--accent-soft);
+  border-top-width: 1px;
+}
+.set-summary p {
+  margin: 0;
+  font-size: 16px;
+}

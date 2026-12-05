@@ -80,18 +80,20 @@ test('2. add a 3-piece sofa set: sets available = the lowest piece stock', async
   for (const [i, [name, cost, price]] of pieces.entries()) {
     await page.getByLabel(`Piece ${i + 1} name`).fill(name!);
     await page.getByLabel(`Piece ${i + 1} purchase cost`).fill(cost!);
-    await page.getByLabel(`Piece ${i + 1} individual price`).fill(price!);
+    await page.getByLabel(`Piece ${i + 1} price if sold alone`).fill(price!);
   }
-  await page.getByLabel('Set size 1 price').fill('3599.99');
+  await page.getByLabel('Price for the full set (before GST)').fill('3599.99');
   await expect(page.getByTestId('set-figures')).toContainText(
     'Set cost $1,900.00 · Profit $1,699.99 (47.2%)',
   );
-  await expect(page.getByText('Customer saves $199.98 (5.3%) vs individual prices')).toBeVisible();
+  await expect(page.getByTestId('set-saving')).toHaveText(
+    'Bought one by one: $3,799.97. Customer saves $199.98.',
+  );
   await page.getByLabel('Colour 1', { exact: true }).fill('Grey');
   for (const [name, , , qty] of pieces) {
     await page.getByLabel(`Opening stock Warehouse Grey ${name}`).fill(qty!);
   }
-  await expect(page.getByRole('cell', { name: '3 sets' })).toBeVisible();
+  await expect(page.getByTestId('full-sets-0')).toHaveText('You can sell 3 full sets in Grey.');
   await page.getByRole('button', { name: 'Save product' }).click();
 
   await page.getByLabel('Search product, SKU or color').fill('Tess');
@@ -400,60 +402,62 @@ test('11. add set: quantity per piece per set size, one row per colour × piece,
   for (const [i, [name, cost, price]] of pieces.entries()) {
     await page.getByLabel(`Piece ${i + 1} name`).fill(name!);
     await page.getByLabel(`Piece ${i + 1} purchase cost`).fill(cost!);
-    await page.getByLabel(`Piece ${i + 1} individual price`).fill(price!);
+    await page.getByLabel(`Piece ${i + 1} price if sold alone`).fill(price!);
   }
-  // Each money column: the heading and its inputs end at the same right edge (within 2 px).
-  const contents = page.getByRole('table', { name: 'Set contents' });
-  for (const [heading, input] of [
-    ['Purchase cost', 'Piece 1 purchase cost'],
-    ['Individual price', 'Piece 1 individual price'],
-  ] as const) {
-    const th = await contents.getByRole('columnheader', { name: heading }).boundingBox();
-    const box = await page.getByLabel(input).boundingBox();
-    const thText = await contents.getByRole('columnheader', { name: heading }).evaluate((el) => {
-      const r = document.createRange();
-      r.selectNodeContents(el);
-      return r.getBoundingClientRect().right;
-    });
-    expect(Math.abs(thText - (box!.x + box!.width))).toBeLessThanOrEqual(2);
-    expect(th).not.toBeNull();
-  }
-  await expect(page.getByLabel('Piece 1 individual price')).toHaveCSS('text-align', 'right');
+  // Money boxes: numbers right-aligned.
+  await expect(page.getByLabel('Piece 1 purchase cost')).toHaveCSS('text-align', 'right');
+  await expect(page.getByLabel('Piece 1 price if sold alone')).toHaveCSS('text-align', 'right');
   await snapFull(page, 'add-set-3-pieces');
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // Bug 4: one quantity per piece, default 1.
+  // Bug 4: one quantity per piece, default 1. Other sizes are behind a link.
   const sizes = page.getByRole('table', { name: 'Set sizes' });
-  await expect(sizes.getByRole('columnheader', { name: 'Table (qty)' })).toBeVisible();
+  await expect(sizes).toHaveCount(0);
+  await page
+    .getByRole('button', {
+      name: 'This set also comes in another size (e.g. 4 chairs or 6 chairs)',
+    })
+    .click();
+  await expect(sizes.getByRole('columnheader', { name: 'Table (how many)' })).toBeVisible();
   await expect(page.getByLabel('Full set: how many Chair')).toHaveValue('1');
   await page.getByLabel('Set size 1 name').fill('Table + 4 chairs + bench');
   await page.getByLabel('Table + 4 chairs + bench: how many Chair').fill('4');
   await page.getByLabel('Set size 1 price').fill('1999.00');
   await expect(sizes.getByRole('columnheader', { name: 'Customer saves' })).toBeVisible();
 
-  // Bug 5: each colour gets one row per piece, piece name shown.
+  // Bug 5: each colour gets one row per piece, piece name shown; codes only when asked for.
   await page.getByLabel('Colour 1', { exact: true }).fill('Walnut');
   await page.getByRole('button', { name: 'Add colour' }).click();
   await page.getByLabel('Colour 2', { exact: true }).fill('Oak');
-  const variants = page.getByRole('table', { name: 'Colours and pieces' });
-  for (const colour of ['Walnut', 'Oak'])
+  await expect(page.getByLabel('SKU Walnut Table')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show product codes' }).click();
+  for (const colour of ['Walnut', 'Oak']) {
     for (const [piece] of pieces)
       await expect(page.getByLabel(`SKU ${colour} ${piece}`)).toBeVisible();
-  await expect(variants.getByRole('cell', { name: 'Bench', exact: true })).toHaveCount(2);
+    await expect(
+      page.getByRole('table', { name: `Stock ${colour}` }).getByRole('cell', { name: 'Bench' }),
+    ).toHaveCount(1);
+  }
   // Bug 6: short placeholder.
   await page.getByRole('button', { name: 'Add colour' }).click();
   await expect(page.getByLabel('SKU Colour 3 Table')).toHaveAttribute('placeholder', 'Auto');
   await page.getByRole('button', { name: 'Remove' }).last().click();
 
-  // Bug 7: price rules are off until piece removal is allowed.
-  const keep = page.getByLabel('Keep the set discount on the pieces they take');
-  const individual = page.getByLabel('Charge individual prices for the pieces they take');
-  await expect(keep).toBeDisabled();
-  await expect(individual).toBeDisabled();
-  await page.getByLabel('Allow staff to remove pieces from this set at the POS').check();
-  await expect(keep).toBeEnabled();
+  // Bug 7: the price choices appear only after "Yes", with an example from the numbers typed:
+  // without the Bench, 1,695 × 1,999 / 2,044 = 1,657.68 (§5), or 899 + 4 × 199 = 1,695.00.
+  const keep = page.getByRole('radio', { name: /^Keep the set discount/ });
+  const own = page.getByRole('radio', { name: /^Charge each piece's own price/ });
+  await expect(keep).toHaveCount(0);
+  await page.getByRole('radio', { name: 'Yes' }).check();
   await expect(keep).toBeChecked();
-  await expect(individual).toBeEnabled();
+  await expect(
+    page.getByText('Keep the set discount — e.g. without the Bench they pay $1,657.68'),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Charge each piece's own price — e.g. without the Bench they pay $1,695.00"),
+  ).toBeVisible();
+  await own.check();
+  await expect(own).toBeChecked();
   await snapFull(page, 'add-set-filled');
 });
 
@@ -487,7 +491,7 @@ test('12. owner testing: menu order, category first, Beds sizes, set contents, e
   // 2. Category comes first.
   await expect(page.getByLabel('Category')).toBeVisible();
   const labels = await page
-    .getByRole('region', { name: 'Product details' })
+    .getByRole('region', { name: 'About the set' })
     .locator('label')
     .allInnerTexts();
   expect(labels[0]).toMatch(/^Category/);
@@ -499,28 +503,28 @@ test('12. owner testing: menu order, category first, Beds sizes, set contents, e
   // 3. Beds: a size pick-list, no W × D × H boxes.
   await expect(page.getByLabel('Piece 1 width (in)')).toHaveCount(0);
   await page.getByLabel('Piece 1 size').selectOption('Queen');
-  await page.getByLabel('Piece 2 qty in set').fill('02');
-  await expect(page.getByLabel('Piece 2 qty in set')).toHaveValue('2'); // 8. no leading zero
+  await page.getByLabel('Piece 2 how many in the set').fill('02');
+  await expect(page.getByLabel('Piece 2 how many in the set')).toHaveValue('2'); // 8. no leading zero
   await page.getByLabel('Piece 1 purchase cost').fill('600');
   await page.getByLabel('Piece 2 purchase cost').fill('90');
   // 7. Missing individual price → no negative saving, a clear hint instead.
-  await page.getByLabel('Piece 1 individual price').fill('1299');
-  await page.getByLabel('Set size 1 price').fill('1499');
-  await expect(page.getByText('Enter individual prices to see the saving')).toBeVisible();
+  await page.getByLabel('Piece 1 price if sold alone').fill('1299');
+  await page.getByLabel('Price for the full set (before GST)').fill('1499');
+  await expect(page.getByText("Enter each piece's price to see the saving.")).toBeVisible();
   await page.getByLabel('Colour 1', { exact: true }).fill('Walnut');
   // 6. Saving with a missing price points at that field.
   await page.getByRole('button', { name: 'Save product' }).click();
-  const price2 = page.getByLabel('Piece 2 individual price');
+  const price2 = page.getByLabel('Piece 2 price if sold alone');
   await expect(price2).toHaveAttribute('aria-invalid', 'true');
   await expect(price2).toBeInViewport();
   await expect(
     page.getByText('Every selling price must be an amount like 249.00.').first(),
   ).toBeVisible();
-  await page.getByLabel('Piece 2 individual price').fill('199');
+  await page.getByLabel('Piece 2 price if sold alone').fill('199');
   // Pieces alone: 1,299 + 2 × 199 = 1,697. A set price above that is a warning, never "−".
-  await page.getByLabel('Set size 1 price').fill('1799');
+  await page.getByLabel('Price for the full set (before GST)').fill('1799');
   await expect(page.getByText('Set price is higher than buying pieces separately')).toBeVisible();
-  await page.getByLabel('Set size 1 price').fill('1599');
+  await page.getByLabel('Price for the full set (before GST)').fill('1599');
   await expect(page.getByText(/Customer saves \$98\.00/)).toBeVisible();
   await snapFull(page, 'add-set-bed');
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -538,11 +542,15 @@ test('12. owner testing: menu order, category first, Beds sizes, set contents, e
     await page.getByLabel(`Piece ${i + 1} depth (in)`).fill('38');
     await page.getByLabel(`Piece ${i + 1} height (in)`).fill('34');
     await page.getByLabel(`Piece ${i + 1} purchase cost`).fill(cost!);
-    await page.getByLabel(`Piece ${i + 1} individual price`).fill(price!);
+    await page.getByLabel(`Piece ${i + 1} price if sold alone`).fill(price!);
   }
-  await page.getByLabel('Set size 1 price').fill('2799.99');
+  await page.getByLabel('Price for the full set (before GST)').fill('2799.99');
   await page.getByLabel('Colour 1', { exact: true }).fill('Grey');
-  await expect(page.getByLabel('Sell piece 1 separately')).toBeChecked();
+  await expect(page.getByLabel('Piece 1 can be sold alone')).toBeChecked();
+  // Not sold alone: the box stays (it shares out the set price for returns), with another name.
+  await page.getByLabel('Piece 2 can be sold alone').uncheck();
+  await expect(page.getByLabel('Piece 2 price if sold alone')).toHaveCount(0);
+  await expect(page.getByLabel('Piece 2 piece value')).toHaveValue('1299.99');
   await snapFull(page, 'add-set-sofa');
   await page.setViewportSize({ width: 1440, height: 900 });
 

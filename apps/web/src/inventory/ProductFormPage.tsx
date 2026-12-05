@@ -6,17 +6,21 @@ import {
   parseDimensions,
   restockLevelProblem,
   setAvailableQuantity,
+  setPrice,
   setSummary,
   suggestSkuCode,
   titleCase,
 } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
 import type { Me } from '../api/session';
+import { photoTypeProblem } from '../photo';
 import { LoadState } from '../settings/common';
 import { STOCK_LISTS, useCategories, useSuppliers, useTaxCategories, type Category } from './api';
+import { pageAfterSave, photoNotSavedMessage, saveProduct } from './productSave';
+import './set-form.css';
 
 interface Piece {
   id?: string;
@@ -364,6 +368,13 @@ function ProductForm({
   }, [problem]);
   const [saving, setSaving] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  /** Set when the product was saved but its photo was not (see productSave.ts). */
+  const photoProblemOnArrival =
+    (useLocation().state as { photoProblem?: string } | null)?.photoProblem ?? null;
+  /** Sets: the table of other sizes (4 chairs / 6 chairs) is shown only when it is used. */
+  const [showSizes, setShowSizes] = useState(initial.setSizes.length > 1);
+  const [showCodes, setShowCodes] = useState(false);
   const categories = useCategories();
   const suppliers = useSuppliers();
   const tax = useTaxCategories();
@@ -637,6 +648,8 @@ function ProductForm({
 
   async function save() {
     setError(null);
+    const photoWrong = photoFile ? photoTypeProblem(photoFile) : null;
+    if (photoWrong) return setError(photoWrong, 'photo');
     if (!payload.categoryId) return setError('Choose a category.', 'category');
     if (!payload.name) return setError('Write the product name.', 'name');
     const missing = (category?.attributes ?? []).find(
@@ -668,8 +681,15 @@ function ProductForm({
           `piece-price-${noPrice.key}`,
         );
       const noSetPrice = f.setSizes.find((size) => size.isActive && !isAmount(size.price));
-      if (noSetPrice)
-        return setError('Write the set price, like 3599.99.', `size-price-${noSetPrice.key}`);
+      if (noSetPrice) {
+        if (noSetPrice !== f.setSizes[0]) setShowSizes(true);
+        return setError(
+          'Write the set price, like 3599.99.',
+          noSetPrice === f.setSizes[0]
+            ? `size-price-${noSetPrice.key}`
+            : `size-row-price-${noSetPrice.key}`,
+        );
+      }
     }
     const unnamed = f.variants.find((v) => !v.name.trim());
     if (unnamed)
@@ -703,22 +723,19 @@ function ProductForm({
     }
     setSaving(true);
     try {
-      const saved = await api<{ id: string }>(id ? `/products/${id}` : '/products', {
-        method: id ? 'PUT' : 'POST',
-        body: payload,
-      });
-      const file = photo.current?.files?.[0];
-      if (file) {
-        const data = new FormData();
-        data.append('photo', file);
-        await api(`/products/${saved.id}/photo`, { method: 'POST', body: data });
-      }
+      const result = await saveProduct(id, payload, photoFile);
       await Promise.all(
-        [...STOCK_LISTS, ['activity'], ['suppliers']].map((queryKey) =>
+        [...STOCK_LISTS, ['activity'], ['suppliers'], ['products', result.id]].map((queryKey) =>
           qc.invalidateQueries({ queryKey }),
         ),
       );
-      void navigate('/inventory');
+      const next = pageAfterSave(result);
+      if (next.photoProblem) {
+        // The product is saved: from now on Save updates it (edit page), never adds a second one.
+        setPhotoFile(null);
+        if (photo.current) photo.current.value = '';
+        void navigate(next.path, { replace: true, state: { photoProblem: next.photoProblem } });
+      } else void navigate(next.path);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -726,681 +743,515 @@ function ProductForm({
     }
   }
 
-  const pieceTotal = (key: 'price' | 'cost') =>
-    f.pieces.reduce(
-      (t, p) =>
-        t.plus(isAmount(p[key]) ? money(p[key]).times(whole(f.setSizes[0]?.qty[p.key] ?? '0')) : 0),
-      money('0'),
-    );
-
-  return (
-    <div className="stack-lg">
-      <p>
-        <Link to="/inventory">← Inventory</Link>
-      </p>
-      <h2 className="subhead">
-        {id ? `Edit ${initial.name}` : isSet ? 'Add product — set' : 'Add product — single item'}
-      </h2>
-
-      <section className="card stack" aria-label="Product details">
-        <h2 className="card__title">Product details</h2>
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="p-category">Category</label>
-            <select
-              id="p-category"
-              className="input"
-              {...at('category')}
-              value={f.categoryId}
-              onChange={(e) => update({ categoryId: e.target.value })}
-            >
-              <option value="">Choose…</option>
-              {categories.data
-                ?.filter((c) => c.isActive || c.id === f.categoryId)
-                .map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-            </select>
-            {fieldError('category')}
-            {!f.categoryId && (
-              <span className="muted small">Choose it first: it decides the fields below.</span>
+  // ── Shared fields ─────────────────────────────────────────────────────
+  const categoryField = (
+    <div className="field">
+      <label htmlFor="p-category">Category</label>
+      <select
+        id="p-category"
+        className="input"
+        {...at('category')}
+        value={f.categoryId}
+        onChange={(e) => update({ categoryId: e.target.value })}
+      >
+        <option value="">Choose…</option>
+        {categories.data
+          ?.filter((c) => c.isActive || c.id === f.categoryId)
+          .map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+      </select>
+      {fieldError('category')}
+      {!f.categoryId && (
+        <span className="muted small">Choose it first: it decides the fields below.</span>
+      )}
+    </div>
+  );
+  const nameField = (
+    <div className="field">
+      <label htmlFor="p-name">Product name</label>
+      <input
+        id="p-name"
+        className="input"
+        {...at('name')}
+        placeholder={isSet ? 'e.g. Milano Living Room Set' : undefined}
+        value={f.name}
+        onChange={(e) => update({ name: e.target.value })}
+      />
+      {fieldError('name')}
+    </div>
+  );
+  const supplierField = (
+    <div className="field">
+      <label htmlFor="p-supplier">Supplier</label>
+      <select
+        id="p-supplier"
+        className="input"
+        value={f.supplierId}
+        onChange={(e) => update({ supplierId: e.target.value })}
+      >
+        <option value="">—</option>
+        {suppliers.data?.map((s) => (
+          <option key={s.id} value={s.id}>
+            {s.name}
+          </option>
+        ))}
+        <option value="new">New supplier…</option>
+      </select>
+      {f.supplierId === 'new' && (
+        <input
+          aria-label="New supplier name"
+          className="input"
+          placeholder="Supplier name"
+          value={f.newSupplierName}
+          onChange={(e) => update({ newSupplierName: e.target.value })}
+        />
+      )}
+    </div>
+  );
+  const descriptionField = (
+    <div className="field form-grid__full">
+      <label htmlFor="p-description">Description</label>
+      <textarea
+        id="p-description"
+        className="input textarea"
+        rows={2}
+        value={f.description}
+        onChange={(e) => update({ description: e.target.value })}
+      />
+    </div>
+  );
+  const photoField = (
+    <div className="field">
+      <label htmlFor="p-photo">
+        {hasPhoto ? 'Replace main photo (PNG or JPG)' : 'Upload main photo (PNG or JPG)'}
+      </label>
+      {hasPhoto && id && (
+        <img className="logo-preview" src={`/api/products/${id}/photo`} alt="Product" />
+      )}
+      <input
+        id="p-photo"
+        ref={photo}
+        type="file"
+        accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+        {...at('photo')}
+        onChange={(e) => {
+          const file = e.target.files?.[0] ?? null;
+          setPhotoFile(file);
+          const wrong = file ? photoTypeProblem(file) : null;
+          setProblem(wrong ? { message: wrong, form: f, field: 'photo' } : null);
+        }}
+      />
+      <span className="muted small">Phone photos are made smaller automatically.</span>
+      {fieldError('photo')}
+    </div>
+  );
+  const attributeFields = category && category.attributes.length > 0 && (
+    <div className="form-grid">
+      {category.attributes.map((a) => (
+        <div className="field" key={a.id}>
+          <label htmlFor={`attr-${a.id}`}>
+            {a.name}
+            {a.isRequired && (
+              <span className="field__error" title="Required">
+                {' '}
+                *
+              </span>
             )}
-          </div>
-          <div className="field">
-            <label htmlFor="p-name">Product name</label>
-            <input
-              id="p-name"
-              className="input"
-              {...at('name')}
-              value={f.name}
-              onChange={(e) => update({ name: e.target.value })}
-            />
-            {fieldError('name')}
-          </div>
-          <div className="field">
-            <label htmlFor="p-supplier">Supplier</label>
+          </label>
+          {a.type === 'SELECT' ? (
             <select
-              id="p-supplier"
+              id={`attr-${a.id}`}
               className="input"
-              value={f.supplierId}
-              onChange={(e) => update({ supplierId: e.target.value })}
+              {...at(`attr-${a.name}`)}
+              value={f.attributes[a.name] ?? ''}
+              onChange={(e) =>
+                update({ attributes: { ...f.attributes, [a.name]: e.target.value } })
+              }
             >
               <option value="">—</option>
-              {suppliers.data?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-              <option value="new">New supplier…</option>
-            </select>
-            {f.supplierId === 'new' && (
-              <input
-                aria-label="New supplier name"
-                className="input"
-                placeholder="Supplier name"
-                value={f.newSupplierName}
-                onChange={(e) => update({ newSupplierName: e.target.value })}
-              />
-            )}
-          </div>
-          <div className="field">
-            <label htmlFor="p-tax">Tax</label>
-            <select
-              id="p-tax"
-              className="input"
-              value={taxCategoryId}
-              onChange={(e) => update({ taxCategoryId: e.target.value })}
-            >
-              {tax.data?.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.isTaxable ? 'GST 5%' : t.name}
-                </option>
+              {a.options.map((o) => (
+                <option key={o}>{o}</option>
               ))}
             </select>
-          </div>
-          <div className="field form-grid__full">
-            <label htmlFor="p-description">Description</label>
-            <textarea
-              id="p-description"
-              className="input textarea"
-              rows={2}
-              value={f.description}
-              onChange={(e) => update({ description: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="p-photo">
-              {hasPhoto ? 'Replace main photo (PNG or JPG)' : 'Upload main photo (PNG or JPG)'}
-            </label>
-            {hasPhoto && id && (
-              <img className="logo-preview" src={`/api/products/${id}/photo`} alt="Product" />
-            )}
+          ) : (
             <input
-              id="p-photo"
-              ref={photo}
-              type="file"
-              accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+              id={`attr-${a.id}`}
+              className="input"
+              {...at(`attr-${a.name}`)}
+              inputMode={a.type === 'NUMBER' ? 'decimal' : undefined}
+              value={f.attributes[a.name] ?? ''}
+              onChange={(e) =>
+                update({
+                  attributes: {
+                    ...f.attributes,
+                    [a.name]: a.type === 'NUMBER' ? amt(e.target.value) : e.target.value,
+                  },
+                })
+              }
             />
-          </div>
-          {!isSet && (
-            <>
-              {seeCost && (
-                <div className="field">
-                  <label htmlFor="p-cost">Purchase cost — default for new finishes</label>
-                  <input
-                    id="p-cost"
-                    className="input"
-                    inputMode="decimal"
-                    value={topCost}
-                    onChange={(e) => {
-                      setTopCost(amt(e.target.value));
-                      fillDefaults({ cost: amt(e.target.value) });
-                    }}
-                  />
-                </div>
-              )}
+          )}
+          {fieldError(`attr-${a.name}`)}
+        </div>
+      ))}
+    </div>
+  );
+  const photoNotice = photoProblemOnArrival && (
+    <p className="alert alert--danger" role="alert" data-testid="photo-not-saved">
+      {photoNotSavedMessage(photoProblemOnArrival)}
+    </p>
+  );
+  const footer = (
+    <section className="card row">
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={f.isActive}
+          onChange={(e) => update({ isActive: e.target.checked })}
+        />
+        Active (shown in POS)
+      </label>
+      <span style={{ flex: 1 }} />
+      {error && (
+        <p className="alert alert--danger" role="alert">
+          {error}
+        </p>
+      )}
+      <Link className="btn" to="/inventory">
+        Cancel
+      </Link>
+      <button
+        type="button"
+        className="btn btn--primary"
+        disabled={saving}
+        onClick={() => void save()}
+      >
+        {saving ? 'Saving…' : 'Save product'}
+      </button>
+    </section>
+  );
+
+  /** One row per colour × piece: alert levels (both kinds of product). */
+  const stockAlerts = (
+    <details className="stock-alerts">
+      <summary>Stock alerts (optional)</summary>
+      <p className="muted small">
+        {isSet
+          ? 'We warn you when this many of a piece or fewer are left (normally 1). Re-stock to: the Re-stock list suggests ordering up to this many (normally 3).'
+          : 'Low-stock alert: warn when this many or fewer are left. Re-stock to: the Re-stock list suggests ordering up to this many. Normally 1 and 3.'}
+      </p>
+      <table className="table form-table" aria-label="Stock alerts">
+        <thead>
+          <tr>
+            <th>{isSet ? 'Colour · piece' : 'Finish'}</th>
+            <th className="num">Low-stock alert</th>
+            <th className="num">Re-stock to</th>
+          </tr>
+        </thead>
+        <tbody>
+          {f.variants.flatMap((v, vi) =>
+            rowPieces.map((p, pi) => {
+              const s = f.skus[skuKey(v.key, p.key)] ?? emptySku();
+              const label = `${v.name || `Colour ${vi + 1}`}${isSet ? ` ${p.name || `piece ${pi + 1}`}` : ''}`;
+              const wrong = restockLevelProblem(whole(s.lowStockLevel), whole(s.restockLevel));
+              return (
+                <tr key={`${v.key}|${p.key}`}>
+                  <td>{label}</td>
+                  <td className="num">
+                    <input
+                      aria-label={`Low-stock alert ${label}`}
+                      className="input qty-input"
+                      inputMode="numeric"
+                      value={s.lowStockLevel}
+                      onChange={(e) => setSku(v.key, p.key, { lowStockLevel: int(e.target.value) })}
+                    />
+                  </td>
+                  <td className="num">
+                    <input
+                      aria-label={`Re-stock to ${label}`}
+                      className="input qty-input"
+                      inputMode="numeric"
+                      placeholder="—"
+                      value={s.restockLevel}
+                      aria-invalid={wrong ? true : undefined}
+                      onChange={(e) => setSku(v.key, p.key, { restockLevel: int(e.target.value) })}
+                    />
+                    {wrong && (
+                      <span className="field__error small block">
+                        More than the alert, or empty
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            }),
+          )}
+        </tbody>
+      </table>
+    </details>
+  );
+
+  /** The colour / finish name box (first row of each colour). */
+  const finishName = (v: Variant, vi: number) => (
+    <>
+      <input
+        aria-label={`${isSet ? 'Colour' : 'Finish'} ${vi + 1}`}
+        className="input"
+        {...at(`finish-${v.key}`)}
+        value={v.name}
+        placeholder={isSet ? 'e.g. Grey' : undefined}
+        aria-invalid={
+          duplicateFinishes.has(titleCase(v.name).toLowerCase()) ||
+          badField === `finish-${v.key}` ||
+          undefined
+        }
+        onChange={(e) =>
+          update({
+            variants: f.variants.map((x) => (x.key === v.key ? { ...x, name: e.target.value } : x)),
+          })
+        }
+        onBlur={() =>
+          update({
+            variants: f.variants.map((x) =>
+              x.key === v.key ? { ...x, name: titleCase(x.name) } : x,
+            ),
+          })
+        }
+      />
+      {duplicateFinishes.has(titleCase(v.name).toLowerCase()) && badField !== `finish-${v.key}` && (
+        <span className="field__error small block">Already in the list</span>
+      )}
+      {fieldError(`finish-${v.key}`)}
+    </>
+  );
+  const finishActive = (v: Variant) => (
+    <label className="checkbox small">
+      <input
+        type="checkbox"
+        checked={v.isActive}
+        onChange={(e) =>
+          update({
+            variants: f.variants.map((x) =>
+              x.key === v.key ? { ...x, isActive: e.target.checked } : x,
+            ),
+          })
+        }
+      />
+      Active
+    </label>
+  );
+  const finishRemove = (v: Variant) =>
+    !v.id &&
+    f.variants.length > 1 && (
+      <button
+        type="button"
+        className="btn btn--small btn--danger"
+        onClick={() => removeNewVariant(v.key)}
+      >
+        Remove
+      </button>
+    );
+  const skuInput = (v: Variant, p: Piece, label: string) => {
+    const k = skuKey(v.key, p.key);
+    const s = f.skus[k] ?? emptySku();
+    return (
+      <>
+        <input
+          aria-label={`SKU ${label}`}
+          className="input sku-input"
+          {...at(`sku-${k}`)}
+          placeholder="Auto"
+          value={codes.get(k) ?? ''}
+          readOnly={!!s.id}
+          aria-invalid={
+            duplicateCodes.has(codes.get(k) ?? '') || badField === `sku-${k}` || undefined
+          }
+          onChange={(e) =>
+            setSku(v.key, p.key, { code: e.target.value.toUpperCase(), codeTouched: true })
+          }
+        />
+        {duplicateCodes.has(codes.get(k) ?? '') && (
+          <span className="field__error small block">Used twice</span>
+        )}
+      </>
+    );
+  };
+  const stockCells = (v: Variant, p: Piece, label: string) => {
+    const s = f.skus[skuKey(v.key, p.key)] ?? emptySku();
+    return s.id && s.stock ? (
+      <>
+        <td className="num">{s.stock.showroom}</td>
+        <td className="num">{s.stock.warehouse}</td>
+      </>
+    ) : (
+      <>
+        <td className="num">
+          <input
+            aria-label={`Opening stock Showroom ${label}`}
+            className="input"
+            inputMode="numeric"
+            value={s.openingShowroom}
+            onChange={(e) => setSku(v.key, p.key, { openingShowroom: int(e.target.value) })}
+          />
+        </td>
+        <td className="num">
+          <input
+            aria-label={`Opening stock Warehouse ${label}`}
+            className="input"
+            inputMode="numeric"
+            value={s.openingWarehouse}
+            onChange={(e) => setSku(v.key, p.key, { openingWarehouse: int(e.target.value) })}
+          />
+        </td>
+      </>
+    );
+  };
+  const skuLinks = (v: Variant, p: Piece) => {
+    const s = f.skus[skuKey(v.key, p.key)];
+    return (
+      s?.id && (
+        <span className="nowrap small">
+          <Link to={`/inventory/adjust?sku=${s.id}`}>Adjust / transfer</Link>
+          {' · '}
+          <Link to={`/inventory/skus/${s.id}`}>History</Link>
+        </span>
+      )
+    );
+  };
+
+  if (!isSet) {
+    return (
+      <div className="stack-lg">
+        <p>
+          <Link to="/inventory">← Inventory</Link>
+        </p>
+        <h2 className="subhead">{id ? `Edit ${initial.name}` : 'Add product — single item'}</h2>
+        {photoNotice}
+
+        <section className="card stack" aria-label="Product details">
+          <h2 className="card__title">Product details</h2>
+          <div className="form-grid">
+            {categoryField}
+            {nameField}
+            {supplierField}
+            <div className="field">
+              <label htmlFor="p-tax">Tax</label>
+              <select
+                id="p-tax"
+                className="input"
+                value={taxCategoryId}
+                onChange={(e) => update({ taxCategoryId: e.target.value })}
+              >
+                {tax.data?.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.isTaxable ? 'GST 5%' : t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {descriptionField}
+            {photoField}
+            {seeCost && (
               <div className="field">
-                <label htmlFor="p-price">
-                  Selling price (before GST) — default for new finishes
-                </label>
+                <label htmlFor="p-cost">Purchase cost — default for new finishes</label>
                 <input
-                  id="p-price"
+                  id="p-cost"
                   className="input"
                   inputMode="decimal"
-                  value={topPrice}
+                  value={topCost}
                   onChange={(e) => {
-                    setTopPrice(amt(e.target.value));
-                    fillDefaults({ price: amt(e.target.value) });
+                    setTopCost(amt(e.target.value));
+                    fillDefaults({ cost: amt(e.target.value) });
                   }}
                 />
               </div>
-              <div className="field form-grid__full" {...at(`dims-${f.pieces[0]!.key}`)}>
-                <PieceSizeFields
-                  piece={f.pieces[0]!}
-                  category={category}
-                  onChange={(patch) => updatePiece(f.pieces[0]!.key, patch)}
-                />
-                {fieldError(`dims-${f.pieces[0]!.key}`)}
-              </div>
-              {seeCost && singleProfit && (
-                <p className="muted" data-testid="profit">
-                  Profit per item {formatMoney(singleProfit.profit)} ({singleProfit.pct}
-                  %) · Owner only
-                </p>
-              )}
-            </>
-          )}
-        </div>
-      </section>
-
-      {category && category.attributes.length > 0 && (
-        <section className="card stack" aria-label={`${category.name} details`}>
-          <h2 className="card__title">{category.name} details</h2>
-          <div className="form-grid">
-            {category.attributes.map((a) => (
-              <div className="field" key={a.id}>
-                <label htmlFor={`attr-${a.id}`}>
-                  {a.name}
-                  {a.isRequired && (
-                    <span className="field__error" title="Required">
-                      {' '}
-                      *
-                    </span>
-                  )}
-                </label>
-                {a.type === 'SELECT' ? (
-                  <select
-                    id={`attr-${a.id}`}
-                    className="input"
-                    {...at(`attr-${a.name}`)}
-                    value={f.attributes[a.name] ?? ''}
-                    onChange={(e) =>
-                      update({ attributes: { ...f.attributes, [a.name]: e.target.value } })
-                    }
-                  >
-                    <option value="">—</option>
-                    {a.options.map((o) => (
-                      <option key={o}>{o}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    id={`attr-${a.id}`}
-                    className="input"
-                    {...at(`attr-${a.name}`)}
-                    inputMode={a.type === 'NUMBER' ? 'decimal' : undefined}
-                    value={f.attributes[a.name] ?? ''}
-                    onChange={(e) =>
-                      update({
-                        attributes: {
-                          ...f.attributes,
-                          [a.name]: a.type === 'NUMBER' ? amt(e.target.value) : e.target.value,
-                        },
-                      })
-                    }
-                  />
-                )}
-                {fieldError(`attr-${a.name}`)}
-              </div>
-            ))}
+            )}
+            <div className="field">
+              <label htmlFor="p-price">Selling price (before GST) — default for new finishes</label>
+              <input
+                id="p-price"
+                className="input"
+                inputMode="decimal"
+                value={topPrice}
+                onChange={(e) => {
+                  setTopPrice(amt(e.target.value));
+                  fillDefaults({ price: amt(e.target.value) });
+                }}
+              />
+            </div>
+            <div className="field form-grid__full" {...at(`dims-${f.pieces[0]!.key}`)}>
+              <PieceSizeFields
+                piece={f.pieces[0]!}
+                category={category}
+                onChange={(patch) => updatePiece(f.pieces[0]!.key, patch)}
+              />
+              {fieldError(`dims-${f.pieces[0]!.key}`)}
+            </div>
+            {seeCost && singleProfit && (
+              <p className="muted" data-testid="profit">
+                Profit per item {formatMoney(singleProfit.profit)} ({singleProfit.pct}
+                %) · Owner only
+              </p>
+            )}
           </div>
-          <p className="muted small">
-            These fields change with the category (Settings → Categories). * = required.
-          </p>
         </section>
-      )}
 
-      {isSet && (
-        <section className="card stack" aria-label="Set contents & individual pricing">
-          <h2 className="card__title">Set contents &amp; individual pricing</h2>
+        {category && category.attributes.length > 0 && (
+          <section className="card stack" aria-label={`${category.name} details`}>
+            <h2 className="card__title">{category.name} details</h2>
+            {attributeFields}
+            <p className="muted small">
+              These fields change with the category (Settings → Categories). * = required.
+            </p>
+          </section>
+        )}
+
+        <section className="card stack" aria-label="Finish variants & stock">
+          <h2 className="card__title">Finish variants &amp; stock</h2>
           <div className="table-scroll">
-            <table className="table form-table" aria-label="Set contents">
+            <table className="table form-table" aria-label="Finishes">
               <thead>
                 <tr>
-                  <th>Piece</th>
-                  <th className="num">Qty in set</th>
-                  {seeCost && <th className="num">Purchase cost</th>}
-                  <th className="num">Individual price</th>
-                  <th>Sell separately</th>
+                  <th>Finish</th>
+                  <th>SKU</th>
+                  {seeCost && <th className="num">Cost</th>}
+                  <th className="num">Price</th>
+                  <th className="num">Showroom</th>
+                  <th className="num">Warehouse</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {f.pieces.map((p, i) => (
-                  <tr key={p.key}>
-                    <td>
-                      <input
-                        aria-label={`Piece ${i + 1} name`}
-                        className="input"
-                        {...at(`piece-name-${p.key}`)}
-                        value={p.name}
-                        onChange={(e) => updatePiece(p.key, { name: e.target.value })}
-                      />
-                      {fieldError(`piece-name-${p.key}`)}
-                      <div className="piece-details" {...at(`dims-${p.key}`)}>
-                        <span className="muted small">Details:</span>
-                        <PieceSizeFields
-                          compact
-                          label={`Piece ${i + 1} `}
-                          piece={p}
-                          category={category}
-                          onChange={(patch) => updatePiece(p.key, patch)}
-                        />
-                      </div>
-                      {fieldError(`dims-${p.key}`)}
-                    </td>
-                    <td className="num">
-                      <input
-                        aria-label={`Piece ${i + 1} qty in set`}
-                        className="input qty-input"
-                        inputMode="numeric"
-                        value={f.setSizes[0]?.qty[p.key] ?? '1'}
-                        onChange={(e) =>
-                          update({
-                            setSizes: f.setSizes.map((size, k) =>
-                              k === 0
-                                ? { ...size, qty: { ...size.qty, [p.key]: int(e.target.value) } }
-                                : size,
-                            ),
-                          })
-                        }
-                      />
-                    </td>
-                    {seeCost && (
-                      <td className="num">
-                        <input
-                          aria-label={`Piece ${i + 1} purchase cost`}
-                          className="input"
-                          inputMode="decimal"
-                          value={p.cost}
-                          onChange={(e) => updatePiece(p.key, { cost: amt(e.target.value) })}
-                        />
-                      </td>
-                    )}
-                    <td className="num">
-                      <input
-                        aria-label={`Piece ${i + 1} individual price`}
-                        className="input"
-                        inputMode="decimal"
-                        {...at(`piece-price-${p.key}`)}
-                        value={p.price}
-                        onChange={(e) => updatePiece(p.key, { price: amt(e.target.value) })}
-                      />
-                      {fieldError(`piece-price-${p.key}`)}
-                    </td>
-                    <td>
-                      <label className="switch">
-                        <input
-                          type="checkbox"
-                          role="switch"
-                          aria-label={`Sell piece ${i + 1} separately`}
-                          checked={p.sellSeparately}
-                          onChange={(e) => updatePiece(p.key, { sellSeparately: e.target.checked })}
-                        />
-                        <span className="switch__track" aria-hidden="true" />
-                      </label>
-                    </td>
-                    <td>
-                      {!p.id && f.pieces.length > 1 && (
-                        <button
-                          type="button"
-                          className="btn btn--small btn--danger"
-                          onClick={() => removeNewPiece(p.key)}
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="total-row">
-                  <td colSpan={2} className="strong">
-                    Total ({f.setSizes[0]?.name || 'first set size'})
-                  </td>
-                  {seeCost && <td className="num strong">{formatMoney(pieceTotal('cost'))}</td>}
-                  <td className="num strong">{formatMoney(pieceTotal('price'))}</td>
-                  <td colSpan={2} />
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div>
-            <button type="button" className="btn btn--small" onClick={addPiece}>
-              Add piece
-            </button>
-          </div>
-
-          <h3 className="subhead">Set sizes and prices</h3>
-          <div className="table-scroll">
-            <table className="table form-table" aria-label="Set sizes">
-              <thead>
-                <tr>
-                  <th>Set size</th>
-                  {f.pieces.map((p) => (
-                    <th key={p.key} className="num">
-                      {p.name || `Piece ${f.pieces.indexOf(p) + 1}`} (qty)
-                    </th>
-                  ))}
-                  <th className="num">Set price (before GST)</th>
-                  <th>Customer saves</th>
-                </tr>
-              </thead>
-              <tbody>
-                {f.setSizes.map((size, i) => {
-                  const fig = sizeFigures(size);
-                  const set = (patch: Partial<SetSize>) =>
-                    update({
-                      setSizes: f.setSizes.map((s) =>
-                        s.key === size.key ? { ...s, ...patch } : s,
-                      ),
-                    });
-                  return (
-                    <tr key={size.key}>
-                      <td>
-                        <input
-                          aria-label={`Set size ${i + 1} name`}
-                          className="input"
-                          value={size.name}
-                          onChange={(e) => set({ name: e.target.value })}
-                        />
-                        <label className="checkbox small">
-                          <input
-                            type="checkbox"
-                            checked={size.isActive}
-                            onChange={(e) => set({ isActive: e.target.checked })}
-                          />{' '}
-                          Active
-                        </label>
-                      </td>
-                      {f.pieces.map((p) => (
-                        <td key={p.key} className="num">
-                          <input
-                            aria-label={`${size.name || 'Set size'}: how many ${p.name || 'pieces'}`}
-                            className="input qty-input"
-                            type="number"
-                            min={0}
-                            step={1}
-                            value={size.qty[p.key] ?? '1'}
-                            onChange={(e) =>
-                              set({ qty: { ...size.qty, [p.key]: int(e.target.value) } })
-                            }
-                          />
+                {f.variants.map((v, vi) =>
+                  rowPieces.map((p) => {
+                    const s = f.skus[skuKey(v.key, p.key)] ?? emptySku();
+                    const label = v.name || `Colour ${vi + 1}`;
+                    return (
+                      <tr key={`${v.key}|${p.key}`}>
+                        <td>
+                          {finishName(v, vi)}
+                          {finishActive(v)}
+                          {finishRemove(v)}
                         </td>
-                      ))}
-                      <td className="num">
-                        <input
-                          aria-label={`Set size ${i + 1} price`}
-                          className="input"
-                          inputMode="decimal"
-                          {...at(`size-price-${size.key}`)}
-                          value={size.price}
-                          onChange={(e) => set({ price: amt(e.target.value) })}
-                        />
-                        {fieldError(`size-price-${size.key}`)}
-                      </td>
-                      <td className="small">
-                        {fig && (
-                          <>
-                            {seeCost && (
-                              <span data-testid="set-figures">
-                                Set cost {formatMoney(fig.cost)} · Profit {formatMoney(fig.profit)}
-                                {money(size.price).greaterThan(0)
-                                  ? ` (${percent(fig.profit, size.price)}%)`
-                                  : ''}{' '}
-                                · Owner only
-                                <br />
-                              </span>
-                            )}
-                            {fig.missingPrices ? (
-                              <span className="muted">
-                                Enter individual prices to see the saving
-                              </span>
-                            ) : fig.savings.isNegative() ? (
-                              <span className="field__error" role="status">
-                                Set price is higher than buying pieces separately
-                              </span>
-                            ) : (
-                              <>
-                                Customer saves {formatMoney(fig.savings)}
-                                {fig.individualTotal.greaterThan(0)
-                                  ? ` (${percent(fig.savings, fig.individualTotal)}%)`
-                                  : ''}{' '}
-                                vs individual prices
-                              </>
-                            )}
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div>
-            <button
-              type="button"
-              className="btn btn--small"
-              onClick={() =>
-                update({
-                  setSizes: [
-                    ...f.setSizes,
-                    {
-                      key: newKey('s'),
-                      name: '',
-                      price: '',
-                      isActive: true,
-                      qty: Object.fromEntries(f.pieces.map((p) => [p.key, '1'])),
-                    },
-                  ],
-                })
-              }
-            >
-              Add another set size
-            </button>
-          </div>
-
-          <h3 className="subhead">If the customer removes a piece from the set</h3>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={f.allowPieceRemoval}
-              onChange={(e) =>
-                update({
-                  allowPieceRemoval: e.target.checked,
-                  // Turning it on starts from the usual rule.
-                  ...(e.target.checked ? { pieceRemovalRule: 'KEEP_SET_DISCOUNT' as const } : {}),
-                })
-              }
-            />
-            Allow staff to remove pieces from this set at the POS
-          </label>
-          <label className="checkbox">
-            <input
-              type="radio"
-              name="rule"
-              disabled={!f.allowPieceRemoval}
-              checked={f.pieceRemovalRule === 'KEEP_SET_DISCOUNT'}
-              onChange={() => update({ pieceRemovalRule: 'KEEP_SET_DISCOUNT' })}
-            />
-            Keep the set discount on the pieces they take
-          </label>
-          <label className="checkbox">
-            <input
-              type="radio"
-              name="rule"
-              disabled={!f.allowPieceRemoval}
-              checked={f.pieceRemovalRule === 'INDIVIDUAL_PRICES'}
-              onChange={() => update({ pieceRemovalRule: 'INDIVIDUAL_PRICES' })}
-            />
-            Charge individual prices for the pieces they take
-          </label>
-        </section>
-      )}
-
-      <section
-        className="card stack"
-        aria-label={isSet ? 'Colour variants & stock' : 'Finish variants & stock'}
-      >
-        <h2 className="card__title">
-          {isSet ? 'Colour variants & stock' : 'Finish variants & stock'}
-        </h2>
-        {isSet && (
-          <p className="muted small">
-            Each colour × piece has its own SKU. Stock is kept per piece.
-          </p>
-        )}
-        <div className="table-scroll">
-          <table
-            className="table form-table"
-            aria-label={isSet ? 'Colours and pieces' : 'Finishes'}
-          >
-            <thead>
-              <tr>
-                <th>{isSet ? 'Colour' : 'Finish'}</th>
-                {isSet && <th>Piece</th>}
-                <th>SKU</th>
-                {!isSet && seeCost && <th className="num">Cost</th>}
-                {!isSet && <th className="num">Price</th>}
-                <th className="num">Showroom</th>
-                <th className="num">Warehouse</th>
-                {isSet && <th className="num">Sets available</th>}
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {isSet && rowPieces.length === 0 && (
-                <tr>
-                  <td colSpan={10} className="muted">
-                    Add the pieces above first: each colour then gets one row per piece.
-                  </td>
-                </tr>
-              )}
-              {f.variants.map((v, vi) =>
-                rowPieces.map((p, pi) => {
-                  const s = f.skus[skuKey(v.key, p.key)] ?? emptySku();
-                  const label = `${v.name || `Colour ${vi + 1}`}${isSet ? ` ${p.name || `piece ${pi + 1}`}` : ''}`;
-                  const setsAvailable =
-                    isSet && pi === 0 && f.setSizes[0]
-                      ? (() => {
-                          const size = f.setSizes[0];
-                          const parts = activePieces
-                            .filter((x) => whole(size.qty[x.key] ?? '0') > 0)
-                            .map((x) => {
-                              const k = f.skus[skuKey(v.key, x.key)];
-                              const available = k?.stock
-                                ? k.stock.available
-                                : whole(k?.openingShowroom ?? '0') +
-                                  whole(k?.openingWarehouse ?? '0');
-                              return { available, quantity: whole(size.qty[x.key] ?? '0') };
-                            });
-                          return parts.length ? setAvailableQuantity(parts) : 0;
-                        })()
-                      : null;
-                  return (
-                    <tr key={`${v.key}|${p.key}`}>
-                      <td>
-                        {pi === 0 && (
-                          <>
+                        <td>{skuInput(v, p, label)}</td>
+                        {seeCost && (
+                          <td className="num">
                             <input
-                              aria-label={`${isSet ? 'Colour' : 'Finish'} ${vi + 1}`}
+                              aria-label={`Cost ${label}`}
                               className="input"
-                              {...at(`finish-${v.key}`)}
-                              value={v.name}
-                              aria-invalid={
-                                duplicateFinishes.has(titleCase(v.name).toLowerCase()) ||
-                                badField === `finish-${v.key}` ||
-                                undefined
-                              }
+                              inputMode="decimal"
+                              value={s.cost}
                               onChange={(e) =>
-                                update({
-                                  variants: f.variants.map((x) =>
-                                    x.key === v.key ? { ...x, name: e.target.value } : x,
-                                  ),
-                                })
-                              }
-                              onBlur={() =>
-                                update({
-                                  variants: f.variants.map((x) =>
-                                    x.key === v.key ? { ...x, name: titleCase(x.name) } : x,
-                                  ),
+                                setSku(v.key, p.key, {
+                                  cost: amt(e.target.value),
+                                  costTouched: true,
                                 })
                               }
                             />
-                            {duplicateFinishes.has(titleCase(v.name).toLowerCase()) &&
-                              badField !== `finish-${v.key}` && (
-                                <span className="field__error small block">
-                                  Already in the list
-                                </span>
-                              )}
-                            {fieldError(`finish-${v.key}`)}
-                            <label className="checkbox small">
-                              <input
-                                type="checkbox"
-                                checked={v.isActive}
-                                onChange={(e) =>
-                                  update({
-                                    variants: f.variants.map((x) =>
-                                      x.key === v.key ? { ...x, isActive: e.target.checked } : x,
-                                    ),
-                                  })
-                                }
-                              />
-                              Active
-                            </label>
-                            {!v.id && f.variants.length > 1 && (
-                              <button
-                                type="button"
-                                className="btn btn--small btn--danger"
-                                onClick={() => removeNewVariant(v.key)}
-                              >
-                                Remove
-                              </button>
-                            )}
-                          </>
+                          </td>
                         )}
-                      </td>
-                      {isSet && <td className="strong">{p.name}</td>}
-                      <td>
-                        <input
-                          aria-label={`SKU ${label}`}
-                          className="input sku-input"
-                          {...at(`sku-${skuKey(v.key, p.key)}`)}
-                          placeholder="Auto"
-                          value={codes.get(skuKey(v.key, p.key)) ?? ''}
-                          readOnly={!!s.id}
-                          aria-invalid={
-                            duplicateCodes.has(codes.get(skuKey(v.key, p.key)) ?? '') ||
-                            badField === `sku-${skuKey(v.key, p.key)}` ||
-                            undefined
-                          }
-                          onChange={(e) =>
-                            setSku(v.key, p.key, {
-                              code: e.target.value.toUpperCase(),
-                              codeTouched: true,
-                            })
-                          }
-                        />
-                        {duplicateCodes.has(codes.get(skuKey(v.key, p.key)) ?? '') && (
-                          <span className="field__error small block">Used twice</span>
-                        )}
-                      </td>
-                      {!isSet && seeCost && (
-                        <td className="num">
-                          <input
-                            aria-label={`Cost ${label}`}
-                            className="input"
-                            inputMode="decimal"
-                            value={s.cost}
-                            onChange={(e) =>
-                              setSku(v.key, p.key, { cost: amt(e.target.value), costTouched: true })
-                            }
-                          />
-                        </td>
-                      )}
-                      {!isSet && (
                         <td className="num">
                           <input
                             aria-label={`Price ${label}`}
@@ -1417,160 +1268,557 @@ function ProductForm({
                           />
                           {fieldError(`price-${skuKey(v.key, p.key)}`)}
                         </td>
-                      )}
-                      {s.id && s.stock ? (
-                        <>
-                          <td className="num">{s.stock.showroom}</td>
-                          <td className="num">{s.stock.warehouse}</td>
-                        </>
-                      ) : (
-                        <>
-                          <td className="num">
-                            <input
-                              aria-label={`Opening stock Showroom ${label}`}
-                              className="input"
-                              inputMode="numeric"
-                              value={s.openingShowroom}
-                              onChange={(e) =>
-                                setSku(v.key, p.key, { openingShowroom: int(e.target.value) })
-                              }
-                            />
-                          </td>
-                          <td className="num">
-                            <input
-                              aria-label={`Opening stock Warehouse ${label}`}
-                              className="input"
-                              inputMode="numeric"
-                              value={s.openingWarehouse}
-                              onChange={(e) =>
-                                setSku(v.key, p.key, { openingWarehouse: int(e.target.value) })
-                              }
-                            />
-                          </td>
-                        </>
-                      )}
-                      {isSet && (
-                        <td className="num">
-                          {setsAvailable === null ? '' : `${setsAvailable} sets`}
-                        </td>
-                      )}
-                      <td>
-                        {s.id && (
-                          <span className="nowrap small">
-                            <Link to={`/inventory/adjust?sku=${s.id}`}>Adjust / transfer</Link>
-                            {' · '}
-                            <Link to={`/inventory/skus/${s.id}`}>History</Link>
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                }),
-              )}
-            </tbody>
-          </table>
+                        {stockCells(v, p, label)}
+                        <td>{skuLinks(v, p)}</td>
+                      </tr>
+                    );
+                  }),
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <button type="button" className="btn btn--small" onClick={addVariant}>
+              Add finish / colour
+            </button>
+          </div>
+          {stockAlerts}
+          <p className="muted small">
+            {id
+              ? 'Stock of saved SKUs is shown, not typed: change it with “Adjust / transfer” (reason, PIN, history). A new colour gets its opening stock here.'
+              : 'Showroom and Warehouse here are the opening stock.'}
+          </p>
+        </section>
+
+        {footer}
+      </div>
+    );
+  }
+
+  // ── Sets: one page, four numbered cards ───────────────────────────────
+  const first = f.setSizes[0];
+  const firstFigures = first ? sizeFigures(first) : null;
+  const inFirst = (p: Piece) => (first ? whole(first.qty[p.key] ?? '0') : 0);
+  const setsIn = (v: Variant) => {
+    if (!first) return 0;
+    const parts = activePieces
+      .filter((p) => inFirst(p) > 0)
+      .map((p) => {
+        const k = f.skus[skuKey(v.key, p.key)];
+        const available = k?.stock
+          ? k.stock.available
+          : whole(k?.openingShowroom ?? '0') + whole(k?.openingWarehouse ?? '0');
+        return { available, quantity: inFirst(p) };
+      });
+    return parts.length ? setAvailableQuantity(parts) : 0;
+  };
+  const fullSets = f.variants.filter((v) => v.isActive).reduce((t, v) => t + setsIn(v), 0);
+  const pieceCount = activePieces.reduce((t, p) => t + inFirst(p), 0);
+  /** "without the Chair they pay $…" from the numbers typed (null when they are not there yet). */
+  const leftOutExample = (rule: FormState['pieceRemovalRule']) => {
+    if (!first || !isAmount(first.price)) return null;
+    const inSet = activePieces.filter((p) => inFirst(p) > 0);
+    const left = [...inSet].reverse().find((p) => p.name.trim());
+    if (!left || inSet.some((p) => !isAmount(p.price))) return null;
+    try {
+      const price = setPrice({
+        setPrice: first.price,
+        rule,
+        pieces: inSet.map((p) => ({
+          individualPrice: p.price,
+          quantity: inFirst(p),
+          takenQuantity: inFirst(p) - (p.key === left.key ? 1 : 0),
+        })),
+      });
+      const name = left.name.trim();
+      return `without ${inFirst(left) > 1 ? `one ${name}` : `the ${name}`} they pay ${formatMoney(price)}`;
+    } catch {
+      return null;
+    }
+  };
+  const keepExample = leftOutExample('KEEP_SET_DISCOUNT');
+  const ownExample = leftOutExample('INDIVIDUAL_PRICES');
+  const codesOpen = showCodes || duplicateCodes.size > 0 || !!badField?.startsWith('sku-');
+  const addSize = () =>
+    update({
+      setSizes: [
+        ...f.setSizes,
+        {
+          key: newKey('s'),
+          name: '',
+          price: '',
+          isActive: true,
+          qty: Object.fromEntries(f.pieces.map((p) => [p.key, first?.qty[p.key] ?? '1'])),
+        },
+      ],
+    });
+  const step = (n: number) => (
+    <span className="step-no" aria-hidden="true">
+      {n}
+    </span>
+  );
+
+  return (
+    <div className="stack-lg set-form">
+      <p>
+        <Link to="/inventory">← Inventory</Link>
+      </p>
+      <h2 className="subhead">{id ? `Edit ${initial.name}` : 'Add product — set'}</h2>
+      {photoNotice}
+
+      <section className="card stack" aria-label="About the set">
+        <h2 className="card__title">{step(1)}About the set</h2>
+        <div className="form-grid">
+          {categoryField}
+          {nameField}
+          {supplierField}
+          {photoField}
+          {descriptionField}
         </div>
+        {attributeFields && (
+          <>
+            <h3 className="subhead">{category.name} details</h3>
+            {attributeFields}
+          </>
+        )}
+      </section>
+
+      <section className="card stack" aria-label="What comes in the set?">
+        <h2 className="card__title">{step(2)}What comes in the set?</h2>
+        <p className="muted">
+          Add each piece the customer gets. Example: 1 Sofa, 1 Loveseat, 2 Chairs.
+        </p>
+        {f.pieces.map((p, i) => (
+          <div className="set-box" key={p.key} role="group" aria-label={`Piece ${i + 1}`}>
+            <div className="set-box__head">
+              <strong>Piece {i + 1}</strong>
+              {!p.id && f.pieces.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn--small btn--danger"
+                  onClick={() => removeNewPiece(p.key)}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <div className="set-box__grid">
+              <div className="field">
+                <label htmlFor={`pn-${p.key}`}>Piece name</label>
+                <input
+                  id={`pn-${p.key}`}
+                  aria-label={`Piece ${i + 1} name`}
+                  className="input"
+                  placeholder="e.g. Sofa"
+                  {...at(`piece-name-${p.key}`)}
+                  value={p.name}
+                  onChange={(e) => updatePiece(p.key, { name: e.target.value })}
+                />
+                {fieldError(`piece-name-${p.key}`)}
+              </div>
+              <div className="field">
+                <label htmlFor={`pq-${p.key}`}>How many in the set</label>
+                <input
+                  id={`pq-${p.key}`}
+                  aria-label={`Piece ${i + 1} how many in the set`}
+                  className="input qty-input"
+                  inputMode="numeric"
+                  value={first?.qty[p.key] ?? '1'}
+                  onChange={(e) =>
+                    update({
+                      setSizes: f.setSizes.map((size, k) =>
+                        k === 0
+                          ? { ...size, qty: { ...size.qty, [p.key]: int(e.target.value) } }
+                          : size,
+                      ),
+                    })
+                  }
+                />
+              </div>
+              <div className="field" {...at(`dims-${p.key}`)}>
+                <span className="label">
+                  {category && !category.usesDimensions ? 'Size' : 'Size W × D × H (inches)'}
+                </span>
+                <PieceSizeFields
+                  compact
+                  label={`Piece ${i + 1} `}
+                  piece={p}
+                  category={category}
+                  onChange={(patch) => updatePiece(p.key, patch)}
+                />
+                {fieldError(`dims-${p.key}`)}
+              </div>
+              {seeCost && (
+                <div className="field">
+                  <label htmlFor={`pc-${p.key}`}>Purchase cost</label>
+                  <input
+                    id={`pc-${p.key}`}
+                    aria-label={`Piece ${i + 1} purchase cost`}
+                    className="input num"
+                    inputMode="decimal"
+                    value={p.cost}
+                    onChange={(e) => updatePiece(p.key, { cost: amt(e.target.value) })}
+                  />
+                </div>
+              )}
+              <div className="field">
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    aria-label={`Piece ${i + 1} can be sold alone`}
+                    checked={p.sellSeparately}
+                    onChange={(e) => updatePiece(p.key, { sellSeparately: e.target.checked })}
+                  />
+                  Can be sold alone
+                </label>
+                <span className="muted small">
+                  Tick if a customer can buy this piece without the set.
+                </span>
+              </div>
+              <div className="field">
+                <label htmlFor={`pp-${p.key}`}>
+                  {p.sellSeparately ? 'Price if sold alone' : 'Piece value'}
+                </label>
+                <input
+                  id={`pp-${p.key}`}
+                  aria-label={`Piece ${i + 1} ${p.sellSeparately ? 'price if sold alone' : 'piece value'}`}
+                  className="input num"
+                  inputMode="decimal"
+                  {...at(`piece-price-${p.key}`)}
+                  value={p.price}
+                  onChange={(e) => updatePiece(p.key, { price: amt(e.target.value) })}
+                />
+                {!p.sellSeparately && (
+                  <span className="muted small">
+                    Not sold alone. Used to share out the set price, e.g. when this piece is
+                    returned.
+                  </span>
+                )}
+                {fieldError(`piece-price-${p.key}`)}
+              </div>
+            </div>
+          </div>
+        ))}
         <div>
-          <button type="button" className="btn btn--small" onClick={addVariant}>
-            {isSet ? 'Add colour' : 'Add finish / colour'}
+          <button type="button" className="btn btn--small" onClick={addPiece}>
+            Add piece
           </button>
         </div>
-        <details className="stock-alerts">
-          <summary>Stock alerts (optional)</summary>
-          <p className="muted small">
-            Low-stock alert: warn when this many or fewer are left. Re-stock to: the Re-stock list
-            suggests ordering up to this many. Normally 1 and 3.
+      </section>
+
+      <section className="card stack" aria-label="Set price">
+        <h2 className="card__title">{step(3)}Set price</h2>
+        {first && (
+          <div className="field set-price">
+            <label htmlFor="set-price">Price for the full set (before GST)</label>
+            <input
+              id="set-price"
+              className="input num"
+              inputMode="decimal"
+              {...at(`size-price-${first.key}`)}
+              value={first.price}
+              onChange={(e) =>
+                update({
+                  setSizes: f.setSizes.map((s, k) =>
+                    k === 0 ? { ...s, price: amt(e.target.value) } : s,
+                  ),
+                })
+              }
+            />
+            {fieldError(`size-price-${first.key}`)}
+          </div>
+        )}
+        <p data-testid="set-saving" className="set-saving">
+          {!firstFigures ? (
+            <span className="muted">Type the set price to see what the customer saves.</span>
+          ) : firstFigures.missingPrices ? (
+            <span className="muted">Enter each piece&apos;s price to see the saving.</span>
+          ) : firstFigures.savings.isNegative() ? (
+            <span className="field__error" role="status">
+              Set price is higher than buying pieces separately (
+              {formatMoney(firstFigures.individualTotal)}).
+            </span>
+          ) : (
+            <>
+              Bought one by one: {formatMoney(firstFigures.individualTotal)}. Customer saves{' '}
+              {formatMoney(firstFigures.savings)}.
+            </>
+          )}
+        </p>
+        {seeCost && firstFigures && first && (
+          <p className="muted small" data-testid="set-figures">
+            Set cost {formatMoney(firstFigures.cost)} · Profit {formatMoney(firstFigures.profit)}
+            {money(first.price).greaterThan(0)
+              ? ` (${percent(firstFigures.profit, first.price)}%)`
+              : ''}{' '}
+            · Owner only
           </p>
-          <table className="table form-table" aria-label="Stock alerts">
-            <thead>
-              <tr>
-                <th>{isSet ? 'Colour · piece' : 'Finish'}</th>
-                <th className="num">Low-stock alert</th>
-                <th className="num">Re-stock to</th>
-              </tr>
-            </thead>
-            <tbody>
-              {f.variants.flatMap((v, vi) =>
-                rowPieces.map((p, pi) => {
-                  const s = f.skus[skuKey(v.key, p.key)] ?? emptySku();
-                  const label = `${v.name || `Colour ${vi + 1}`}${isSet ? ` ${p.name || `piece ${pi + 1}`}` : ''}`;
-                  const wrong = restockLevelProblem(whole(s.lowStockLevel), whole(s.restockLevel));
-                  return (
-                    <tr key={`${v.key}|${p.key}`}>
-                      <td>{label}</td>
-                      <td className="num">
-                        <input
-                          aria-label={`Low-stock alert ${label}`}
-                          className="input qty-input"
-                          inputMode="numeric"
-                          value={s.lowStockLevel}
-                          onChange={(e) =>
-                            setSku(v.key, p.key, { lowStockLevel: int(e.target.value) })
-                          }
-                        />
-                      </td>
-                      <td className="num">
-                        <input
-                          aria-label={`Re-stock to ${label}`}
-                          className="input qty-input"
-                          inputMode="numeric"
-                          placeholder="—"
-                          value={s.restockLevel}
-                          aria-invalid={wrong ? true : undefined}
-                          onChange={(e) =>
-                            setSku(v.key, p.key, { restockLevel: int(e.target.value) })
-                          }
-                        />
-                        {wrong && (
-                          <span className="field__error small block">
-                            More than the alert, or empty
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                }),
+        )}
+
+        {showSizes ? (
+          <div className="stack">
+            <h3 className="subhead">Set sizes</h3>
+            <p className="muted small">
+              Each size has its own price. The first row is the full set above.
+            </p>
+            <div className="table-scroll">
+              <table className="table form-table" aria-label="Set sizes">
+                <thead>
+                  <tr>
+                    <th>Set size</th>
+                    {f.pieces.map((p) => (
+                      <th key={p.key} className="num">
+                        {p.name || `Piece ${f.pieces.indexOf(p) + 1}`} (how many)
+                      </th>
+                    ))}
+                    <th className="num">Set price (before GST)</th>
+                    <th>Customer saves</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {f.setSizes.map((size, i) => {
+                    const fig = sizeFigures(size);
+                    const set = (patch: Partial<SetSize>) =>
+                      update({
+                        setSizes: f.setSizes.map((s) =>
+                          s.key === size.key ? { ...s, ...patch } : s,
+                        ),
+                      });
+                    return (
+                      <tr key={size.key}>
+                        <td>
+                          <input
+                            aria-label={`Set size ${i + 1} name`}
+                            className="input"
+                            placeholder="e.g. Table + 6 chairs"
+                            value={size.name}
+                            onChange={(e) => set({ name: e.target.value })}
+                          />
+                          <label className="checkbox small">
+                            <input
+                              type="checkbox"
+                              checked={size.isActive}
+                              onChange={(e) => set({ isActive: e.target.checked })}
+                            />{' '}
+                            Active
+                          </label>
+                        </td>
+                        {f.pieces.map((p) => (
+                          <td key={p.key} className="num">
+                            <input
+                              aria-label={`${size.name || `Set size ${i + 1}`}: how many ${p.name || 'pieces'}`}
+                              className="input qty-input"
+                              inputMode="numeric"
+                              value={size.qty[p.key] ?? '1'}
+                              onChange={(e) =>
+                                set({ qty: { ...size.qty, [p.key]: int(e.target.value) } })
+                              }
+                            />
+                          </td>
+                        ))}
+                        <td className="num">
+                          <input
+                            aria-label={`Set size ${i + 1} price`}
+                            className="input"
+                            inputMode="decimal"
+                            {...(i > 0 ? at(`size-row-price-${size.key}`) : {})}
+                            value={size.price}
+                            onChange={(e) => set({ price: amt(e.target.value) })}
+                          />
+                          {i > 0 && fieldError(`size-row-price-${size.key}`)}
+                        </td>
+                        <td className="small">
+                          {fig &&
+                            (fig.missingPrices ? (
+                              <span className="muted">Enter each piece&apos;s price</span>
+                            ) : fig.savings.isNegative() ? (
+                              <span className="field__error">Higher than one by one</span>
+                            ) : (
+                              <>Saves {formatMoney(fig.savings)}</>
+                            ))}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <button type="button" className="btn btn--small" onClick={addSize}>
+                Add another set size
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => {
+                setShowSizes(true);
+                if (f.setSizes.length < 2) addSize();
+              }}
+            >
+              This set also comes in another size (e.g. 4 chairs or 6 chairs)
+            </button>
+          </div>
+        )}
+
+        <fieldset className="set-question">
+          <legend>Can a customer buy this set with some pieces left out?</legend>
+          <div className="row">
+            <label className="checkbox">
+              <input
+                type="radio"
+                name="leave-out"
+                checked={!f.allowPieceRemoval}
+                onChange={() => update({ allowPieceRemoval: false })}
+              />
+              No
+            </label>
+            <label className="checkbox">
+              <input
+                type="radio"
+                name="leave-out"
+                checked={f.allowPieceRemoval}
+                onChange={() =>
+                  update({ allowPieceRemoval: true, pieceRemovalRule: 'KEEP_SET_DISCOUNT' })
+                }
+              />
+              Yes
+            </label>
+          </div>
+          {f.allowPieceRemoval && (
+            <div className="set-question__choices" role="radiogroup" aria-label="Their price">
+              <label className="checkbox">
+                <input
+                  type="radio"
+                  name="rule"
+                  checked={f.pieceRemovalRule === 'KEEP_SET_DISCOUNT'}
+                  onChange={() => update({ pieceRemovalRule: 'KEEP_SET_DISCOUNT' })}
+                />
+                <span>
+                  Keep the set discount
+                  {keepExample && <span className="muted"> — e.g. {keepExample}</span>}
+                </span>
+              </label>
+              <label className="checkbox">
+                <input
+                  type="radio"
+                  name="rule"
+                  checked={f.pieceRemovalRule === 'INDIVIDUAL_PRICES'}
+                  onChange={() => update({ pieceRemovalRule: 'INDIVIDUAL_PRICES' })}
+                />
+                <span>
+                  Charge each piece&apos;s own price
+                  {ownExample && <span className="muted"> — e.g. {ownExample}</span>}
+                </span>
+              </label>
+            </div>
+          )}
+        </fieldset>
+      </section>
+
+      <section className="card stack" aria-label="Colours and opening stock">
+        <h2 className="card__title">{step(4)}Colours and opening stock</h2>
+        <p className="muted">
+          Add each colour you sell. Then type how many of each piece you have.
+        </p>
+        {rowPieces.length === 0 && (
+          <p className="muted">
+            Add the pieces above first: each colour then gets one row per piece.
+          </p>
+        )}
+        {f.variants.map((v, vi) => {
+          const n = setsIn(v);
+          return (
+            <div className="set-box" key={v.key} role="group" aria-label={`Colour ${vi + 1} stock`}>
+              <div className="set-box__head">
+                <div className="field set-colour-name">
+                  <span className="label">Colour</span>
+                  {finishName(v, vi)}
+                </div>
+                {finishActive(v)}
+                {finishRemove(v)}
+              </div>
+              {rowPieces.length > 0 && (
+                <div className="table-scroll">
+                  <table
+                    className="table form-table set-stock"
+                    aria-label={`Stock ${v.name || `colour ${vi + 1}`}`}
+                  >
+                    <thead>
+                      <tr>
+                        <th>Piece</th>
+                        {codesOpen && <th>Product code</th>}
+                        <th className="num">Showroom</th>
+                        <th className="num">Warehouse</th>
+                        {id && <th />}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rowPieces.map((p, pi) => {
+                        const label = `${v.name || `Colour ${vi + 1}`} ${p.name || `piece ${pi + 1}`}`;
+                        return (
+                          <tr key={p.key}>
+                            <td className="strong">
+                              {p.name}
+                              {inFirst(p) > 1 && (
+                                <span className="muted small"> ({inFirst(p)} in a set)</span>
+                              )}
+                            </td>
+                            {codesOpen && <td>{skuInput(v, p, label)}</td>}
+                            {stockCells(v, p, label)}
+                            {id && <td>{skuLinks(v, p)}</td>}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               )}
-            </tbody>
-          </table>
-        </details>
+              <p className="strong" data-testid={`full-sets-${vi}`}>
+                You can sell {n} full set{n === 1 ? '' : 's'} in {v.name.trim() || 'this colour'}.
+              </p>
+            </div>
+          );
+        })}
+        <div className="row">
+          <button type="button" className="btn btn--small" onClick={addVariant}>
+            Add colour
+          </button>
+          <button
+            type="button"
+            className="link-button"
+            aria-expanded={codesOpen}
+            onClick={() => setShowCodes(!codesOpen)}
+          >
+            {codesOpen ? 'Hide product codes' : 'Show product codes'}
+          </button>
+        </div>
+        {stockAlerts}
         <p className="muted small">
           {id
-            ? 'Stock of saved SKUs is shown, not typed: change it with “Adjust / transfer” (reason, PIN, history). A new colour gets its opening stock here.'
-            : 'Showroom and Warehouse here are the opening stock.'}
-          {isSet
-            ? ' A set is available only when every piece is in stock — so selling one piece separately never breaks the count.'
-            : ''}
+            ? 'Stock of saved pieces is shown, not typed: change it with “Adjust / transfer” (reason, PIN, history). A new colour gets its opening stock here.'
+            : 'Showroom and Warehouse here are the opening stock. Product codes are made automatically.'}{' '}
+          A set is available only when every piece is in stock.
         </p>
       </section>
 
-      <section className="card row">
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={f.isActive}
-            onChange={(e) => update({ isActive: e.target.checked })}
-          />
-          Active (shown in POS)
-        </label>
-        <span style={{ flex: 1 }} />
-        {error && (
-          <p className="alert alert--danger" role="alert">
-            {error}
-          </p>
-        )}
-        <Link className="btn" to="/inventory">
-          Cancel
-        </Link>
-        <button
-          type="button"
-          className="btn btn--primary"
-          disabled={saving}
-          onClick={() => void save()}
-        >
-          {saving ? 'Saving…' : 'Save product'}
-        </button>
+      <section className="card set-summary" aria-label="Summary">
+        <p data-testid="set-summary">
+          <strong>{f.name.trim() || 'New set'}</strong> · {pieceCount} piece
+          {pieceCount === 1 ? '' : 's'} ·{' '}
+          {f.variants
+            .map((v) => titleCase(v.name))
+            .filter(Boolean)
+            .join(', ') || 'no colour yet'}{' '}
+          · set price {first && isAmount(first.price) ? formatMoney(money(first.price)) : '—'} ·
+          full sets in stock: {fullSets}
+        </p>
       </section>
+
+      {footer}
     </div>
   );
 }
