@@ -3,12 +3,12 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
-import { usePublicSettings } from '../api/session';
+import { usePublicSettings, type Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { useLocations } from '../inventory/api';
 import { LoadState } from '../settings/common';
 import { SALE_LISTS, openPdf, useDeliveryPeople, type DeliveryRow } from './api';
-import { amountText } from '../numbers';
+import { amountText, moneyProblem } from '../numbers';
 
 /** "Today" in the shop's time zone, as YYYY-MM-DD. */
 function shopToday(timeZone: string | undefined) {
@@ -231,7 +231,7 @@ export function DeliveriesPage() {
 }
 
 /** Mark as delivered (docs/screens/MarkDelivered.dc.html). */
-export function MarkDeliveredPage() {
+export function MarkDeliveredPage({ me }: { me: Me }) {
   const { id = '' } = useParams();
   const q = useQuery({
     queryKey: ['deliveries', 'one', id],
@@ -244,10 +244,16 @@ export function MarkDeliveredPage() {
         <LoadState query={q} />
       </section>
     );
-  return <MarkDeliveredForm d={d} />;
+  return <MarkDeliveredForm d={d} canConfirm={me.permissions.includes('PAYMENT_CONFIRM')} />;
 }
 
-function MarkDeliveredForm({ d }: { d: DeliveryRow }) {
+/**
+ * An e-Transfer collected at the door is "not in the bank yet" by default for people who cannot
+ * confirm it (Cashiers): it counts once the Owner or a Manager confirms it (owner testing B1).
+ */
+export const pendingByDefault = (canConfirm: boolean) => !canConfirm;
+
+function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: boolean }) {
   const people = useDeliveryPeople();
   const locations = useLocations();
   const navigate = useNavigate();
@@ -260,6 +266,7 @@ function MarkDeliveredForm({ d }: { d: DeliveryRow }) {
     money(d.balanceDue).greaterThan(0) ? 'CARD' : 'NONE',
   );
   const [amount, setAmount] = useState(d.balanceDue);
+  const [pending, setPending] = useState(pendingByDefault(canConfirm));
   const [personId, setPersonId] = useState(d.deliveryPerson?.id ?? '');
   const [pay, setPay] = useState(d.driverPay ?? '');
   const [payDriver, setPayDriver] = useState(true);
@@ -291,6 +298,7 @@ function MarkDeliveredForm({ d }: { d: DeliveryRow }) {
                   method,
                   amount: method === 'CASH' && amount === d.balanceDue ? cashDue : amount,
                   tendered: method === 'CASH' ? (amount === d.balanceDue ? cashDue : amount) : null,
+                  pending: method === 'ETRANSFER' && pending,
                 },
         },
       });
@@ -381,10 +389,24 @@ function MarkDeliveredForm({ d }: { d: DeliveryRow }) {
                 id="md-amount"
                 className="input"
                 inputMode="decimal"
+                aria-invalid={!!moneyProblem(amount)}
                 value={amount}
                 onChange={(e) => setAmount(amountText(e.target.value))}
               />
+              {moneyProblem(amount) && <span className="field__error">{moneyProblem(amount)}</span>}
             </div>
+          )}
+          {method === 'ETRANSFER' && (
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                data-testid="md-pending"
+                checked={pending}
+                onChange={(e) => setPending(e.target.checked)}
+              />
+              Not in the bank yet — mark as pending (it counts once the Owner or a Manager confirms
+              it)
+            </label>
           )}
         </>
       )}
@@ -418,9 +440,11 @@ function MarkDeliveredForm({ d }: { d: DeliveryRow }) {
                 id="md-pay"
                 className="input"
                 inputMode="decimal"
+                aria-invalid={!!moneyProblem(pay)}
                 value={pay}
                 onChange={(e) => setPay(amountText(e.target.value))}
               />
+              {moneyProblem(pay) && <span className="field__error">{moneyProblem(pay)}</span>}
             </div>
           </div>
           <label className="checkbox">
@@ -453,7 +477,7 @@ function MarkDeliveredForm({ d }: { d: DeliveryRow }) {
         <button
           type="button"
           className="btn btn--primary"
-          disabled={busy || !receivedBy.trim()}
+          disabled={busy || !receivedBy.trim() || !!moneyProblem(pay) || !!moneyProblem(amount)}
           onClick={() => void submit()}
         >
           Confirm {pickup ? 'pickup' : 'delivery'}

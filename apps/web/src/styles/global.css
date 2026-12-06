@@ -522,6 +522,10 @@ a.btn--main {
   background: var(--ok-soft);
   color: var(--ok);
 }
+.alert--warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
 .pill--warn {
   background: var(--warn-soft);
   color: var(--warn);

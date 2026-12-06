@@ -7,7 +7,7 @@ import { usePublicSettings } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
 import { formatLogTime } from '../time';
-import { SALE_LISTS, openPdf } from './api';
+import { SALE_LISTS, openPdf, type EstimateDetail } from './api';
 import { CustomerDialog } from './CustomerDialog';
 import { EmailDialog, EmailStatus } from './InvoicePage';
 import { amountText, wholeNumber } from '../numbers';
@@ -376,20 +376,6 @@ export function QuotationPage() {
       )}
     </div>
   );
-}
-
-interface EstimateDetail {
-  id: string;
-  label: string;
-  issuedAt: string;
-  status: string;
-  preparedBy: string;
-  notes: string | null;
-  customer: { id: string; name: string; phone: string | null; email: string | null } | null;
-  lines: { description: string; quantity: number; estUnitPrice: string; estAmount: string }[];
-  totals: { subtotal: string; taxTotal: string; total: string };
-  quotation: { id: string; label: string } | null;
-  invoice: { id: string; label: string } | null;
 }
 
 /** An estimate: approximate price. Convert it by making a quotation or a sale from it. */

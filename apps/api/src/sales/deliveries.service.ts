@@ -17,7 +17,12 @@ import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StockService } from '../stock/stock.service.js';
 import { addressText, customerName, invoiceOwing } from './customers.service.js';
-import { PaymentSchema, PaymentsService } from './payments.service.js';
+import {
+  PaymentSchema,
+  PaymentsService,
+  type PaymentInput,
+  type PaymentResult,
+} from './payments.service.js';
 
 const moneyText = z
   .string()
@@ -392,8 +397,111 @@ export class DeliveriesService {
    *  3. the balance collected becomes a payment;
    *  4. the driver pay becomes a "Delivery payment" expense linked to the invoice.
    */
-  async markDone(id: string, input: z.output<typeof DoneSchema>, by: AuthContext) {
+  markDone(id: string, input: z.output<typeof DoneSchema>, by: AuthContext) {
+    return runInTransaction(this.prisma, (tx) => this.markDoneInTx(tx, id, input, by));
+  }
+
+  /**
+   * Take a payment and, when it settles the invoice and "Customer takes it now" is ticked, hand
+   * over every "Customer pickup" piece that is not on a pickup yet — all in one transaction, as
+   * "Mark picked up" would (stock out, reservations fulfilled, DN-… done). Owner testing A1.
+   */
+  payAndTakeNow(
+    invoiceId: string,
+    input: PaymentInput,
+    takeNow: boolean,
+    by: AuthContext,
+  ): Promise<PaymentResult & { pickedUp: string | null }> {
     return runInTransaction(this.prisma, async (tx) => {
+      const payment = await this.payments.takeInTx(tx, invoiceId, input, by);
+      if (!takeNow || payment.pending || money(payment.balanceAfter).greaterThan(0))
+        return { ...payment, pickedUp: null };
+      if (!by.permissions.has('DELIVERY_MANAGE'))
+        throw refuse(
+          'NO_PERMISSION_PICKUP',
+          'You may not mark items as picked up. Untick "Customer takes it now".',
+        );
+      const open = (await this.openQuantities(tx, invoiceId)).filter(
+        (o) => o.c.line.fulfilment === 'PICKUP' && o.open > 0,
+      );
+      if (open.length === 0) return { ...payment, pickedUp: null };
+      // Showroom first; what is not there comes from the Warehouse (one pickup note for each place).
+      const locations = await this.stock.locations(tx);
+      const left = new Map<string, number>(); // `${skuId}|${locationId}` → units still there
+      const unitsAt = async (skuId: string, locationId: string) => {
+        const key = `${skuId}|${locationId}`;
+        if (!left.has(key)) {
+          const level = await tx.stockLevel.findUnique({
+            where: { skuId_locationId: { skuId, locationId } },
+          });
+          left.set(key, level?.onHand ?? 0);
+        }
+        return left.get(key)!;
+      };
+      const plan = new Map<string, { componentId: string; quantity: number }[]>([
+        [locations.showroom, []],
+        [locations.warehouse, []],
+      ]);
+      for (const o of open) {
+        const there = await unitsAt(o.c.skuId, locations.showroom);
+        const here = Math.min(o.open, there);
+        left.set(`${o.c.skuId}|${locations.showroom}`, there - here);
+        if (here > 0) plan.get(locations.showroom)!.push({ componentId: o.c.id, quantity: here });
+        // The rest from the Warehouse (if it is not there either, the stock check refuses it).
+        if (o.open - here > 0)
+          plan.get(locations.warehouse)!.push({ componentId: o.c.id, quantity: o.open - here });
+      }
+      const invoice = await tx.invoice.findUniqueOrThrow({
+        where: { id: invoiceId },
+        include: { customer: true },
+      });
+      const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+      const labels: string[] = [];
+      for (const [fromLocationId, items] of plan) {
+        if (items.length === 0) continue;
+        const pickup = await this.scheduleInTx(
+          tx,
+          invoiceId,
+          {
+            type: 'PICKUP',
+            date: shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE),
+            windowStart: null,
+            windowEnd: null,
+            addressId: null,
+            instructions: 'Customer took it at the counter',
+            fromLocationId,
+            deliveryPersonId: null,
+            driverPay: null,
+            items,
+          },
+          by,
+        );
+        await this.markDoneInTx(
+          tx,
+          pickup.id,
+          {
+            items,
+            receivedByName:
+              invoice.customer.type === 'WALK_IN'
+                ? 'Walk-in customer'
+                : `${invoice.customer.firstName} ${invoice.customer.lastName ?? ''}`.trim(),
+            fromLocationId,
+            deliveryPersonId: null,
+            driverPay: null,
+            payDriver: false,
+            driverPaidWith: 'CASH',
+            payment: null,
+          },
+          by,
+        );
+        labels.push(pickup.label);
+      }
+      return { ...payment, pickedUp: labels.join(', ') };
+    });
+  }
+
+  async markDoneInTx(tx: Tx, id: string, input: z.output<typeof DoneSchema>, by: AuthContext) {
+    {
       await tx.$queryRaw`SELECT id FROM "Delivery" WHERE id = ${id}::uuid FOR UPDATE`;
       const d = await tx.delivery.findUnique({
         where: { id },
@@ -588,7 +696,7 @@ export class DeliveriesService {
         expenseId,
         invoiceStatus: complete ? 'COMPLETED' : 'PARTIALLY_FULFILLED',
       };
-    });
+    }
   }
 
   /** Close the open deliveries of a cancelled invoice (inside the cancellation). */

@@ -62,7 +62,7 @@ export class ApprovalsService {
    * People who can approve and have a PIN (tiles on the approval dialog). Discounts, returns …
    * need APPROVE_DISCOUNT; stock adjustments, damage decisions and counts need STOCK_MANAGE.
    */
-  async approvers(permission: ApproverPermission = 'APPROVE_DISCOUNT') {
+  async approvers(permission: ApproverPermission = 'APPROVE_DISCOUNT', ownerOnly = false) {
     const users = await this.prisma.user.findMany({
       where: { isActive: true, pinHash: { not: null } },
       include: { role: true },
@@ -70,11 +70,17 @@ export class ApprovalsService {
     });
     const result = [];
     for (const u of users) {
-      if ((await this.permissions.effective(u.id)).has(permission)) {
+      const can = await this.permissions.effective(u.id);
+      if (can.has(permission) && (!ownerOnly || can.has('SETTINGS_MANAGE'))) {
         result.push({ id: u.id, fullName: u.fullName, role: u.role.name });
       }
     }
     return result;
+  }
+
+  /** The Owner: whoever may manage Settings (the same test the return-window override uses). */
+  async isOwner(userId: string): Promise<boolean> {
+    return (await this.permissions.effective(userId)).has('SETTINGS_MANAGE');
   }
 
   async approve(

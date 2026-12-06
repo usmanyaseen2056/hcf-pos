@@ -296,7 +296,10 @@ function ProductRows({
         </td>
         {/* Units there, damaged ones included. A set's pieces may be in different places, so
             sets are counted only in Available; the pieces per location are under "pieces". */}
-        <td className="num">
+        <td
+          className="num"
+          data-testid={!isSet && single ? `inventory-showroom-${single.code}` : undefined}
+        >
           {isSet ? '—' : single ? single.showroom + single.showroomDamaged : ''}
         </td>
         <td

@@ -262,10 +262,12 @@ describe('Phase 05 — sale, sets, payments', () => {
     });
     const sale = await post(ayesha, '/api/sales', cart);
     expect(sale.status).toBe(201);
-    // A walk-in customer cannot leave a balance.
+    // A walk-in leaves nothing owing: an e-Transfer not in the bank yet cannot stand for it.
+    // (Splitting card + cash is allowed since owner testing A3 — owner-testing-a1-b6.test.ts.)
     const part = await post(ayesha, `/api/invoices/${sale.body.id as string}/payments`, {
-      method: 'CARD',
-      amount: '100',
+      method: 'ETRANSFER',
+      amount: '361.19',
+      pending: true,
     });
     expect(part.body.code).toBe('WALK_IN_PAYS_IN_FULL');
     const res = await post(ayesha, `/api/invoices/${sale.body.id as string}/payments`, {

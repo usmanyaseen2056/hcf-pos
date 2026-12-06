@@ -156,7 +156,7 @@ export function AppRoutes({ me }: { me: Me }) {
         <Route path="deliveries" element={guard(['DELIVERY_MANAGE'], <DeliveriesPage />)} />
         <Route
           path="deliveries/:id/done"
-          element={guard(['DELIVERY_MANAGE'], <MarkDeliveredPage />)}
+          element={guard(['DELIVERY_MANAGE'], <MarkDeliveredPage me={me} />)}
         />
         <Route
           path="returns"

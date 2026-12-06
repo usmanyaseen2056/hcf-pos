@@ -244,11 +244,16 @@ export class SettingsService {
     return {
       minProfitPct: (s?.minProfitPct ?? null)?.toFixed(2) ?? '15.00',
       belowFloorAction: s?.belowFloorAction ?? 'REQUIRE_PIN',
+      belowFloorApprover: s?.belowFloorApprover ?? 'OWNER_ONLY',
     };
   }
 
   async saveDiscounts(
-    input: { minProfitPct: string; belowFloorAction: 'BLOCK' | 'REQUIRE_PIN' },
+    input: {
+      minProfitPct: string;
+      belowFloorAction: 'BLOCK' | 'REQUIRE_PIN';
+      belowFloorApprover?: 'OWNER_ONLY' | 'MANAGER_OR_OWNER' | undefined;
+    },
     by: AuthContext,
   ) {
     const s = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
@@ -259,10 +264,15 @@ export class SettingsService {
         HttpStatus.CONFLICT,
       );
     const changes = changedFields(
-      { minProfitPct: s.minProfitPct.toFixed(2), belowFloorAction: s.belowFloorAction },
+      {
+        minProfitPct: s.minProfitPct.toFixed(2),
+        belowFloorAction: s.belowFloorAction,
+        belowFloorApprover: s.belowFloorApprover,
+      },
       {
         minProfitPct: Number(input.minProfitPct).toFixed(2),
         belowFloorAction: input.belowFloorAction,
+        belowFloorApprover: input.belowFloorApprover ?? s.belowFloorApprover,
       },
     );
     if (Object.keys(changes).length === 0) return;

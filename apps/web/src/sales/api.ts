@@ -67,6 +67,8 @@ export interface PricedCart {
     total: string;
   };
   needsApproval: boolean;
+  /** Below the minimum profit and Settings say only the Owner may approve it. */
+  ownerApprovalOnly: boolean;
   problems: string[];
   priceKey: string;
   owner?: { profit: string; marginPct: string | null; minProfitPct: string };
@@ -244,8 +246,11 @@ export interface InvoiceDetail {
     action: string;
     by: string | null;
     workstation: string | null;
+    /** Who approved it with their PIN (cancellations, returns …). */
+    approvedBy: string | null;
     details: unknown;
   }[];
+  refunds: { at: string; method: string; amount: string; creditNote: string | null }[];
   canCancel: boolean;
 }
 
@@ -320,11 +325,56 @@ export const useCustomer = (id: string | null) =>
 export const useInvoice = (id: string) =>
   useQuery({ queryKey: ['invoice', id], queryFn: () => api<InvoiceDetail>(`/invoices/${id}`) });
 
-export const useApprovers = () =>
+export const useApprovers = (ownerOnly = false) =>
   useQuery({
-    queryKey: ['approvers', 'APPROVE_DISCOUNT'],
-    queryFn: () => api<{ id: string; fullName: string; role: string }[]>('/approvals/approvers'),
+    queryKey: ['approvers', 'APPROVE_DISCOUNT', ownerOnly],
+    queryFn: () =>
+      api<{ id: string; fullName: string; role: string }[]>(
+        `/approvals/approvers${ownerOnly ? '?ownerOnly=1' : ''}`,
+      ),
   });
+
+export interface EstimateDetail {
+  id: string;
+  label: string;
+  issuedAt: string;
+  status: string;
+  preparedBy: string;
+  notes: string | null;
+  customer: { id: string; name: string; phone: string | null; email: string | null } | null;
+  lines: { description: string; quantity: number; estUnitPrice: string; estAmount: string }[];
+  totals: { subtotal: string; taxTotal: string; total: string };
+  quotation: { id: string; label: string } | null;
+  invoice: { id: string; label: string } | null;
+  /** The sale screen's cart, when the estimate was made there. */
+  cart: Omit<Cart, 'customerId'> | null;
+}
+
+export const useEstimate = (id: string | null) =>
+  useQuery({
+    queryKey: ['estimate', id],
+    queryFn: () => api<EstimateDetail>(`/estimates/${id}`),
+    enabled: !!id,
+  });
+
+/**
+ * "Make quotation / sale from this estimate" (owner testing B2): the sale screen opens with the
+ * estimate's items already in the cart, ready to change. Lines written by hand (or estimates made
+ * before the cart was kept) cannot become items: they are listed for staff to add themselves.
+ */
+export function cartFromEstimate(e: EstimateDetail): {
+  cart: Cart | null;
+  addYourself: string[];
+} {
+  if (e.cart && e.cart.lines.length > 0)
+    return { cart: { ...e.cart, customerId: e.customer?.id ?? null }, addYourself: [] };
+  return {
+    cart: null,
+    addYourself: e.lines
+      .filter((l) => l.description !== 'Delivery')
+      .map((l) => `${l.quantity} × ${l.description}`),
+  };
+}
 
 export const useDeliveryPeople = (enabled = true) =>
   useQuery({

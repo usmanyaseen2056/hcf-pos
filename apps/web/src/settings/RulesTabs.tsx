@@ -116,6 +116,7 @@ const discountSchema = z.object({
     .regex(/^\d{1,3}(\.\d{1,2})?$/, 'A number like 15')
     .refine((v) => Number(v) <= 100, 'At most 100'),
   belowFloorAction: z.enum(['REQUIRE_PIN', 'BLOCK']),
+  belowFloorApprover: z.enum(['OWNER_ONLY', 'MANAGER_OR_OWNER']),
 });
 type DiscountInput = z.infer<typeof discountSchema>;
 
@@ -164,6 +165,17 @@ export function DiscountsTab() {
           <select id="d-action" className="input" {...form.register('belowFloorAction')}>
             <option value="REQUIRE_PIN">Ask Manager/Owner PIN</option>
             <option value="BLOCK">Block the sale</option>
+          </select>
+        </FormField>
+        <FormField label="Who can approve a price below the minimum profit" htmlFor="d-approver">
+          <select
+            id="d-approver"
+            className="input"
+            data-testid="d-approver"
+            {...form.register('belowFloorApprover')}
+          >
+            <option value="OWNER_ONLY">Owner only</option>
+            <option value="MANAGER_OR_OWNER">Manager or Owner</option>
           </select>
         </FormField>
         <div className="form-grid__full stack">

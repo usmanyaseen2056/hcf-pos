@@ -21,9 +21,10 @@ export class ApprovalsController {
 
   /** ?for=STOCK_MANAGE lists who may approve stock changes; default: discounts and returns. */
   @Get('approvers')
-  approvers(@Query('for') permission?: string) {
+  approvers(@Query('for') permission?: string, @Query('ownerOnly') ownerOnly?: string) {
     return this.approvals.approvers(
       permission === 'STOCK_MANAGE' || permission === 'RETURNS' ? permission : 'APPROVE_DISCOUNT',
+      ownerOnly === '1',
     );
   }
 

@@ -30,6 +30,8 @@ const ACTION: Record<string, string> = {
   DELIVERED: 'Delivered',
   PICKED_UP: 'Picked up',
   ORDER_CANCELLED: 'Order cancelled',
+  REFUND_GIVEN: 'Refund',
+  RETURN_RECORDED: 'Return',
   EMAIL_QUEUED: 'Email queued',
 };
 
@@ -39,6 +41,32 @@ const STATUS: Record<InvoiceDetail['status'], string> = {
   COMPLETED: 'Completed',
   CANCELLED: 'Cancelled',
 };
+
+type HistoryLine = InvoiceDetail['history'][number];
+
+/** "Order cancelled · approved by Maria S." (owner testing B5). */
+export function historyTitle(h: HistoryLine): string {
+  const title = ACTION[h.action] ?? h.action;
+  return h.approvedBy ? `${title} · approved by ${h.approvedBy}` : title;
+}
+
+/** " · Owner · PC-1", or " (by Owner on PC-1)" when someone else approved it. */
+export function historyWho(h: HistoryLine): string {
+  if (!h.by && !h.workstation) return '';
+  if (h.approvedBy)
+    return ` (by ${h.by ?? 'someone'}${h.workstation ? ` on ${h.workstation}` : ''})`;
+  return `${h.by ? ` · ${h.by}` : ''}${h.workstation ? ` · ${h.workstation}` : ''}`;
+}
+
+/** The details, without the approver's id or the refund already shown on its own line. */
+export function historyDetails(h: HistoryLine): string {
+  if (!h.details || typeof h.details !== 'object') return '';
+  const d = { ...(h.details as Record<string, unknown>) };
+  delete d.approvedBy;
+  if (h.action === 'ORDER_CANCELLED') delete d.advance;
+  if (h.action === 'REFUND_GIVEN') return typeof d.refund === 'string' ? d.refund : '';
+  return describeDetails(d);
+}
 
 /** Order / invoice detail (docs/screens/OrderDetail.dc.html). */
 export function InvoicePage({ me }: { me: Me }) {
@@ -226,7 +254,9 @@ export function InvoicePage({ me }: { me: Me }) {
                   </span>
                 </div>
                 <span className="row">
-                  <span className="pill pill--info">{d.statusLabel}</span>
+                  <span className="pill pill--info" data-testid={`delivery-status-${d.label}`}>
+                    {d.statusLabel}
+                  </span>
                   <button
                     type="button"
                     className="btn btn--small"
@@ -254,13 +284,12 @@ export function InvoicePage({ me }: { me: Me }) {
             <h3 className="card__title">History</h3>
             <ul className="timeline">
               {i.history.map((h, k) => (
-                <li key={k}>
-                  <span className="strong">{ACTION[h.action] ?? h.action}</span>
+                <li key={k} data-testid="history-line">
+                  <span className="strong">{historyTitle(h)}</span>
                   <span className="muted small block">
                     {formatLogTime(new Date(h.at), timeZone)}
-                    {h.by ? ` · ${h.by}` : ''}
-                    {h.workstation ? ` · ${h.workstation}` : ''}
-                    {describeDetails(h.details) ? ` · ${describeDetails(h.details)}` : ''}
+                    {historyWho(h)}
+                    {historyDetails(h) ? ` · ${historyDetails(h)}` : ''}
                   </span>
                 </li>
               ))}
@@ -306,6 +335,15 @@ export function InvoicePage({ me }: { me: Me }) {
                   <span>{formatMoney(i.totals.amountCredited)}</span>
                 </div>
               )}
+              {i.refunds.map((r, k) => (
+                <div key={k} className="sum-row" data-testid="invoice-refund">
+                  <span>
+                    Refunded {formatMoney(r.amount)} to {r.method.toLowerCase()}
+                    {r.creditNote ? ` (${r.creditNote})` : ''}
+                  </span>
+                  <span>−{formatMoney(r.amount)}</span>
+                </div>
+              ))}
               <div className="sum-row strong">
                 <span>Balance due</span>
                 <span data-testid="invoice-balance">{formatMoney(i.totals.balance)}</span>

@@ -5,7 +5,7 @@
  * advance refunded or kept as store credit. Nothing is deleted.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { creditNote, money, round2 } from '@hcf/core';
+import { creditNote, formatMoney, money, round2 } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -242,6 +242,68 @@ export class InvoicesService {
       include: { user: { select: { fullName: true } }, workstation: { select: { name: true } } },
       orderBy: { id: 'asc' },
     });
+    // "approved by Maria S." on the history: approver ids in the log → names.
+    const approverIds = [
+      ...new Set(
+        history
+          .map((h) => (h.details as Record<string, unknown> | null)?.approvedBy)
+          .filter((v): v is string => typeof v === 'string' && /^[0-9a-f-]{36}$/.test(v)),
+      ),
+    ];
+    const approvers = new Map(
+      (
+        await this.prisma.user.findMany({
+          where: { id: { in: approverIds } },
+          select: { id: true, fullName: true },
+        })
+      ).map((u) => [u.id, u.fullName]),
+    );
+    // Refunds (cancellations and returns) as their own lines, right after the line of their
+    // credit note, and in the payment summary (owner testing B5).
+    const refunds = await this.prisma.refund.findMany({
+      where: { creditNote: { invoiceId: id } },
+      include: { creditNote: true, processedBy: { select: { fullName: true } } },
+      orderBy: { at: 'asc' },
+    });
+    type HistoryItem = {
+      at: string;
+      action: string;
+      by: string | null;
+      workstation: string | null;
+      approvedBy: string | null;
+      details: unknown;
+    };
+    const items: HistoryItem[] = history.map((h) => {
+      const d = h.details as Record<string, unknown> | null;
+      return {
+        at: h.at.toISOString(),
+        action: h.action,
+        by: h.user?.fullName ?? null,
+        workstation: h.workstation?.name ?? null,
+        approvedBy:
+          typeof d?.approvedBy === 'string' ? (approvers.get(d.approvedBy) ?? null) : null,
+        details: h.details,
+      };
+    });
+    for (const r of refunds) {
+      const cn = r.creditNote ? `CN-${r.creditNote.number}` : null;
+      const at = items.findIndex(
+        (h) => cn && (h.details as Record<string, unknown> | null)?.creditNote === cn,
+      );
+      const line: HistoryItem = {
+        at: at >= 0 ? items[at]!.at : r.at.toISOString(),
+        action: 'REFUND_GIVEN',
+        by: r.processedBy.fullName,
+        workstation: at >= 0 ? items[at]!.workstation : null,
+        approvedBy: null,
+        details: {
+          refund: `${formatMoney(r.amount.toFixed(2))} to ${methodLabel(r.method).toLowerCase()}`,
+          ...(cn ? { creditNote: cn } : {}),
+        },
+      };
+      if (at >= 0) items.splice(at + 1, 0, line);
+      else items.push(line);
+    }
     const seeCost = viewer.permissions.has('SEE_COST_PROFIT');
     const owing = invoiceOwing(i);
     const payments = [
@@ -340,7 +402,8 @@ export class InvoicesService {
         label: `DN-${d.number}`,
         type: d.type,
         status: d.status,
-        statusLabel: STATUS_LABEL[d.status],
+        statusLabel:
+          d.type === 'PICKUP' && d.status === 'DONE' ? 'Picked up' : STATUS_LABEL[d.status],
         date: d.scheduledDate?.toISOString().slice(0, 10) ?? null,
         window: d.windowStart ? `${d.windowStart}–${d.windowEnd ?? ''}` : null,
         address: d.addressText,
@@ -356,12 +419,12 @@ export class InvoicesService {
         amount: e.amountTotal.toFixed(2),
         note: e.note,
       })),
-      history: history.map((h) => ({
-        at: h.at.toISOString(),
-        action: h.action,
-        by: h.user?.fullName ?? null,
-        workstation: h.workstation?.name ?? null,
-        details: h.details,
+      history: items,
+      refunds: refunds.map((r) => ({
+        at: r.at.toISOString(),
+        method: methodLabel(r.method),
+        amount: r.amount.toFixed(2),
+        creditNote: r.creditNote ? `CN-${r.creditNote.number}` : null,
       })),
       canCancel:
         i.status !== 'CANCELLED' &&

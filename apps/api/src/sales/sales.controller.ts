@@ -41,7 +41,12 @@ class CartDto extends zodDto(CartSchema) {}
 class ConfirmDto extends zodDto(ConfirmSchema) {}
 class QuotationDto extends zodDto(QuotationSchema) {}
 class EstimateDto extends zodDto(EstimateSchema) {}
-class PaymentDto extends zodDto(PaymentSchema) {}
+class PaymentDto extends zodDto(
+  PaymentSchema.extend({
+    /** Paid in full: hand over the "Customer pickup" pieces now (owner testing A1). */
+    takeNow: z.boolean().default(false),
+  }),
+) {}
 class CancelDto extends zodDto(CancelSchema) {}
 class ScheduleDto extends zodDto(ScheduleSchema) {}
 class UpdateDeliveryDto extends zodDto(UpdateDeliverySchema) {}
@@ -287,7 +292,8 @@ export class SalesController {
   @RequirePermission('SALE_CREATE')
   @Post('invoices/:id/payments')
   pay(@Param('id', ParseUUIDPipe) id: string, @Body() body: PaymentDto, @Auth() auth: AuthContext) {
-    return this.payments.take(id, body, auth);
+    const { takeNow, ...payment } = body;
+    return this.deliveries.payAndTakeNow(id, payment, takeNow, auth);
   }
 
   @RequirePermission('PAYMENT_CONFIRM')

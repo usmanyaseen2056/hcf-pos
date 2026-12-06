@@ -211,6 +211,12 @@ enum BelowFloorAction {
   REQUIRE_PIN
 }
 
+/// Who may approve (PIN) a price below the minimum profit (owner testing, 2026-12-05).
+enum BelowFloorApprover {
+  OWNER_ONLY
+  MANAGER_OR_OWNER
+}
+
 enum BackupTarget {
   LOCAL_DRIVE
   CLOUD
@@ -408,6 +414,7 @@ model BusinessSettings {
   returnWindowDays    Int              @default(14) // days from delivery or pickup (owner, 2026-12-02)
   minProfitPct        Decimal          @default(15) @db.Decimal(5, 2)
   belowFloorAction    BelowFloorAction @default(REQUIRE_PIN)
+  belowFloorApprover  BelowFloorApprover @default(OWNER_ONLY)
   cashRoundingEnabled Boolean          @default(true)
   timeZone            String           @default("America/Edmonton")
   updatedAt           DateTime         @updatedAt @db.Timestamptz(3)
@@ -859,6 +866,9 @@ model Estimate {
   status            DocStatus      @default(DRAFT)
   issuedAt          DateTime       @default(now()) @db.Timestamptz(3)
   notes             String?
+  /// The sale screen's cart when the estimate was made there (items, colours, set sizes,
+  /// discounts, pickup/delivery), so "Make quotation / sale" opens with it (owner testing B2).
+  cart              Json?
   estSubtotal       Decimal        @db.Decimal(12, 2)
   estTaxTotal       Decimal        @db.Decimal(12, 2)
   estTotal          Decimal        @db.Decimal(12, 2)

@@ -589,7 +589,7 @@ export class ReturnsService {
     );
     const cart: ConfirmInput = { ...input.sale, customerId: first.customerId };
     const priced = await priceCart(this.prisma, cart, by, this.clock.now());
-    const saleApprover = this.sales.approverFor(priced, input.sale.approvalToken, by);
+    const saleApprover = await this.sales.approverFor(priced, input.sale.approvalToken, by);
     const result = await runInTransaction(this.prisma, async (tx) => {
       const ret = await this.returnInTx(tx, input.return, by, approver, late, 'EXCHANGE');
       const sale = await this.sales.createInvoice(tx, cart, priced.priceKey, saleApprover, by, {});

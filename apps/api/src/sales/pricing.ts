@@ -132,6 +132,11 @@ export interface PricedCart {
   };
   /** A Manager/Owner PIN is needed before this sale can be confirmed. */
   needsApproval: boolean;
+  /**
+   * A line is below the minimum profit and Settings say only the Owner may approve that
+   * (Settings → Discounts & profit, default "Owner only").
+   */
+  ownerApprovalOnly: boolean;
   /** Something can never be sold like this (below the profit floor with BLOCK, or no stock). */
   problems: string[];
   /** Fingerprint of the prices and discounts: an approval is for exactly this. */
@@ -502,6 +507,11 @@ export async function priceCart(
       total: totals.total.toFixed(2),
     },
     needsApproval: lines.some((l) => l.check.result === 'needsPin'),
+    ownerApprovalOnly:
+      settings.belowFloorApprover === 'OWNER_ONLY' &&
+      lines.some(
+        (l) => l.check.result === 'needsPin' && l.check.reasons.includes('BELOW_PROFIT_FLOOR'),
+      ),
     problems,
     priceKey,
     ...(seeCost

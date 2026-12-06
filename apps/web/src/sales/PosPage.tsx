@@ -9,10 +9,12 @@ import { Thumb } from '../inventory/InventoryPage';
 import { LoadState } from '../settings/common';
 import {
   SALE_LISTS,
+  cartFromEstimate,
   customerTypeLabel,
   useApprovers,
   useCatalog,
   useCustomer,
+  useEstimate,
   usePrice,
   type Cart,
   type CartLine,
@@ -24,10 +26,12 @@ import {
 } from './api';
 import { CustomerDialog } from './CustomerDialog';
 import { SetDialog } from './SetDialog';
-import { amountText } from '../numbers';
+import { amountText, moneyProblem } from '../numbers';
 
 const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryCharge: '0' };
 const KEY = 'hcf-cart';
+/** The estimate whose items were put into the cart (so they are put in once). */
+const ESTIMATE_KEY = 'hcf-cart-estimate';
 
 /** The sale in progress survives moving to another screen (this browser tab only). */
 function loadCart(): { cart: Cart; customer: CustomerSummary | null } {
@@ -46,6 +50,24 @@ const REASON: Record<string, string> = {
   BELOW_PROFIT_FLOOR: 'below the minimum profit',
   OVER_DISCOUNT_LIMIT: 'more discount than your limit',
 };
+
+/**
+ * The note under a cart line about its price check: red "PIN needed …" until a PIN approves it,
+ * then a quiet "Approved by …" (owner testing B4). Null when the price needs nothing.
+ */
+export function lineCheckNote(
+  check: PricedLine['check'],
+  approvedBy: string | null,
+): { text: string; approved: boolean } | null {
+  if (check.result === 'ok') return null;
+  const reasons = check.reasons.map((r) => REASON[r]).join(', ');
+  if (check.result === 'needsPin' && approvedBy)
+    return { text: `Approved by ${approvedBy}`, approved: true };
+  return {
+    text: `${check.result === 'blocked' ? 'Not allowed: ' : 'PIN needed: '}${reasons}`,
+    approved: false,
+  };
+}
 
 /** New Sale (docs/screens/NewSale.dc.html, NewSaleOwner.dc.html). */
 export function PosPage({ me }: { me: Me }) {
@@ -67,6 +89,20 @@ export function PosPage({ me }: { me: Me }) {
   const [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
   const estimateId = params.get('estimate');
+  const estimate = useEstimate(estimateId);
+  // From an estimate: its items go into the cart once, then they can be changed (owner testing B2).
+  const [fromEstimate, setFromEstimate] = useState<{ id: string; addYourself: string[] } | null>(
+    () => {
+      const done = sessionStorage.getItem(ESTIMATE_KEY);
+      return done && done === estimateId ? { id: done, addYourself: [] } : null;
+    },
+  );
+  if (estimate.data && fromEstimate?.id !== estimate.data.id) {
+    const made = cartFromEstimate(estimate.data);
+    setFromEstimate({ id: estimate.data.id, addYourself: made.addYourself });
+    if (made.cart) setCart(made.cart);
+    sessionStorage.setItem(ESTIMATE_KEY, estimate.data.id);
+  }
   const presetCustomer = useCustomer(params.get('customer'));
   // "New sale for this customer" / from an estimate: that customer until someone else is chosen.
   const customer = chosen ?? (params.get('customer') ? (presetCustomer.data ?? null) : null);
@@ -124,6 +160,7 @@ export function PosPage({ me }: { me: Me }) {
     setCustomer(null);
     setApproval(null);
     setDelivery({ date: '', windowStart: '', windowEnd: '' });
+    sessionStorage.removeItem(ESTIMATE_KEY);
     setError(null);
     sessionStorage.removeItem(KEY);
   };
@@ -277,7 +314,13 @@ export function PosPage({ me }: { me: Me }) {
           )}
         </div>
         {estimateId && (
-          <p className="alert alert--ok small">Making a quotation or sale from an estimate.</p>
+          <p className="alert alert--ok small" data-testid="pos-from-estimate">
+            Making a quotation or sale from estimate {estimate.data?.label ?? ''}: its items are in
+            the cart and can be changed.
+            {fromEstimate?.addYourself.length
+              ? ` Add these yourself (written by hand on the estimate): ${fromEstimate.addYourself.join('; ')}.`
+              : ''}
+          </p>
         )}
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div>
@@ -312,6 +355,7 @@ export function PosPage({ me }: { me: Me }) {
               line={line}
               priced={pl}
               showProfit={showProfit}
+              approvedBy={token ? (approval?.by ?? null) : null}
               onQty={(q) =>
                 q < 1
                   ? update({ lines: cart.lines.filter((_, k) => k !== i) })
@@ -333,6 +377,7 @@ export function PosPage({ me }: { me: Me }) {
                   id="delivery-charge"
                   className="input"
                   inputMode="decimal"
+                  aria-invalid={!!moneyProblem(cart.deliveryCharge)}
                   value={cart.deliveryCharge === '0' ? '' : cart.deliveryCharge}
                   placeholder="0.00"
                   onChange={(e) =>
@@ -342,6 +387,9 @@ export function PosPage({ me }: { me: Me }) {
                     })
                   }
                 />
+                {moneyProblem(cart.deliveryCharge) && (
+                  <span className="field__error">{moneyProblem(cart.deliveryCharge)}</span>
+                )}
               </div>
               <div className="field">
                 <span className="label">Bill discount</span>
@@ -516,6 +564,7 @@ function CartRow({
   line,
   priced,
   showProfit,
+  approvedBy,
   onQty,
   onDiscount,
   onFulfilment,
@@ -524,6 +573,7 @@ function CartRow({
   line: CartLine;
   priced: PricedLine | undefined;
   showProfit: boolean;
+  approvedBy: string | null;
   onQty: (q: number) => void;
   onDiscount: () => void;
   onFulfilment: (f: 'DELIVERY' | 'PICKUP') => void;
@@ -585,12 +635,19 @@ function CartRow({
       {priced && !priced.enoughStock && (
         <span className="field__error small">Only {priced.available} available.</span>
       )}
-      {priced && priced.check.result !== 'ok' && (
-        <span className="field__error small">
-          {priced.check.result === 'blocked' ? 'Not allowed: ' : 'PIN needed: '}
-          {priced.check.reasons.map((r) => REASON[r]).join(', ')}
-        </span>
-      )}
+      {priced &&
+        (() => {
+          const note = lineCheckNote(priced.check, approvedBy);
+          if (!note) return null;
+          return (
+            <span
+              className={note.approved ? 'muted small' : 'field__error small'}
+              data-testid="line-check"
+            >
+              {note.text}
+            </span>
+          );
+        })()}
       {showProfit && priced?.owner && (
         <div className="owner-box">
           Cost {formatMoney(priced.owner.cost)} · Profit {formatMoney(priced.owner.profit)}
@@ -695,9 +752,11 @@ function DiscountDialog({
           id="discount-value"
           className="input"
           inputMode="decimal"
+          aria-invalid={!!moneyProblem(amount)}
           value={amount}
           onChange={(e) => setAmount(amountText(e.target.value))}
         />
+        {moneyProblem(amount) && <span className="field__error">{moneyProblem(amount)}</span>}
       </div>
       <div className="sum-row">
         <span>Price</span>
@@ -746,7 +805,8 @@ function ApprovalDialog({
   onClose: () => void;
   onApproved: (a: { priceKey: string; token: string; by: string }) => void;
 }) {
-  const approvers = useApprovers();
+  // Below the minimum profit with "Owner only" in Settings: only the Owner is offered.
+  const approvers = useApprovers(priced.ownerApprovalOnly);
   const [approverId, setApproverId] = useState('');
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -776,8 +836,10 @@ function ApprovalDialog({
           {formatMoney(l.lineTotal)} ({l.check.reasons.map((r) => REASON[r]).join(', ')})
         </p>
       ))}
-      <p className="muted small" style={{ margin: 0 }}>
-        A Manager or the Owner must enter their PIN on this computer.
+      <p className="muted small" style={{ margin: 0 }} data-testid="approval-who">
+        {priced.ownerApprovalOnly
+          ? 'Below the minimum profit: only the Owner can approve this (Settings → Discounts & profit).'
+          : 'A Manager or the Owner must enter their PIN on this computer.'}
       </p>
       <div className="form-grid">
         <div className="field">

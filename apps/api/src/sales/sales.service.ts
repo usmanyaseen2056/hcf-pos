@@ -99,7 +99,7 @@ export class SalesService {
 
   /** Check the PIN approval (if one is needed) BEFORE the transaction: a token works once. */
   /** Also used by an exchange. */
-  approverFor(priced: PricedCart, token: string | null | undefined, by: AuthContext) {
+  async approverFor(priced: PricedCart, token: string | null | undefined, by: AuthContext) {
     if (priced.problems.length) throw refuse('CANNOT_SELL', priced.problems.join(' '));
     if (!priced.needsApproval) return null;
     if (!token)
@@ -109,12 +109,24 @@ export class SalesService {
         HttpStatus.FORBIDDEN,
       );
     // Checked now, used up only once the sale is saved (a stock problem does not waste the PIN).
-    return this.approvals.peek(token, APPROVAL_ACTION, { cart: priced.priceKey }, by.userId);
+    const approver = this.approvals.peek(
+      token,
+      APPROVAL_ACTION,
+      { cart: priced.priceKey },
+      by.userId,
+    );
+    if (priced.ownerApprovalOnly && !(await this.approvals.isOwner(approver)))
+      throw new AppError(
+        'OWNER_APPROVAL_NEEDED',
+        'Only the Owner can approve a price below the minimum profit (Settings → Discounts & profit).',
+        HttpStatus.FORBIDDEN,
+      );
+    return approver;
   }
 
   async confirm(input: ConfirmInput, by: AuthContext) {
     const first = await priceCart(this.prisma, input, by, this.clock.now());
-    const approvedBy = this.approverFor(first, input.approvalToken, by);
+    const approvedBy = await this.approverFor(first, input.approvalToken, by);
     const result = await runInTransaction(this.prisma, (tx) =>
       this.createInvoice(tx, input, first.priceKey, approvedBy, by, {}),
     );
@@ -496,6 +508,8 @@ export class SalesService {
       },
       quotation: e.quotation ? { id: e.quotation.id, label: `Q-${e.quotation.number}` } : null,
       invoice: e.invoice ? { id: e.invoice.id, label: `#${e.invoice.number}` } : null,
+      /** The cart to open the sale screen with (estimates made on the sale screen). */
+      cart: (e.cart as Omit<Cart, 'customerId'> | null) ?? null,
     };
   }
 
@@ -511,7 +525,7 @@ export class SalesService {
     const priced = await priceCart(this.prisma, input, by, this.clock.now());
     // Stock is not reserved by a quotation, so only the price problems count here.
     priced.problems = priced.problems.filter((p) => !/ available, /.test(p));
-    const approvedBy = this.approverFor(priced, input.approvalToken, by);
+    const approvedBy = await this.approverFor(priced, input.approvalToken, by);
     const saved = await runInTransaction(this.prisma, async (tx) => {
       const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
       if (!customer?.isActive) throw refuse('NO_CUSTOMER', 'Choose an active customer.');
@@ -804,6 +818,7 @@ export class SalesService {
           number: num.number,
           customerId: customer?.id ?? null,
           notes: input.notes,
+          ...(input.cart ? { cart: input.cart } : {}),
           estSubtotal: totals.subtotal.toFixed(2),
           estTaxTotal: totals.taxTotal.toFixed(2),
           estTotal: totals.total.toFixed(2),

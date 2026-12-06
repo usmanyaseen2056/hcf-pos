@@ -1,5 +1,39 @@
 # Changelog
 
+## Fix — owner testing of real-shop scenarios A1–B6 (2026-12-05)
+
+No money rule changed (`packages/core` untouched).
+
+1. **Customer takes it now** (Take payment): when the payment pays the invoice in full and some
+   "Customer pickup" pieces are not on a pickup yet, a tick box (on by default for walk-ins) hands
+   them over in the same transaction (`takeNow` → PICKUP delivery DN-… done: reservations fulfilled,
+   stock out of the Showroom, or the Warehouse when only it has them). The invoice shows "Picked up".
+2. **Walk-in split payment**: a walk-in may pay in parts (card + cash, "Custom amount"); the screen
+   stays on Take payment until nothing is owed. Cash is rounded only on the payment that finishes it
+   (A3: $48.29 → $20 card, cash due $28.30). A walk-in's e-Transfer cannot wait as pending.
+3. **Mark delivered**: "Not in the bank yet — mark as pending" for an e-Transfer collected at the
+   door (ticked by default for people without "confirm e-Transfers").
+4. **Overpayment**: "Extra $102.05 goes to Sarah Thompson's store credit" shown, and confirmed
+   before saving (a walk-in cannot keep store credit).
+5. **Store credit**: "Full amount" is at most the credit balance and "Remaining after this payment"
+   is right ($2,727.90 − $1,446.90 = $1,281.00); payment messages show money as $1,446.90.
+6. **POS**: after a PIN approval the line's red "PIN needed…" becomes "Approved by …".
+7. **Setting** (Settings → Discounts & profit): "Who can approve a price below the minimum profit"
+   — Owner only (default) or Manager or Owner. Enforced by the server when the sale is saved; the
+   PIN dialog offers only the Owner. Schema: `BusinessSettings.belowFloorApprover`.
+8. **Estimate → quotation / sale**: the sale screen opens with the estimate's items in the cart
+   (editable). Schema: `Estimate.cart` (kept for estimates made on the sale screen; lines written by
+   hand, and older estimates, are listed to add).
+9. **History**: "Order cancelled · approved by Maria S. (by Owner on PC-1)"; a refund is its own
+   history line and shows in the payment summary ("Refunded $500.00 to card").
+10. **Money fields**: clicking into an amount selects it (typing replaces 60.00); invalid amounts
+    ("60.0060") get a field error and cannot be saved.
+11. **Take payment**: only the help line of the chosen method.
+
+Migration `owner_testing_fixes` (two columns, no new table). Tests:
+`apps/api/test/owner-testing-a1-b6.test.ts`, `apps/web/src/sales/OwnerTesting.test.tsx`,
+`e2e/sales5-walkin-split.spec.ts`.
+
 ## fix: sell some pieces of a set — piece tiles, "3 of 4 chairs", duplicate customer warning (2026-12-05)
 
 - **POS catalog**: every set piece with "Can be sold alone" is now an item tile of its own, e.g.

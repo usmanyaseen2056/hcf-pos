@@ -146,6 +146,7 @@ describe('Tax, Discounts & profit, Delivery people', () => {
     expect((await owner.get('/api/settings/discounts')).body).toEqual({
       minProfitPct: '18.00',
       belowFloorAction: 'BLOCK',
+      belowFloorApprover: 'OWNER_ONLY', // not sent: unchanged (default Owner only)
     });
     const log = await t.prisma.activityLog.findFirstOrThrow({
       where: { action: 'SETTINGS_CHANGED' },

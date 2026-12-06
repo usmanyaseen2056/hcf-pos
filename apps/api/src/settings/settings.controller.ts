@@ -60,6 +60,8 @@ class DiscountsDto extends zodDto(
       .regex(/^\d{1,3}(\.\d{1,2})?$/)
       .refine((v) => Number(v) <= 100, 'At most 100'),
     belowFloorAction: z.enum(['BLOCK', 'REQUIRE_PIN']),
+    /** Who may approve a price below the minimum profit; older screens leave it unchanged. */
+    belowFloorApprover: z.enum(['OWNER_ONLY', 'MANAGER_OR_OWNER']).optional(),
   }),
 ) {}
 class DeliveryPersonDto extends zodDto(

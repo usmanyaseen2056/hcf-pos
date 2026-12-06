@@ -95,7 +95,7 @@ test('05-1/2. Milano + Oslo 10% + $79 delivery → 1,776.71; $500 by card → ba
     .getByRole('button', { name: 'Advance / Deposit' })
     .click();
   await page.getByLabel('Amount received').fill('500');
-  await page.getByLabel('Card / e-Transfer reference (optional)').fill('AUTH 004521');
+  await page.getByLabel('Card reference (optional)').fill('AUTH 004521');
   await expect(page.getByTestId('pay-remaining')).toHaveText('$1,276.71');
   await snap(page, 'payment');
   await expectPdfTab(page, () =>
@@ -149,7 +149,9 @@ test('05-4. a cashier gives 20% off → PIN; Maria approves; the activity log sh
   await dialog.getByLabel('PIN').fill(MARIA.pin);
   await snap(page, 'discount-approval');
   await dialog.getByRole('button', { name: 'Approve discount' }).click();
-  await expect(page.getByText('Approved by Maria S.')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Approved by Maria S.' })).toBeVisible();
+  // The line's red "PIN needed" note is gone once approved (owner testing B4).
+  await expect(page.getByTestId('line-check')).toHaveText('Approved by Maria S.');
   await page.getByRole('button', { name: 'Confirm sale & take payment' }).click();
   await expect(page.getByText(/Invoice #186/)).toBeVisible();
   await signOut(page);
@@ -286,7 +288,8 @@ test('06-2/3. schedule invoice 184 with Ali R. ($60); delivered collecting 1,276
   await dialog.getByLabel('Delivered by').selectOption({ label: 'Ali R. (in-house)' });
   await expect(dialog.getByLabel('Pay to driver')).toHaveValue('60.00');
   await dialog.getByRole('button', { name: 'Schedule' }).click();
-  await expect(page.getByText(/DN-71 · Delivery/)).toBeVisible();
+  // The walk-in sales above took their items at the counter (DN-71, DN-72), so this note is later.
+  await expect(page.getByText(/DN-\d+ · Delivery/)).toBeVisible();
   await mainMenu(page).getByRole('link', { name: 'Deliveries' }).click();
   await expect(page.getByRole('table', { name: 'Deliveries' })).toContainText('Sarah Thompson');
   await snap(page, 'deliveries');

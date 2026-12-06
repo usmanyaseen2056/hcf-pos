@@ -5,7 +5,7 @@
  * the customer's store credit; cash above it is change.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, round2, roundToNickel, takePayment } from '@hcf/core';
+import { formatMoney, money, round2, roundToNickel, takePayment } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
@@ -108,7 +108,7 @@ export class PaymentsService {
         if (!r.settles)
           throw refuse(
             'NOT_ENOUGH_CASH',
-            `Cash due is ${r.amountDue.toFixed(2)}: the customer gave ${handed.toFixed(2)}.`,
+            `Cash due is ${formatMoney(r.amountDue)}: the customer gave ${formatMoney(handed)}.`,
           );
         applied = r.amount;
         cashRounding = r.cashRounding;
@@ -118,7 +118,7 @@ export class PaymentsService {
         if (handed.lessThan(amount))
           throw refuse(
             'NOT_ENOUGH_CASH',
-            `The customer gave ${handed.toFixed(2)}, less than ${amount.toFixed(2)}.`,
+            `The customer gave ${formatMoney(handed)}, less than ${formatMoney(amount)}.`,
           );
         applied = amount;
         change = handed.minus(amount);
@@ -136,22 +136,23 @@ export class PaymentsService {
         if (overpayment.greaterThan(0))
           throw refuse(
             'STORE_CREDIT_TOO_MUCH',
-            `Use at most ${balance.toFixed(2)} of store credit here.`,
+            `Use at most ${formatMoney(balance)} of store credit here.`,
           );
         const available = await this.customers.storeCredit(tx, invoice.customerId);
         if (amount.greaterThan(available))
           throw refuse(
             'NOT_ENOUGH_STORE_CREDIT',
-            `The customer has ${available.toFixed(2)} of store credit.`,
+            `The customer has ${formatMoney(available)} of store credit.`,
           );
       }
     }
-    const settles = !input.pending && applied.greaterThanOrEqualTo(balance);
-    // An exchange's credit is used first; the walk-in then pays the rest in full.
-    if (invoice.customer.type === 'WALK_IN' && !settles && !options.exchangeCredit) {
+    // A walk-in leaves nothing owing: they may split it (card + cash, owner testing A3), the
+    // screen stays on Take payment until the balance is 0, but an e-Transfer that is not in the
+    // bank yet cannot stand for a walk-in's payment (it would leave the invoice owing).
+    if (invoice.customer.type === 'WALK_IN' && input.pending && !options.exchangeCredit) {
       throw refuse(
         'WALK_IN_PAYS_IN_FULL',
-        'A walk-in customer pays the whole amount now. Choose a named customer to leave a balance.',
+        'A walk-in customer pays now: an e-Transfer must be in the bank. Choose a named customer to wait for it.',
       );
     }
 

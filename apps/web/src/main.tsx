@@ -12,6 +12,7 @@ import '@fontsource/libre-baskerville/700.css';
 import './styles/global.css';
 import { ApiError, SESSION_CODES } from './api/client';
 import { App } from './App';
+import { installSelectOnFocus } from './numbers';
 
 /** When any request says "signed out", "locked" or "change password", re-read who is signed in. */
 function onApiError(error: unknown) {
@@ -29,6 +30,8 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+installSelectOnFocus(document);
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing #root element');
