@@ -36,11 +36,17 @@ pnpm install
 Every time:
 
 ```bash
-pnpm db:up          # start the database in Docker
-pnpm db:migrate     # bring the database up to date
-pnpm db:seed        # load sample data
-pnpm dev            # start the app, then open http://localhost:5173
+pnpm dev            # starts Docker + the database, applies database changes, starts the app
+                    # then open http://localhost:5173
 ```
+
+`pnpm dev` opens Docker Desktop by itself if it is closed (allow up to a minute), so the screen no
+longer shows "Database not connected" just because Docker was not running. Run `pnpm db:seed` once
+if you want the sample data.
+
+If the app is already running and you see **"Database not connected"** (for example Docker Desktop
+was quit): open Docker Desktop, or run `pnpm db:up`. The app reconnects by itself within a few
+seconds; no restart needed.
 
 Stop the app with **Ctrl + C**. Stop the database with `pnpm db:down` (your data is kept).
 
@@ -50,23 +56,24 @@ Stop the app with **Ctrl + C**. Stop the database with `pnpm db:down` (your data
 
 ## All commands
 
-| Command                            | What it does                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------- |
-| `pnpm install`                     | Install everything (once, and after pulling new code)                           |
-| `pnpm db:up`                       | Start PostgreSQL in Docker                                                      |
-| `pnpm db:down`                     | Stop PostgreSQL (data is kept)                                                  |
-| `pnpm db:migrate`                  | Apply database changes                                                          |
-| `pnpm db:seed`                     | Load sample data (base + demo; safe to run again)                               |
-| `pnpm db:seed:base`                | Load only the base data (no test users) — what a real install uses              |
-| `pnpm db:reset`                    | **Erase the local database** and rebuild it with sample data                    |
-| `pnpm dev`                         | Start the API (port 3000) and the screens (http://localhost:5173)               |
-| `pnpm build`                       | Build everything for production                                                 |
-| `pnpm test`                        | All tests; API tests use their own test database (Docker must run)              |
-| `pnpm test:unit`                   | Only the tests that need no database                                            |
-| `pnpm test:e2e`                    | Browser tests (first time: `pnpm exec playwright install chromium`) — see below |
-| `pnpm lint`                        | Check code style                                                                |
-| `pnpm typecheck`                   | Check TypeScript types                                                          |
-| `pnpm --filter @hcf/api templates` | Rebuild `docs/templates/*.xlsx` after the import columns change                 |
+| Command                            | What it does                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `pnpm install`                     | Install everything (once, and after pulling new code)                                                         |
+| `pnpm db:up`                       | Start PostgreSQL in Docker                                                                                    |
+| `pnpm db:down`                     | Stop PostgreSQL (data is kept)                                                                                |
+| `pnpm db:migrate`                  | Apply database changes                                                                                        |
+| `pnpm db:seed`                     | Load sample data (base + demo; safe to run again)                                                             |
+| `pnpm db:seed:base`                | Load only the base data (no test users) — what a real install uses                                            |
+| `pnpm db:reset`                    | **Erase the local database** and rebuild it with sample data                                                  |
+| `pnpm dev`                         | Start Docker + database (and apply changes), then the API (port 3000) and the screens (http://localhost:5173) |
+| `pnpm dev:app`                     | Start only the API and the screens (database must already be running)                                         |
+| `pnpm build`                       | Build everything for production                                                                               |
+| `pnpm test`                        | All tests; API tests use their own test database (Docker must run)                                            |
+| `pnpm test:unit`                   | Only the tests that need no database                                                                          |
+| `pnpm test:e2e`                    | Browser tests (first time: `pnpm exec playwright install chromium`) — see below                               |
+| `pnpm lint`                        | Check code style                                                                                              |
+| `pnpm typecheck`                   | Check TypeScript types                                                                                        |
+| `pnpm --filter @hcf/api templates` | Rebuild `docs/templates/*.xlsx` after the import columns change                                               |
 
 ## Test logins (sample data, local testing only)
 
