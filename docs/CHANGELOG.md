@@ -67,6 +67,29 @@ Migration `owner_testing_fixes` (two columns, no new table). Tests:
   form is unchanged apart from the photo. No change to money or stock rules, the database or the
   API.
 
+## Phase 09 — expenses, dashboards and reports (2026-12-03)
+
+- Expenses: add and void with a reason (no delete), manage categories, attach a receipt photo, and
+  link an expense to an invoice or delivery. Lists show period totals and category totals; staff
+  without `REPORTS_ALL` see only expenses they added.
+- Dashboards: staff dashboard includes today's sales, recent invoices, low stock and tasks; Owner
+  dashboard adds today's gross profit, month-to-date net profit, customer balances, team activity,
+  low-stock/restock and damaged-stock alerts, discount approvals and backup alerts.
+- Reports: weekly sales, monthly sales (including a print-friendly Letter layout), expenses and net
+  profit, GST, customer balances, and stock value / low stock. Reports support period filters and
+  PDF and Excel exports. Server permissions protect cost and profit figures.
+- Tasks: create, assign, update status, comment, and view assigned work from the task screen and
+  dashboard.
+- Core calculations and tests cover expense GST and net amounts, profit after expenses, GST
+  reconciliation, and rounding. API and browser acceptance tests cover the Phase 09 checklist,
+  report exports, task flow, and cashier access controls.
+- Demo seed adds three sample expenses and three tasks dated relative to the shop's current date.
+- Also: the Stock report's "On order" now comes from open purchase orders (Phase 08 data); the old
+  read-only Expenses page is replaced; the smoke browser test uses the shared "Which computer is
+  this?" helper (it sometimes clicked too early).
+- **Verification (2026-12-04, with Phase 10):** `pnpm lint`, `pnpm typecheck` pass; `pnpm test`:
+  core 174 (100% coverage), API 275, web 25 passed; `pnpm test:e2e`: 43 passed.
+
 ## Phase 08 — purchases and suppliers (2026-12-03)
 
 - **Owner decisions (2026-12-02)**: a supplier return credits cost **+ GST**; the credit goes on a

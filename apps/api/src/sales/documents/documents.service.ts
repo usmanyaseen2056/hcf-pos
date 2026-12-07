@@ -42,7 +42,7 @@ export class DocumentsService {
     private readonly pdf: PdfService,
   ) {}
 
-  private async business(): Promise<{ b: Business; tz: string }> {
+  async business(): Promise<{ b: Business; tz: string }> {
     const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
     const logo = await this.settings.logo('print').catch(() => null);
     return {

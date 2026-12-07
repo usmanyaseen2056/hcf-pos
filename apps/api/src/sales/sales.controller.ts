@@ -439,36 +439,4 @@ export class SalesController {
   done(@Param('id', ParseUUIDPipe) id: string, @Body() body: DoneDto, @Auth() auth: AuthContext) {
     return this.deliveries.markDone(id, body, auth);
   }
-
-  // ── Expenses (read-only here; adding expenses comes with Phase 07) ─────────
-  @RequirePermission('EXPENSE_ADD', 'REPORTS_ALL')
-  @Get('expenses')
-  async expenses(@Query('page') page?: string) {
-    const p = Math.max(1, Number(page) || 1);
-    const rows = await this.prisma.expense.findMany({
-      include: {
-        category: true,
-        invoice: { select: { id: true, number: true } },
-        createdBy: { select: { fullName: true } },
-      },
-      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
-      skip: (p - 1) * 50,
-      take: 51,
-    });
-    return {
-      rows: rows.slice(0, 50).map((e) => ({
-        id: e.id,
-        date: e.date.toISOString().slice(0, 10),
-        category: e.category.name,
-        amount: e.amountTotal.toFixed(2),
-        gst: e.gstAmount.toFixed(2),
-        paidWith: e.paidWith,
-        note: e.note,
-        invoice: e.invoice ? { id: e.invoice.id, number: e.invoice.number } : null,
-        by: e.createdBy.fullName,
-        voided: !!e.voidedAt,
-      })),
-      hasMore: rows.length > 50,
-    };
-  }
 }

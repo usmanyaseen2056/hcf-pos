@@ -126,7 +126,7 @@ export const MENU: readonly MenuItem[] = [
   {
     label: 'Expenses',
     path: '/expenses',
-    anyOf: ['EXPENSE_ADD'],
+    anyOf: ['EXPENSE_ADD', 'REPORTS_ALL'],
     icon: (
       <svg {...iconProps}>
         <rect x="2" y="6" width="20" height="12" rx="2" />
@@ -200,6 +200,12 @@ export const OTHER_PAGES: readonly Pick<MenuItem, 'path' | 'anyOf'>[] = [
   { path: '/inventory/restock', anyOf: ['STOCK_MANAGE'] },
   { path: '/inventory/count', anyOf: ['STOCK_MANAGE'] },
   { path: '/reports/stock', anyOf: ['REPORTS_ALL'] },
+  { path: '/reports/sales', anyOf: ['REPORTS_ALL', 'REPORTS_OWN'] },
+  { path: '/reports/monthly', anyOf: ['REPORTS_ALL', 'REPORTS_OWN'] },
+  // The API also needs "All reports" for profit; the page explains that if it is missing.
+  { path: '/reports/profit', anyOf: ['SEE_COST_PROFIT'] },
+  { path: '/reports/gst', anyOf: ['REPORTS_ALL'] },
+  { path: '/reports/balances', anyOf: ['REPORTS_ALL'] },
 ];
 
 /** May someone with these permissions open this address? Unknown addresses: no. */

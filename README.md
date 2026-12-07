@@ -83,6 +83,29 @@ run on a real installation (`NODE_ENV=production`).
 These sample users are not asked to change their password at first sign-in; real users created in
 the app are.
 
+## Phase 09 — expenses, dashboards and reports
+
+To try Phase 09 with the sample data, start the database and app using the commands under
+[Start it on a Mac](#start-it-on-a-mac), then sign in as the Owner (`owner` / `owner123`). The demo
+seed adds three sample expenses and sample tasks for today's date.
+
+1. Open **Expenses**. Confirm the sample expenses appear with a month total.
+2. Add a **Store purchase** for **$27.35**. At the 5% GST rate, the form should show **$1.30 GST**
+   and **$26.05 before GST**; save it and confirm it appears in the list.
+3. Open **Reports → Profit** for today. Expenses should increase by **$26.05** and net profit should
+   decrease by **$26.05** after saving that purchase.
+4. Open **Reports → Weekly sales**. The seven daily totals should add up to the week total.
+5. Open **Reports → Monthly** and check its weeks, categories and employee totals.
+6. Open **Reports → GST**. Net GST should equal GST collected minus GST refunded minus GST paid.
+7. Open **Reports → Customer balances** and **Reports → Stock value & low stock**.
+8. Use the report export buttons to save a PDF and an Excel file.
+9. Sign out, sign in as Ayesha (`ayesha` / `ayesha123`), and confirm her dashboard shows her task.
+   Mark it done, then try **Reports → Profit**; access should be refused.
+
+For automated Phase 09 checks, run `pnpm test` with Docker Desktop running. To run the browser
+check only, run `pnpm test:e2e -- e2e/sales4-reports.spec.ts` with Docker Desktop running; it starts
+its own isolated browser-test app and database.
+
 ## Signing in
 
 - Tap your name, enter your password. Each computer is asked once "Which computer is this?" (PC-1,

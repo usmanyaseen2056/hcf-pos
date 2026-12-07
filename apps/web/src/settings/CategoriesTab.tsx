@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { useCategories, type Category } from '../inventory/api';
 import { LoadState, Status, useSave } from './common';
+import { ExpenseCategoriesCard } from './ExpenseCategoriesCard';
 
 interface Field {
   name: string;
@@ -122,6 +123,7 @@ export function CategoriesTab() {
         <CategoryForm key={open} category={categories.data.find((c) => c.id === open)} />
       )}
       <CategoryForm key="new" />
+      <ExpenseCategoriesCard />
     </div>
   );
 }

@@ -327,3 +327,28 @@ supplier balance (we owe)   = Σ bills − Σ payments − Σ return credits   (
 | 16.7 | Next bill 500.00 with 102.00 supplier credit left | 102.00 applied; bill open 398.00 |
 | 16.8 | Line ordered 4, received 3 before; receive 1 good + 1 damaged | refused: only 1 still to come |
 
+
+## 17. Expenses' GST and the GST report *(added in Phase 09, owner 2026-12-03)*
+
+```
+expense GST (when "GST included" is ticked) = round2(amount × rate / (100 + rate))
+                                               pre-filled; may be changed to match the receipt (0 ≤ GST ≤ amount)
+expense net                                 = amount − GST          (this is what lowers net profit, §14)
+
+GST collected  = Σ GST on invoices issued in the period
+GST refunded   = Σ GST on credit notes issued in the period
+GST paid       = Σ GST on supplier bills dated in the period − Σ GST on supplier credits (returns) in the period
+                 + Σ GST on non-void expenses dated in the period
+net GST        = collected − refunded − paid             (below 0 = the shop gets GST back)
+```
+Weekly and monthly reports show sales and GST **after returns**: a day's sales before GST = Σ invoice
+subtotals − Σ credit-note subtotals issued that day (the same rule as §14), so the days always add up to
+the week, the weeks to the month, and the month equals the net profit report's sales.
+
+| # | Case | Expected |
+|---|---|---|
+| 17.1 | Store purchase $27.35, GST included, 5% | GST **1.30**; net **26.05** |
+| 17.2 | Fuel $52.50, GST included, 5% | GST **2.50**; net **50.00** (as in 14.1) |
+| 17.3 | $27.35 with GST typed as 1.31 (receipt) / as 30.00 | accepted, net 26.04 / refused (GST more than the amount) |
+| 17.4 | Invoices GST 84.61 + 17.45; credit note GST 15.71; supplier bill GST 152.00, supplier credit GST 38.00; expenses GST 1.30 + 2.50 | collected **102.06**; refunded **15.71**; paid 114.00 + 3.80 = **117.80**; net **−31.45** |
+| 17.5 | 14.1 plus the $27.35 store purchase (17.1) | expenses 110.00 + 26.05 = **136.05**; net profit 658.00 − 136.05 = **521.95** |

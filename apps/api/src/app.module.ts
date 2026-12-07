@@ -10,6 +10,8 @@ import { ZodValidationPipe } from './common/zod-validation.pipe.js';
 import { AppConfigModule } from './config.service.js';
 import { loadConfig } from './config.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
+import { ExpensesModule } from './expenses/expenses.module.js';
+import { TasksModule } from './tasks/tasks.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -60,6 +62,8 @@ export const REDACTED_PATHS = [
     ReportsModule,
     SalesModule,
     PurchasingModule,
+    ExpensesModule,
+    TasksModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

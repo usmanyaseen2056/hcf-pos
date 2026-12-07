@@ -17,7 +17,16 @@ import { RestockPage } from './inventory/RestockPage';
 import { DamagedPage, SkuHistoryPage, StockAdjustPage } from './inventory/StockPages';
 import { ReportsPage, StockReportPage } from './reports/ReportsPage';
 import { CustomersPage } from './sales/CustomersPage';
-import { DeliveriesPage, ExpensesPage, MarkDeliveredPage } from './sales/DeliveriesPages';
+import { DeliveriesPage, MarkDeliveredPage } from './sales/DeliveriesPages';
+import { ExpensesPage } from './expenses/ExpensesPage';
+import { TasksPage } from './tasks/TasksPage';
+import {
+  BalancesReportPage,
+  GstReportPage,
+  MonthlyReportPage,
+  ProfitReportPage,
+  SalesReportPage,
+} from './reports/ReportPages';
 import { InvoicePage } from './sales/InvoicePage';
 import { PaymentPage } from './sales/PaymentPage';
 import { ReturnsPage } from './sales/ReturnsPage';
@@ -68,6 +77,7 @@ export function AppRoutes({ me }: { me: Me }) {
     '/customers',
     '/deliveries',
     '/expenses',
+    '/tasks',
     '/returns',
     '/purchases',
     '/suppliers',
@@ -132,6 +142,17 @@ export function AppRoutes({ me }: { me: Me }) {
         />
         <Route path="reports/stock" element={guard(['REPORTS_ALL'], <StockReportPage me={me} />)} />
         <Route
+          path="reports/sales"
+          element={guard(['REPORTS_ALL', 'REPORTS_OWN'], <SalesReportPage />)}
+        />
+        <Route
+          path="reports/monthly"
+          element={guard(['REPORTS_ALL', 'REPORTS_OWN'], <MonthlyReportPage />)}
+        />
+        <Route path="reports/profit" element={guard(['SEE_COST_PROFIT'], <ProfitReportPage />)} />
+        <Route path="reports/gst" element={guard(['REPORTS_ALL'], <GstReportPage />)} />
+        <Route path="reports/balances" element={guard(['REPORTS_ALL'], <BalancesReportPage />)} />
+        <Route
           path="settings/*"
           element={
             <Guard me={me} anyOf={['SETTINGS_MANAGE']}>
@@ -171,7 +192,11 @@ export function AppRoutes({ me }: { me: Me }) {
         />
         <Route path="purchases/returns" element={guard(['PURCHASING'], <SupplierReturnsPage />)} />
         <Route path="suppliers" element={guard(['PURCHASING'], <SuppliersPage />)} />
-        <Route path="expenses" element={guard(['EXPENSE_ADD', 'REPORTS_ALL'], <ExpensesPage />)} />
+        <Route
+          path="expenses"
+          element={guard(['EXPENSE_ADD', 'REPORTS_ALL'], <ExpensesPage me={me} />)}
+        />
+        <Route path="tasks" element={<TasksPage me={me} />} />
         <Route path="sign-in" element={<Navigate to="/" replace />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

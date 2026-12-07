@@ -1,29 +1,169 @@
 import { formatMoney } from '@hcf/core';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { Me } from '../api/session';
 import { PrintHeader } from '../layout/PrintHeader';
 import { LoadState } from '../settings/common';
+import { Bars, Change, ExportButtons, Kpi, METHOD_LABEL, PeriodPicker, usePeriod } from './common';
+import type { SalesReport } from './ReportPages';
 
-/** Reports (docs/screens/Reports.dc.html). The other reports arrive in Phase 09. */
+/** Reports (docs/screens/Reports.dc.html): the period's numbers and every report. */
 export function ReportsPage({ me }: { me: Me }) {
+  const all = me.permissions.includes('REPORTS_ALL');
+  const owner = all && me.permissions.includes('SEE_COST_PROFIT');
+  const period = usePeriod('week');
+  const q = useQuery({
+    queryKey: ['reports', 'sales', period.query],
+    queryFn: () => api<SalesReport>(`/reports/sales?${period.query}`),
+    placeholderData: keepPreviousData,
+  });
+  const r = q.data;
+  const links: { to: string; title: string; note: string; show: boolean; testId: string }[] = [
+    {
+      to: `/reports/sales?${period.query}`,
+      title: 'Sales by day / employee',
+      note: 'Who sold what, and when (weekly report)',
+      show: true,
+      testId: 'open-sales',
+    },
+    {
+      to: '/reports/monthly',
+      title: 'Monthly report',
+      note: 'By week, category, product and employee; Letter print',
+      show: true,
+      testId: 'open-monthly',
+    },
+    {
+      to: '/reports/profit',
+      title: 'Expenses & net profit',
+      note: 'Owner only — store purchases, delivery payments',
+      show: owner,
+      testId: 'open-profit',
+    },
+    {
+      to: '/reports/gst',
+      title: 'GST report',
+      note: 'GST collected, refunded and paid — for filing',
+      show: all,
+      testId: 'open-gst',
+    },
+    {
+      to: '/reports/balances',
+      title: 'Customer balances',
+      note: 'Who owes money',
+      show: all,
+      testId: 'open-balances',
+    },
+    {
+      to: '/suppliers',
+      title: 'Supplier balances',
+      note: 'What we owe',
+      show: me.permissions.includes('PURCHASING'),
+      testId: 'open-suppliers',
+    },
+    {
+      to: '/reports/stock',
+      title: 'Stock value & low stock',
+      note: 'At average cost, per location',
+      show: all,
+      testId: 'open-stock',
+    },
+    {
+      to: '/returns',
+      title: 'Returns & store credit',
+      note: 'Refunds, credit notes, store credit',
+      show: me.permissions.includes('RETURNS'),
+      testId: 'open-returns',
+    },
+  ];
   return (
-    <div className="two-col">
-      {me.permissions.includes('REPORTS_ALL') && (
-        <section className="card stack">
-          <h2 className="card__title">Stock value &amp; low stock</h2>
-          <p className="muted">Per category and location, with the reorder list.</p>
-          <div>
-            <Link className="btn btn--primary" to="/reports/stock">
-              Open
-            </Link>
-          </div>
+    <div className="stack-lg">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <PeriodPicker period={period} />
+        <span className="row no-print" style={{ gap: 8 }}>
+          <Link className="btn" to="/reports/monthly">
+            Monthly report
+          </Link>
+          <ExportButtons kind="sales" query={period.query} />
+        </span>
+      </div>
+      {!r ? (
+        <section className="card">
+          <LoadState query={q} />
         </section>
+      ) : (
+        <>
+          <h2 className="subhead">
+            {r.ownOnly ? 'My sales · ' : ''}
+            {r.period.label}
+          </h2>
+          <div className="stats">
+            <Kpi
+              label="Sales (before GST)"
+              value={formatMoney(r.totals.sales)}
+              testId="hub-sales"
+              note={<Change pct={r.previous.changePct} than="the period before" />}
+            />
+            <Kpi label="GST (after returns)" value={formatMoney(r.totals.gst)} />
+            {r.profit && (
+              <Kpi
+                label="Gross profit"
+                value={formatMoney(r.profit.grossProfit)}
+                note={`${r.profit.marginPct ?? '—'}% margin · Owner only`}
+              />
+            )}
+            <Kpi
+              label="Returns"
+              value={formatMoney(r.totals.returnsTotal)}
+              note={`${r.totals.returnsCount} return${r.totals.returnsCount === 1 ? '' : 's'}`}
+            />
+          </div>
+          <div className="two-col">
+            <section className="card">
+              <h2 className="card__title">Sales by day</h2>
+              <Bars
+                label="Sales by day"
+                items={r.days
+                  .slice(-31)
+                  .map((d) => ({ key: d.day, label: d.label, value: d.sales }))}
+              />
+            </section>
+            <section className="card">
+              <h2 className="card__title">Payment methods</h2>
+              <dl className="facts">
+                {(['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT'] as const)
+                  .filter((k) => k !== 'STORE_CREDIT' || r.totals.payments[k] !== '0.00')
+                  .map((k) => (
+                    <span key={k} className="facts__row">
+                      <dt>{METHOD_LABEL[k]}</dt>
+                      <dd className="num">{formatMoney(r.totals.payments[k])}</dd>
+                    </span>
+                  ))}
+                <dt>Cash rounding</dt>
+                <dd className="num">{formatMoney(r.totals.cashRounding)}</dd>
+              </dl>
+            </section>
+          </div>
+        </>
       )}
-      <section className="card stack">
-        <h2 className="card__title">Sales, GST and profit reports</h2>
-        <p className="muted">Weekly, monthly, GST and net profit reports arrive with Phase 09.</p>
+      <section className="card">
+        <h2 className="card__title">All reports</h2>
+        <ul className="list">
+          {links
+            .filter((l) => l.show)
+            .map((l) => (
+              <li key={l.title} className="list__row">
+                <span>
+                  <span className="strong">{l.title}</span>
+                  <span className="muted small block">{l.note}</span>
+                </span>
+                <Link className="btn btn--small" to={l.to} data-testid={l.testId}>
+                  Open →
+                </Link>
+              </li>
+            ))}
+        </ul>
       </section>
     </div>
   );
@@ -80,12 +220,7 @@ export function StockReportPage({ me }: { me: Me }) {
       <div className="row no-print">
         <span className="pill pill--info">As of today</span>
         <span style={{ flex: 1 }} />
-        <button type="button" className="btn" onClick={() => window.print()}>
-          Print / PDF
-        </button>
-        <a className="btn" href="/api/reports/stock.xlsx" download="stock-value.xlsx">
-          Export Excel
-        </a>
+        <ExportButtons kind="stock" query="" />
       </div>
       {!r ? (
         <section className="card">
@@ -187,9 +322,6 @@ export function StockReportPage({ me }: { me: Me }) {
                 ))}
               </tbody>
             </table>
-            <p className="muted small no-print">
-              Purchase orders ("On order") arrive with Purchasing.
-            </p>
           </section>
         </>
       )}

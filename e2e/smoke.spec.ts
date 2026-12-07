@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { chooseComputer } from './helpers.js';
 
 /** Uses the demo data (pnpm db:seed): owner/owner123, ayesha/ayesha123. No wrong passwords here. */
 
@@ -21,9 +22,7 @@ const MENU = [
 async function signIn(page: Page, name: string, password: string) {
   await page.goto('/');
   // First visit on this computer: "Which computer is this?"
-  const pc2 = page.getByRole('button', { name: 'PC-2' });
-  if (await pc2.isVisible({ timeout: 5_000 }).catch(() => false)) await pc2.click();
-  await expect(page.getByRole('heading', { name: 'Who is signing in?' })).toBeVisible();
+  await chooseComputer(page, 'PC-2');
   await page.getByRole('button', { name: new RegExp(name) }).click();
   await page.getByLabel(/Password for/).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();

@@ -126,7 +126,7 @@ describe('dashboard', () => {
     const res = await cashier.get('/api/dashboard');
     expect(res.status).toBe(200);
     expect(res.body.products).toBeGreaterThanOrEqual(8);
-    expect(res.body.salesToday).toBe('0');
+    expect(res.body.salesToday).toBe('0.00');
     const lowCodes = (res.body.lowStock as { code: string }[]).map((s) => s.code);
     expect(lowCodes).toEqual(expect.arrayContaining(['MIL-3-CHR']));
   });

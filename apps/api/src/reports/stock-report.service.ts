@@ -5,6 +5,7 @@ import type { AuthContext } from '../auth/auth-context.js';
 import { Clock } from '../common/clock.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { loadInventory } from '../inventory/stock-view.js';
+import { onOrderBySku } from '../inventory/restock.service.js';
 
 /** Stock value & low stock (StockReport mock-up), as of now. Values at cost need SEE_COST_PROFIT. */
 @Injectable()
@@ -44,6 +45,7 @@ export class StockReportService {
           : {}),
       };
     });
+    const onOrder = await onOrderBySku(this.prisma);
     const reservedAtCost = round2(sum(skus.map((s) => money(s.avgCost).times(s.reserved))));
     return {
       asOf: this.clock.now().toISOString(),
@@ -77,8 +79,8 @@ export class StockReportService {
           minimum: s.lowStockLevel,
           showroom: s.showroom,
           warehouse: s.warehouse,
-          /** Purchase orders arrive in Phase 08. */
-          onOrder: null,
+          /** Ordered and not received yet on open purchase orders (Phase 08). */
+          onOrder: onOrder.get(s.skuId) ?? null,
         })),
     };
   }
@@ -122,7 +124,15 @@ export class StockReportService {
       'On order',
     ]).font = { bold: true };
     for (const x of r.reorder) {
-      sheet.addRow([x.code, x.item, x.available, x.minimum, x.showroom, x.warehouse, '—']);
+      sheet.addRow([
+        x.code,
+        x.item,
+        x.available,
+        x.minimum,
+        x.showroom,
+        x.warehouse,
+        x.onOrder ?? '—',
+      ]);
     }
     sheet.columns.forEach((col, i) => (col.width = i === 1 ? 40 : 14));
     return Buffer.from(await wb.xlsx.writeBuffer());
