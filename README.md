@@ -106,6 +106,22 @@ For automated Phase 09 checks, run `pnpm test` with Docker Desktop running. To r
 check only, run `pnpm test:e2e -- e2e/sales4-reports.spec.ts` with Docker Desktop running; it starts
 its own isolated browser-test app and database.
 
+## Phase 10 — backups and the Owner's Google Drive
+
+Sign in as the Owner and open **Settings → Backup** and **Settings → Google Drive**.
+
+- **Backups** hold the database **and** the data folder (product photos, logos), are made at the
+  closing time set on the Backup tab (or as soon as the main PC is on again if it was off), and on
+  **Back up now**. They are locked with the Owner's **backup password**. Kept: 30 daily + one per
+  month for 7 years, in `apps/api/backups` (Mac) / the backup folder on the main PC, an optional USB
+  folder, and Google Drive.
+- **Google Drive**: set up once with [docs/GOOGLE-DRIVE.md](docs/GOOGLE-DRIVE.md). To try it on the
+  Mac without Google, put `DRIVE_MODE=folder` and `DRIVE_FOLDER=/Users/<you>/Desktop/fake-drive`
+  in `.env`; "Connect" then needs no code and the files land in that folder.
+- **Restore**: [docs/RESTORE.md](docs/RESTORE.md) (`scripts/windows/restore.ps1` on Windows,
+  `pnpm --filter @hcf/api restore <file> --replace` on the Mac).
+- On the Mac, `pg_dump` runs inside the Docker database (`hcf-pos-db`), so Docker Desktop must be on.
+
 ## Signing in
 
 - Tap your name, enter your password. Each computer is asked once "Which computer is this?" (PC-1,

@@ -1462,6 +1462,8 @@ model OutboxEvent {
   sentAt    DateTime? @db.Timestamptz(3)
   attempts  Int       @default(0)
   lastError String?
+  /// Earliest time of the next try after a failure (Phase 10: Drive uploads back off).
+  nextAttemptAt DateTime? @db.Timestamptz(3)
 
   @@index([sentAt, id])
 }
@@ -1476,6 +1478,49 @@ model BackupJob {
   sizeBytes  BigInt?
   sha256     String?
   error      String?
+  /// Phase 10: the file in the backup folder, whether it is encrypted with the Owner's backup
+  /// password, and who pressed "Back up now" (null = automatic).
+  fileName    String?
+  encrypted   Boolean @default(false)
+  startedById String? @db.Uuid
 
   @@index([startedAt])
+}
+
+/// Backup settings (Phase 10). One row (id 1). The backup key is derived from the Owner's backup
+/// password (scrypt, salt below) and kept encrypted with the main PC's own key (SECRETS_DIR);
+/// the password itself is never stored. A restore asks for the password.
+model BackupSettings {
+  id          Int       @id @default(1)
+  /// Shop time "HH:MM": reports are uploaded and the daily backup is made at closing.
+  closingTime String    @default("21:00")
+  /// Optional second copy (a USB drive folder). Empty = none.
+  usbFolder   String?
+  keySalt     String?
+  keyEnc      String?
+  keySetAt    DateTime? @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+}
+
+/// The Owner's own Google Drive (Phase 10, SRS 18). One row (id 1). Scope drive.file only. The
+/// refresh token is encrypted with the main PC's key, never shown and never in git.
+model DriveConnection {
+  id              Int       @id @default(1)
+  accountEmail    String
+  refreshTokenEnc String
+  connectedAt     DateTime  @db.Timestamptz(3)
+  connectedById   String    @db.Uuid
+  /// Google refused the token (password changed, access removed): the Owner must connect again.
+  needsReconnect  Boolean   @default(false)
+  lastUploadAt    DateTime? @db.Timestamptz(3)
+  lastError       String?
+}
+
+/// Files and folders the app made in Drive, by their place there ("Reports/Daily/2026-12-03 …pdf"),
+/// so uploading the same report again replaces the file instead of adding a copy (Phase 10).
+model DriveFile {
+  path       String   @id
+  driveId    String
+  uploadedAt DateTime @db.Timestamptz(3)
+  sizeBytes  BigInt?
 }

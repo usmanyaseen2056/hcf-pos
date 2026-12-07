@@ -1,6 +1,8 @@
 import { NavLink, Navigate, Route, Routes } from 'react-router';
 import type { Me } from '../api/session';
 import { ActivityTab } from './ActivityTab';
+import { BackupTab } from './BackupTab';
+import { DriveTab } from './DriveTab';
 import { BusinessTab } from './BusinessTab';
 import { CategoriesTab } from './CategoriesTab';
 import { DeliveryPeopleTab, DiscountsTab, TaxTab } from './RulesTabs';
@@ -14,6 +16,7 @@ const TABS = [
   { path: 'discounts', label: 'Discounts & profit' },
   { path: 'delivery-people', label: 'Delivery people' },
   { path: 'backup', label: 'Backup' },
+  { path: 'drive', label: 'Google Drive' },
   { path: 'activity', label: 'Activity log' },
 ];
 
@@ -36,18 +39,8 @@ export function SettingsPage({ me }: { me: Me }) {
         <Route path="categories" element={<CategoriesTab />} />
         <Route path="discounts" element={<DiscountsTab />} />
         <Route path="delivery-people" element={<DeliveryPeopleTab />} />
-        <Route
-          path="backup"
-          element={
-            <section className="card">
-              <h2 className="card__title">Backup</h2>
-              <p className="muted" style={{ margin: 0 }}>
-                Nightly backups (database, product photos and logos) to a folder on the main PC and
-                an encrypted copy in the Owner's Google Drive arrive in Phase 10.
-              </p>
-            </section>
-          }
-        />
+        <Route path="backup" element={<BackupTab />} />
+        <Route path="drive" element={<DriveTab />} />
         <Route path="activity" element={<ActivityTab />} />
         <Route path="*" element={<Navigate to="users" replace />} />
       </Routes>

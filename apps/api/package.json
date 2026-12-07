@@ -19,6 +19,8 @@
     "db:seed": "prisma db seed",
     "db:seed:base": "prisma db seed -- --base-only",
     "db:reset": "prisma migrate reset --force && prisma db seed",
+    "restore": "tsx src/backup/restore-cli.ts",
+    "restore:built": "node dist/backup/restore-cli.js",
     "templates": "tsx scripts/make-import-templates.ts"
   },
   "dependencies": {

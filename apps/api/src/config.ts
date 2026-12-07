@@ -4,6 +4,10 @@ import { z } from 'zod';
 
 /** apps/api/data — files such as the logo (git-ignored). Works from src/ and dist/. */
 export const DEFAULT_DATA_DIR = fileURLToPath(new URL('../data', import.meta.url));
+/** apps/api/backups — the backup folder on the main PC (git-ignored). Never inside DATA_DIR. */
+export const DEFAULT_BACKUP_DIR = fileURLToPath(new URL('../backups', import.meta.url));
+/** apps/api/secrets — the main PC's own key (git-ignored, not in backups). */
+export const DEFAULT_SECRETS_DIR = fileURLToPath(new URL('../secrets', import.meta.url));
 
 const ConfigSchema = z
   .object({
@@ -42,11 +46,39 @@ const ConfigSchema = z
     ADDRESS_SUGGEST_URL: z.url().optional(),
     /** Background jobs (pg-boss): email sending, quotation expiry. Off in tests. */
     JOBS_ENABLED: z.enum(['true', 'false']).optional(),
+    /** Phase 10: the backup folder on the main PC (database + DATA_DIR, 30 daily + monthly). */
+    BACKUP_DIR: z.string().min(1).default(DEFAULT_BACKUP_DIR),
+    /**
+     * The main PC's own key, which locks the Google token and the backup key in the database.
+     * Not in git and not in the backups; readable only by the app's Windows service (Phase 11).
+     */
+    SECRETS_DIR: z.string().min(1).default(DEFAULT_SECRETS_DIR),
+    /**
+     * Where pg_dump / pg_restore are, e.g. C:\Program Files\PostgreSQL\16\bin. Empty = on the PATH.
+     * On a development Mac without them, the Docker container PG_DOCKER_CONTAINER is used.
+     */
+    PG_BIN_DIR: z.string().trim().optional(),
+    PG_DOCKER_CONTAINER: z.string().trim().optional(),
+    /**
+     * The Owner's own Google Cloud project, OAuth client of type "TVs and Limited Input devices"
+     * (Phase 10 guide). Without them, "Connect Google Drive" explains what is missing.
+     */
+    GOOGLE_CLIENT_ID: z.string().trim().optional(),
+    GOOGLE_CLIENT_SECRET: z.string().trim().optional(),
+    /**
+     * google (default) = the Owner's Google Drive; folder = a folder on this computer that stands in
+     * for Drive (browser tests and trying the screens without Google). DRIVE_FOLDER is that folder.
+     */
+    DRIVE_MODE: z.enum(['google', 'folder']).default('google'),
+    DRIVE_FOLDER: z.string().trim().optional(),
   })
   .transform((c) => ({
     ...c,
     COOKIE_SECURE: c.COOKIE_SECURE ?? 'https-only',
     JOBS_ENABLED: (c.JOBS_ENABLED ?? (c.NODE_ENV === 'test' ? 'false' : 'true')) === 'true',
+    // Development only: the Docker database of docker-compose.yml has pg_dump inside it.
+    PG_DOCKER_CONTAINER:
+      c.PG_DOCKER_CONTAINER || (c.NODE_ENV === 'production' ? undefined : 'hcf-pos-db'),
   }));
 
 export type AppConfig = z.infer<typeof ConfigSchema>;

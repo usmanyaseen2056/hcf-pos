@@ -13,3 +13,7 @@ playwright-report/
 apps/api/data/
 apps/api/test-data/
 apps/api/e2e-data/
+apps/api/backups/
+apps/api/secrets/
+apps/api/test-backups/
+apps/api/e2e-backups/

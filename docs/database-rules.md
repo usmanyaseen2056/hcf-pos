@@ -67,3 +67,17 @@ stores only its SHA-256 (`tokenHash`), never the key itself. A session ends at `
 deactivated (`endedAt` + `endReason`). Ended sessions are kept, not deleted. After 10 minutes without
 activity (`lastActivityAt`) the API treats the session as locked until the password is entered again.
 
+
+## Backups and Google Drive (added in Phase 10)
+
+- `BackupSettings` and `DriveConnection` have one row each: `CHECK (id = 1)`.
+- `BackupSettings."closingTime"` must look like `HH:MM` (00:00–23:59): the scheduler reads it.
+- `DriveConnection."refreshTokenEnc"` and `BackupSettings."keyEnc"` are AES-256-GCM sealed with the
+  main PC's own key (`SECRETS_DIR/app.key`, not in git, not in backups). The backup password itself
+  is never stored; only a scrypt key made from it (salt in `keySalt` and in every backup file).
+- `OutboxEvent."nextAttemptAt"`: a failed Drive upload waits 1, 2, 4 … up to 30 minutes.
+- `DriveFile` maps a place in Drive ("Home Comfort POS/Reports/Daily/… .pdf", "folder:…") to Drive's
+  file id, so uploading the same report again replaces the file. It is bookkeeping, not a financial
+  record: it is emptied on disconnect and when an old backup is pruned from Drive.
+- `BackupJob` rows are never deleted (history); the backup FILES follow the retention rule
+  (30 daily + one per month for 7 years).

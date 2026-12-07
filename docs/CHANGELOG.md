@@ -67,6 +67,38 @@ Migration `owner_testing_fixes` (two columns, no new table). Tests:
   form is unchanged apart from the photo. No change to money or stock rules, the database or the
   API.
 
+## Phase 10 — backups and uploads to the Owner's Google Drive (2026-12-04)
+
+- **Owner decisions (2026-12-03)**: the Owner's own Google account, app "In production", scope
+  `drive.file` only, sign-in by "type a code at google.com/device"; backups locked with the
+  **Owner's backup password**.
+- **Backups** (`apps/api/src/backup`): one `.hcfbak` file = `pg_dump` of the database **+ the whole
+  `DATA_DIR`** (photos, logos, receipts), gzip, AES-256-GCM with a scrypt key from the backup
+  password (wrong password and damaged file are told apart; one changed byte is refused). Made at
+  **closing time** (Settings → Backup, default 21:00) and, if the main PC was off then, as soon as it
+  is on again (catch-up every 15 minutes); "Back up now". Kept: 30 daily + the first of each month
+  for 7 years, in the backup folder, the optional USB folder, and in Drive. Pure Node: nothing to
+  install on Windows except PostgreSQL's own `pg_dump`.
+- **Google Drive** (Settings → Google Drive): connect / status / Upload now / Disconnect. The refresh
+  token is sealed with the main PC's key (`SECRETS_DIR`), never shown, never in git or backups.
+  Uploads go through the outbox: offline they wait; failures back off 1 → 30 minutes; the same Drive
+  path is the same file (replaced, never copied). Only encrypted backups leave the shop.
+- **Report uploads**: every hour and at closing — Daily sales, Weekly sales, Monthly report,
+  Expenses & net profit (PDF + Excel, "Made … by the main PC"), plus the Re-stock list once a day.
+- **Alerts on the Owner dashboard**: no / missed / failed backup, no backup password, Drive not
+  connected or must reconnect, uploads waiting > 24 h, < 10 GB free disk, database stopped (a monitor
+  writes `DATABASE_STOPPED` with from/to), and "Last backup today …".
+- **Restore**: `scripts/windows/restore.ps1` (stops the service, asks the password hidden, restores
+  database + data folder, keeps the old data folder) and `docs/RESTORE.md`; Google set-up in
+  `docs/GOOGLE-DRIVE.md`. Automated restore test into a fresh database and folder (data, product
+  photo and logo byte for byte).
+- **Schema** (both copies + `database-rules.md`, migration `backup_drive`): new tables
+  `BackupSettings`, `DriveConnection`, `DriveFile` (74 tables); `BackupJob.fileName`, `encrypted`,
+  `startedById`; `OutboxEvent.nextAttemptAt` (upload back-off). Needed because the closing time,
+  the sealed Google token and backup key, and "replace, don't copy" must survive a restart.
+- New settings in `.env.example`: `BACKUP_DIR`, `SECRETS_DIR`, `PG_BIN_DIR`, `PG_DOCKER_CONTAINER`,
+  `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DRIVE_MODE`, `DRIVE_FOLDER`.
+
 ## Phase 09 — expenses, dashboards and reports (2026-12-03)
 
 - Expenses: add and void with a reason (no delete), manage categories, attach a receipt photo, and

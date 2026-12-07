@@ -30,6 +30,16 @@ export const E2E_PORTS = { api: 3100, web: 5174, databaseSwitch: 5499, control: 
 const API_DIR = fileURLToPath(new URL('../..', import.meta.url));
 const WEB_DIR = path.join(API_DIR, '..', 'web');
 const DATA_DIR = path.join(API_DIR, 'e2e-data');
+/** Phase 10: the browser tests' own backup folder, PC key, and "Google Drive" (a folder). */
+const BACKUP_DIR = path.join(API_DIR, 'e2e-backups', 'backups');
+const SECRETS_DIR = path.join(API_DIR, 'e2e-backups', 'secrets');
+export const E2E_DRIVE_DIR = path.join(API_DIR, 'e2e-backups', 'google-drive');
+const freshFolders = () => {
+  for (const dir of [BACKUP_DIR, E2E_DRIVE_DIR]) {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+  }
+};
 
 /** A TCP pass-through to PostgreSQL that can be switched off (refuse + cut) and on again. */
 function databaseSwitch(target: { host: string; port: number }) {
@@ -89,6 +99,7 @@ async function main() {
   await recreateDatabase(url, '_e2e');
   rmSync(DATA_DIR, { recursive: true, force: true });
   mkdirSync(DATA_DIR, { recursive: true });
+  freshFolders();
   const prisma = createPrismaClient(url);
   try {
     await seedBase(prisma, { counterStarts: { ...DEMO_COUNTER_STARTS } });
@@ -101,6 +112,7 @@ async function main() {
   const resetToSample = async () => {
     await dbSwitch.stop();
     try {
+      freshFolders();
       await resetPublicSchema(url, '_e2e');
       const db = createPrismaClient(url);
       try {
@@ -165,6 +177,10 @@ async function main() {
         API_PORT: String(E2E_PORTS.api),
         DATABASE_URL: viaSwitch.toString(),
         DATA_DIR,
+        BACKUP_DIR,
+        SECRETS_DIR,
+        DRIVE_MODE: 'folder',
+        DRIVE_FOLDER: E2E_DRIVE_DIR,
         LOG_LEVEL: 'warn',
       },
     }),

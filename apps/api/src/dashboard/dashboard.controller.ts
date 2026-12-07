@@ -8,6 +8,7 @@ import { addDays, monthOf, periodLabel, utcRange, weekOf } from '../reports/peri
 import { ReportsService } from '../reports/reports.service.js';
 import { invoiceOwing } from '../sales/customers.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
+import { BackupStatusService } from '../backup/backup-status.service.js';
 
 const STATUS: Record<string, string> = {
   ISSUED: 'Issued',
@@ -27,6 +28,7 @@ export class DashboardController {
     private readonly restock: RestockService,
     private readonly reports: ReportsService,
     private readonly tasks: TasksService,
+    private readonly backup: BackupStatusService,
   ) {}
 
   private async owed() {
@@ -125,36 +127,39 @@ export class DashboardController {
     const lastWeek = addDays(today, -7);
     const month = { ...monthOf(today), to: today };
     const week = weekOf(today);
-    const [day, before, owed, net, weekly, stock, restock, approvals, damaged] = await Promise.all([
-      this.reports.summaryOf({ from: today, to: today }, { profit: true }),
-      this.reports.summaryOf({ from: lastWeek, to: lastWeek }),
-      this.owed(),
-      this.reports.netProfitOf(month),
-      this.reports.sales(week, { userId: auth.userId, ownOnly: false, seeProfit: false }),
-      this.prisma.$queryRaw<{ value: string }[]>`
+    const [day, before, owed, net, weekly, stock, restock, approvals, damaged, backup] =
+      await Promise.all([
+        this.reports.summaryOf({ from: today, to: today }, { profit: true }),
+        this.reports.summaryOf({ from: lastWeek, to: lastWeek }),
+        this.owed(),
+        this.reports.netProfitOf(month),
+        this.reports.sales(week, { userId: auth.userId, ownOnly: false, seeProfit: false }),
+        this.prisma.$queryRaw<{ value: string }[]>`
           SELECT coalesce(sum(l."onHand" * s."avgCost"), 0)::numeric(14,2)::text AS value
           FROM "StockLevel" l JOIN "Sku" s ON s.id = l."skuId"`,
-      // The Re-stock card links to Inventory → Re-stock, which needs STOCK_MANAGE.
-      auth.permissions.has('STOCK_MANAGE') ? this.restock.list(auth) : null,
-      this.prisma.invoiceLine.findMany({
-        where: {
-          approvedById: { not: null },
-          invoice: { issuedAt: utcRange({ from: today, to: today }, tz) },
-        },
-        include: {
-          approvedBy: { select: { fullName: true } },
-          invoice: { select: { number: true } },
-        },
-        orderBy: { invoice: { number: 'asc' } },
-      }),
-      this.prisma.damagedItem.aggregate({
-        where: { decision: null, closedAt: null },
-        _sum: { quantity: true },
-      }),
-    ]);
+        // The Re-stock card links to Inventory → Re-stock, which needs STOCK_MANAGE.
+        auth.permissions.has('STOCK_MANAGE') ? this.restock.list(auth) : null,
+        this.prisma.invoiceLine.findMany({
+          where: {
+            approvedById: { not: null },
+            invoice: { issuedAt: utcRange({ from: today, to: today }, tz) },
+          },
+          include: {
+            approvedBy: { select: { fullName: true } },
+            invoice: { select: { number: true } },
+          },
+          orderBy: { invoice: { number: 'asc' } },
+        }),
+        this.prisma.damagedItem.aggregate({
+          where: { decision: null, closedAt: null },
+          _sum: { quantity: true },
+        }),
+        this.backup.status(),
+      ]);
     const t = day.totals;
     const gross = day.profit!;
     const attention: { level: 'ok' | 'warn' | 'danger'; text: string; link?: string }[] = [
+      ...backup.alerts,
       ...approvals.map((l) => ({
         level: 'warn' as const,
         text: `Discount approved by ${l.approvedBy!.fullName} on invoice #${l.invoice.number}${
