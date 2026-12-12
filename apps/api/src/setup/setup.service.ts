@@ -33,7 +33,9 @@ export class SetupService {
     const passwordHash = await hash(input.password);
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(9172, 1)`;
+      // pg_advisory_xact_lock returns "void", which Prisma's $queryRaw cannot read (even cast):
+      // call it in FROM so the query returns a plain number.
+      await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(9172, 1)`;
       if ((await tx.user.count()) > 0)
         throw new AppError(
           'SETUP_ALREADY_DONE',
