@@ -117,6 +117,13 @@ jobs:
         env:
           DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
 
+      # SRS §24 item 16: search < 1 s, invoice save < 2 s with 10,000 SKUs and 50,000 customers.
+      - name: Speed test (10,000 SKUs, 50,000 customers)
+        run: pnpm --filter @hcf/api exec vitest run test/performance.test.ts
+        env:
+          DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
+          HCF_PERFORMANCE: '1'
+
   # The real install on a clean Windows PC (CLAUDE.md: production is the client's Windows 11 PCs):
   # install.ps1 with the official PostgreSQL 16 installer, health.ps1, sign-in over HTTP, a backup,
   # upgrade.ps1 (backup first) and restore.ps1 into a fresh database. Windows PowerShell 5.1.
