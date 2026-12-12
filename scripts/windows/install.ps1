@@ -97,10 +97,11 @@ $pgTrace = Join-Path $env:TEMP 'hcf-postgresql-install.log'
 $pgInstallerExit = (Start-Process -FilePath $PostgreSQLInstaller -ArgumentList @('--mode', 'unattended',
   '--unattendedmodeui', 'none', "--superpassword=$superPassword", '--serverport=5432',
   '--prefix="C:\Program Files\PostgreSQL\16"', "--datadir=`"$PgDataDir`"",
-  '--debuglevel', '2', '--debugtrace', "`"$pgTrace`"") -Wait -PassThru).ExitCode
+  '--debuglevel', '2', '--debugtrace', "`"$pgTrace`"") -Wait -PassThru `
+  -RedirectStandardOutput "$pgTrace.out" -RedirectStandardError "$pgTrace.err").ExitCode
 if ($pgInstallerExit -ne 0) {
   # Show the end of the installer's logs (its trace and its own install-postgresql.log).
-  @(Get-Item $pgTrace -ErrorAction SilentlyContinue) +
+  @(Get-Item $pgTrace, "$pgTrace.out", "$pgTrace.err" -ErrorAction SilentlyContinue) +
     @(Get-ChildItem $env:TEMP -Filter '*postgres*.log' -ErrorAction SilentlyContinue) |
     Where-Object { $_ } | Sort-Object FullName -Unique | ForEach-Object {
       Write-Host "--- $($_.FullName)" -ForegroundColor Yellow

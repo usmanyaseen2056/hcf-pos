@@ -79,6 +79,14 @@ Step 'The runner before installing'
 Get-Service | Where-Object { $_.Name -like 'postgresql*' } | Format-Table Name, Status, StartType -AutoSize | Out-String | Write-Host
 Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Write-Host
 
+$pgFile = Get-Item $PgInstaller
+Write-Host "PostgreSQL installer: $($pgFile.Length) bytes"
+$sig = Get-AuthenticodeSignature $PgInstaller
+Write-Host "Signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+$v = Start-Process -FilePath $PgInstaller -ArgumentList '--version' -Wait -PassThru `
+  -RedirectStandardOutput "$env:TEMP\pgver.out" -RedirectStandardError "$env:TEMP\pgver.err"
+Write-Host "--version exit $($v.ExitCode):"; Get-Content "$env:TEMP\pgver.out", "$env:TEMP\pgver.err" -ErrorAction SilentlyContinue
+
 Step 'install.ps1 (unattended, real PostgreSQL 16)'
 Run-Script (Join-Path $Package 'scripts\windows\install.ps1') @(
   '-PackageDir', $Package, '-PostgreSQLInstaller', $PgInstaller,
