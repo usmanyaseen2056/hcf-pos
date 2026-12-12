@@ -174,8 +174,9 @@ if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
 }
 & $node.Source (Join-Path $PSScriptRoot 'register-service.mjs') $AppDir
 if ($LASTEXITCODE -ne 0) { throw 'Registering the HCF-POS service failed.' }
-$null = & sc.exe config $serviceName obj= $serviceAccount password= '' start= auto
-if ($LASTEXITCODE -ne 0) { throw 'Could not set the HCF-POS virtual service account.' }
+# A virtual service account has no password (and Windows PowerShell 5.1 drops an empty '' argument).
+$out = & sc.exe config $serviceName obj= $serviceAccount start= auto
+if ($LASTEXITCODE -ne 0) { throw "Could not set the HCF-POS virtual service account: $out" }
 $null = & sc.exe config $serviceName depend= $pgService.Name
 if ($LASTEXITCODE -ne 0) { throw 'Could not order the API service after PostgreSQL.' }
 $null = & sc.exe sidtype $serviceName unrestricted
