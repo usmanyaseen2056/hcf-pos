@@ -153,6 +153,8 @@ export function SuppliersPage() {
   );
 }
 
+type SupplierTab = 'ledger' | 'bills' | 'payments' | 'files';
+
 function SupplierLedger({
   id,
   row,
@@ -165,7 +167,12 @@ function SupplierLedger({
   onEdit: () => void;
 }) {
   const q = useLedger(id);
-  const [dialog, setDialog] = useState<'pay' | 'bill' | 'return' | null>(billFor ? 'bill' : null);
+  const files = useSupplierFiles(id);
+  const [dialog, setDialog] = useState<'pay' | 'bill' | 'return' | 'file' | null>(
+    billFor ? 'bill' : null,
+  );
+  const [tab, setTab] = useState<SupplierTab>('ledger');
+  const [newFileId, setNewFileId] = useState<string | null>(null);
   const refresh = useRefreshPurchasing();
   const [error, setError] = useState<string | null>(null);
   if (!q.data)
@@ -202,6 +209,14 @@ function SupplierLedger({
         <button type="button" className="btn btn--small" onClick={onEdit} disabled={!row}>
           Edit details
         </button>
+        <button
+          type="button"
+          className="btn btn--small"
+          data-testid="supplier-add-file"
+          onClick={() => setDialog('file')}
+        >
+          Add file
+        </button>
       </div>
       <div className="row">
         <button
@@ -237,60 +252,89 @@ function SupplierLedger({
           {error}
         </p>
       )}
-      <table className="table" aria-label="Ledger">
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>Document</th>
-            <th className="num">Bill</th>
-            <th className="num">Paid</th>
-            <th className="num">Balance</th>
-          </tr>
-        </thead>
-        <tbody>
-          {l.entries.length === 0 && (
-            <tr>
-              <td colSpan={5} className="muted">
-                No bills, payments or returns yet.
-              </td>
-            </tr>
-          )}
-          {l.entries.map((e) => (
-            <tr key={`${e.kind}-${e.id}`} className={e.void ? 'muted' : undefined}>
-              <td className="nowrap">{e.date}</td>
-              <td>{e.document}</td>
-              <td className="num">{e.bill ? formatMoney(e.bill) : ''}</td>
-              <td className="num">
-                {e.paid
-                  ? e.kind === 'RETURN'
-                    ? `−${formatMoney(e.paid)} credit`
-                    : formatMoney(e.paid)
-                  : ''}
-              </td>
-              <td className="num">{owes(e.balance)}</td>
-            </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr className="strong">
-            <td colSpan={4}>
-              {money(l.balance).isNegative() ? 'The supplier owes us (credit)' : 'We owe'}
-            </td>
-            <td className="num" data-testid="supplier-balance">
-              {formatMoney(money(l.balance).abs())}
-            </td>
-          </tr>
-        </tfoot>
-      </table>
-      {money(l.unusedCredit).greaterThan(0) && (
-        <p className="muted small" style={{ margin: 0 }}>
-          {formatMoney(l.unusedCredit)} supplier credit is not on a bill yet: it is used by the next
-          bill you enter.
-        </p>
-      )}
-      {l.bills.length > 0 && (
+      <p className="strong" style={{ margin: 0 }}>
+        {money(l.balance).isNegative() ? 'The supplier owes us (credit)' : 'We owe'}{' '}
+        <span data-testid="supplier-balance">{formatMoney(money(l.balance).abs())}</span>
+      </p>
+      <nav className="tabs" role="tablist" aria-label="Supplier sections">
+        {(
+          [
+            ['ledger', 'Ledger'],
+            ['bills', 'Bills'],
+            ['payments', 'Payments'],
+            ['files', `Files (${(files.data ?? []).filter((f) => f.isActive).length})`],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            className="tabs__tab tabs__button"
+            aria-selected={tab === value}
+            aria-current={tab === value ? 'page' : undefined}
+            onClick={() => setTab(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {tab === 'ledger' && (
         <>
-          <h3 className="card__title">Bills</h3>
+          <table className="table" aria-label="Ledger">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Document</th>
+                <th className="num">Bill</th>
+                <th className="num">Paid</th>
+                <th className="num">Balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {l.entries.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="muted">
+                    No bills, payments or returns yet.
+                  </td>
+                </tr>
+              )}
+              {l.entries.map((e) => (
+                <tr key={`${e.kind}-${e.id}`} className={e.void ? 'muted' : undefined}>
+                  <td className="nowrap">{e.date}</td>
+                  <td>{e.document}</td>
+                  <td className="num">{e.bill ? formatMoney(e.bill) : ''}</td>
+                  <td className="num">
+                    {e.paid
+                      ? e.kind === 'RETURN'
+                        ? `−${formatMoney(e.paid)} credit`
+                        : formatMoney(e.paid)
+                      : ''}
+                  </td>
+                  <td className="num">{owes(e.balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="strong">
+                <td colSpan={4}>
+                  {money(l.balance).isNegative() ? 'The supplier owes us (credit)' : 'We owe'}
+                </td>
+                <td className="num">{formatMoney(money(l.balance).abs())}</td>
+              </tr>
+            </tfoot>
+          </table>
+          {money(l.unusedCredit).greaterThan(0) && (
+            <p className="muted small" style={{ margin: 0 }}>
+              {formatMoney(l.unusedCredit)} supplier credit is not on a bill yet: it is used by the
+              next bill you enter.
+            </p>
+          )}
+        </>
+      )}
+      {tab === 'bills' &&
+        (l.bills.length === 0 ? (
+          <p className="muted">No bills yet.</p>
+        ) : (
           <table className="table" aria-label="Bills">
             <thead>
               <tr>
@@ -345,10 +389,27 @@ function SupplierLedger({
               ))}
             </tbody>
           </table>
-        </>
+        ))}
+      {tab === 'payments' && <SupplierPayments supplierId={l.supplier.id} />}
+      {tab === 'files' && (
+        <SupplierFiles
+          supplierId={l.supplier.id}
+          highlight={newFileId}
+          onAdd={() => setDialog('file')}
+        />
       )}
-      <SupplierPayments supplierId={l.supplier.id} />
-      <SupplierFiles supplierId={l.supplier.id} />
+      {dialog === 'file' && (
+        <AddFileDialog
+          supplierId={l.supplier.id}
+          supplierName={l.supplier.name}
+          onClose={() => setDialog(null)}
+          onSaved={(fileId) => {
+            setDialog(null);
+            setNewFileId(fileId);
+            setTab('files');
+          }}
+        />
+      )}
       {dialog === 'pay' && <PaymentDialog ledger={l} onClose={() => setDialog(null)} />}
       {dialog === 'bill' && (
         <BillDialog ledger={l} receiptId={billFor} onClose={() => setDialog(null)} />
@@ -429,38 +490,22 @@ const FILE_ACCEPT =
  * Files kept on the supplier (client request 6): their list of goods, price lists… Opened or
  * downloaded any time; deactivated, never deleted.
  */
-function SupplierFiles({ supplierId }: { supplierId: string }) {
+function SupplierFiles({
+  supplierId,
+  highlight,
+  onAdd,
+}: {
+  supplierId: string;
+  /** The file just added: shown first and marked "New" (client 2026-12-12). */
+  highlight: string | null;
+  onAdd: () => void;
+}) {
   const q = useSupplierFiles(supplierId);
   const { data: settings } = usePublicSettings();
   const timeZone = settings?.timeZone;
   const refresh = useRefreshPurchasing();
-  const input = useRef<HTMLInputElement>(null);
-  const [note, setNote] = useState('');
   const [showAll, setShowAll] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
-  const upload = async (file: File) => {
-    setError(null);
-    setSaved(null);
-    if (file.size > 20 * 1024 * 1024)
-      return setError('This file is too large. Please choose one under 20 MB.');
-    setBusy(true);
-    try {
-      const body = new FormData();
-      body.append('file', file);
-      if (note.trim()) body.append('note', note.trim());
-      await api(`/purchasing/suppliers/${supplierId}/files`, { method: 'POST', body });
-      setNote('');
-      setSaved(`${file.name} saved.`);
-      await refresh();
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-      if (input.current) input.current.value = '';
-    }
-  };
   const setActive = async (id: string, isActive: boolean) => {
     setError(null);
     try {
@@ -479,55 +524,22 @@ function SupplierFiles({ supplierId }: { supplierId: string }) {
         <h3 className="card__title" style={{ margin: 0 }}>
           Files
         </h3>
-        {hidden > 0 && (
-          <label className="checkbox small">
-            <input
-              type="checkbox"
-              checked={showAll}
-              onChange={(e) => setShowAll(e.target.checked)}
-            />
-            Show deactivated ({hidden})
-          </label>
-        )}
+        <div className="row">
+          {hidden > 0 && (
+            <label className="checkbox small">
+              <input
+                type="checkbox"
+                checked={showAll}
+                onChange={(e) => setShowAll(e.target.checked)}
+              />
+              Show deactivated ({hidden})
+            </label>
+          )}
+          <button type="button" className="btn btn--primary btn--small" onClick={onAdd}>
+            Add file
+          </button>
+        </div>
       </div>
-      <div className="row">
-        <input
-          className="input"
-          style={{ flex: 1 }}
-          aria-label="Note for the file (optional)"
-          placeholder="Note (optional), e.g. Price list 2027"
-          maxLength={300}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <input
-          ref={input}
-          type="file"
-          accept={FILE_ACCEPT}
-          aria-label="Choose a file to add"
-          hidden
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void upload(f);
-          }}
-        />
-        <button
-          type="button"
-          className="btn btn--primary"
-          disabled={busy}
-          onClick={() => input.current?.click()}
-        >
-          {busy ? 'Saving…' : 'Add file'}
-        </button>
-      </div>
-      <p className="muted small" style={{ margin: 0 }}>
-        PDF, Word, Excel or a JPG/PNG picture, up to 20 MB. Kept on the main PC and in every backup.
-      </p>
-      {saved && (
-        <p className="alert alert--ok small" role="status">
-          {saved}
-        </p>
-      )}
       {error && (
         <p className="alert alert--danger" role="alert">
           {error}
@@ -551,7 +563,15 @@ function SupplierFiles({ supplierId }: { supplierId: string }) {
           </thead>
           <tbody>
             {rows.map((f) => (
-              <tr key={f.id} className={f.isActive ? undefined : 'muted'}>
+              <tr
+                key={f.id}
+                className={
+                  [f.isActive ? '' : 'muted', f.id === highlight ? 'row--new' : '']
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                }
+                data-testid={f.id === highlight ? 'supplier-file-new' : undefined}
+              >
                 <td>
                   <a
                     href={`/api/purchasing/supplier-files/${f.id}`}
@@ -560,6 +580,7 @@ function SupplierFiles({ supplierId }: { supplierId: string }) {
                   >
                     {f.fileName}
                   </a>
+                  {f.id === highlight && <span className="pill pill--ok">New</span>}
                   <span className="cell-sub">
                     {[
                       f.note,
@@ -598,6 +619,94 @@ function SupplierFiles({ supplierId }: { supplierId: string }) {
         </table>
       )}
     </section>
+  );
+}
+
+/** "Add file" on the supplier (header or Files tab): a note, then choose the file — it uploads. */
+function AddFileDialog({
+  supplierId,
+  supplierName,
+  onClose,
+  onSaved,
+}: {
+  supplierId: string;
+  supplierName: string;
+  onClose: () => void;
+  onSaved: (fileId: string) => void;
+}) {
+  const refresh = useRefreshPurchasing();
+  const input = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const upload = async (file: File) => {
+    setError(null);
+    if (file.size > 20 * 1024 * 1024)
+      return setError('This file is too large. Please choose one under 20 MB.');
+    setBusy(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      if (note.trim()) body.append('note', note.trim());
+      const r = await api<{ id: string }>(`/purchasing/suppliers/${supplierId}/files`, {
+        method: 'POST',
+        body,
+      });
+      await refresh();
+      onSaved(r.id);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = '';
+    }
+  };
+  return (
+    <Dialog title={`Add file · ${supplierName}`} onClose={onClose}>
+      <div className="field">
+        <label htmlFor="supplier-file-note">Note (optional)</label>
+        <input
+          id="supplier-file-note"
+          className="input"
+          placeholder="e.g. Price list 2027"
+          maxLength={300}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </div>
+      <input
+        ref={input}
+        type="file"
+        accept={FILE_ACCEPT}
+        aria-label="Choose a file to add"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void upload(f);
+        }}
+      />
+      <p className="muted small" style={{ margin: 0 }}>
+        PDF, Word, Excel or a JPG/PNG picture, up to 20 MB. Kept on the main PC and in every backup.
+      </p>
+      {error && (
+        <p className="alert alert--danger" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="dialog__actions">
+        <button type="button" className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={busy}
+          onClick={() => input.current?.click()}
+        >
+          {busy ? 'Saving…' : 'Choose file…'}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 

@@ -96,7 +96,9 @@ test('08 checklist 1–12: PO, goods in, bill, half paid, damaged returned, Re-s
   await expect(id(page, 'return-done')).toContainText('$798.00');
   await id(page, 'return-close').click();
   await expect(id(page, 'supplier-balance')).toHaveText('$798.00');
+  await page.getByRole('tab', { name: 'Bills' }).click();
   await expect(id(page, 'bill-status-PI-2287')).toHaveText('Partly paid');
+  await page.getByRole('tab', { name: 'Ledger' }).click();
 
   // 9. The Charcoal line has left Damaged stock; the Warehouse still has 4 good ones.
   await page.goto('/inventory/damaged');

@@ -150,20 +150,34 @@ test('5 + 6 + 7. supplier: company first, payments with total, files added and d
   await expect(page.getByRole('table', { name: 'Suppliers' })).toContainText('Raj Patel');
   await expect(page.getByTestId('supplier-contact')).toContainText('Raj Patel');
 
-  // 5. Payments card (none yet) with the total paid.
+  // Tabs: Ledger | Bills | Payments | Files (n) (client 2026-12-12).
+  const tabs = page.getByRole('tablist', { name: 'Supplier sections' });
+  await expect(tabs.getByRole('tab')).toHaveText(['Ledger', 'Bills', 'Payments', 'Files (0)']);
+
+  // 5. Payments tab (none yet) with the total paid.
+  await tabs.getByRole('tab', { name: 'Payments' }).click();
   const payments = page.getByRole('region', { name: 'Payments' });
   await expect(payments).toContainText('No payments to this supplier yet.');
   await expect(page.getByTestId('supplier-total-paid')).toHaveText('Total paid $0.00');
 
-  // 6. Add a file (the supplier's list of goods), open it, deactivate it, show it again.
-  const files = page.getByRole('region', { name: 'Files' });
-  await files.getByLabel('Note for the file (optional)').fill('List of goods 2027');
-  await files.getByLabel('Choose a file to add').setInputFiles({
+  // 6. "Add file" in the supplier header (next to Edit details): note, choose the file → it
+  //    uploads, the Files tab opens and the new file is highlighted.
+  await page.getByTestId('supplier-add-file').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Note (optional)').fill('List of goods 2027');
+  await dialog.getByLabel('Choose a file to add').setInputFiles({
     name: 'Westwood goods.pdf',
     mimeType: 'application/pdf',
     buffer: Buffer.from('%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n'),
   });
-  await expect(files.getByText('Westwood goods.pdf saved.')).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await expect(tabs.getByRole('tab', { name: 'Files (1)' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const files = page.getByRole('region', { name: 'Files' });
+  await expect(page.getByTestId('supplier-file-new')).toContainText('Westwood goods.pdf');
+  await expect(page.getByTestId('supplier-file-new')).toContainText('New');
   const table = files.getByRole('table', { name: 'Supplier files' });
   await expect(table).toContainText('Westwood goods.pdf');
   await expect(table).toContainText('List of goods 2027');

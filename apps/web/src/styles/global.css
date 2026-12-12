@@ -1523,3 +1523,16 @@ span.period {
     -webkit-print-color-adjust: exact;
   }
 }
+
+/* Supplier tabs are buttons (same look as the Settings tabs); a just-added file is highlighted. */
+.tabs__button {
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+.row--new td {
+  background: var(--accent-soft);
+}
