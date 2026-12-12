@@ -25,3 +25,29 @@
   min-width: 84px;
   text-align: right;
 }
+
+/* Pieces of a set line in the cart (client request 3). */
+.cart-pieces {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.cart-pieces li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cart-pieces li[data-removed] .cart-pieces__name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.cart-pieces__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

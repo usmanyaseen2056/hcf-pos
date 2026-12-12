@@ -17,17 +17,26 @@ export function Dialog({
 }) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
+  // The newest onClose, without re-running the open-time effect below. Parents pass
+  // `onClose={() => …}`, a new function on every render: when the effect depended on it, every
+  // re-render of the page behind (data refresh, window size) moved the focus back to the first field
+  // while the user was typing in another one (owner bug, 2026-12-09).
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  // Once, when the dialog opens: focus the first field and listen for Escape.
   useEffect(() => {
     const first = box.current?.querySelector<HTMLElement>(
       'input:not([type=hidden]):not([disabled]), select, textarea, button:not(.dialog__close)',
     );
     first?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') close.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div

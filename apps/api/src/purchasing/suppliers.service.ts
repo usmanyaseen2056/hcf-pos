@@ -488,6 +488,32 @@ export class SuppliersService {
     });
   }
 
+  /** One supplier's payments, newest first, and the total paid to them (every payment, no limit). */
+  async supplierPayments(supplierId: string) {
+    const supplier = await this.prisma.supplier.findUnique({ where: { id: supplierId } });
+    if (!supplier) throw notFound('Supplier');
+    const rows = await this.prisma.supplierPayment.findMany({
+      where: { supplierId },
+      include: {
+        allocations: { include: { bill: true } },
+        createdBy: { select: { fullName: true } },
+      },
+      orderBy: [{ paidAt: 'desc' }, { id: 'desc' }],
+    });
+    return {
+      payments: rows.map((p) => ({
+        id: p.id,
+        date: day(p.paidAt),
+        method: METHOD_LABEL[p.method],
+        reference: p.reference,
+        amount: s2(p.amount),
+        bills: p.allocations.map((a) => a.bill.supplierBillNo),
+        by: p.createdBy.fullName,
+      })),
+      totalPaid: sum(rows.map((p) => p.amount.toString())).toFixed(2),
+    };
+  }
+
   async payments(supplierId?: string) {
     const rows = await this.prisma.supplierPayment.findMany({
       where: supplierId ? { supplierId } : {},

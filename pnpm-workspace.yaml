@@ -6,3 +6,8 @@ allowBuilds:
   '@swc/core': true
   esbuild: true
   prisma: true
+overrides:
+  'exceljs>unzipper': ^0.12.4
+  'exceljs>uuid': ^11.1.1
+  'glob@7.2.3': 14.0.6
+  'minimatch@11.0.9': 11.0.10

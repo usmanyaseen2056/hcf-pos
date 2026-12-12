@@ -9,6 +9,7 @@ import { useLocations } from '../inventory/api';
 import { LoadState } from '../settings/common';
 import { SALE_LISTS, openPdf, useDeliveryPeople, type DeliveryRow } from './api';
 import { amountText, moneyProblem } from '../numbers';
+import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 
 /** "Today" in the shop's time zone, as YYYY-MM-DD. */
 function shopToday(timeZone: string | undefined) {
@@ -127,11 +128,7 @@ export function DeliveriesPage() {
                 style={{ minWidth: 150 }}
               >
                 <option value="">Not assigned</option>
-                {people.data?.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.kind === 'IN_HOUSE' ? 'In-house' : 'Third-party'})
-                  </option>
-                ))}
+                <DeliveryPeopleOptions people={people.data ?? []} />
               </select>
             )}
           </td>
@@ -427,11 +424,7 @@ function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: bool
                 }}
               >
                 <option value="">Choose…</option>
-                {people.data?.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.kind === 'IN_HOUSE' ? 'in-house driver' : 'delivery company'})
-                  </option>
-                ))}
+                <DeliveryPeopleOptions people={people.data ?? []} />
               </select>
             </div>
             <div className="field">

@@ -4,18 +4,19 @@ import type { CatalogTile } from './api';
 import { duplicateQuery } from './CustomerDialog';
 import { SetDialog, setChoice, SOLD_COMPLETE, type Taken } from './SetDialog';
 
-/** Test Bistro Set (Walnut): Chair 129.00 × 4 + Small Table 349.00 × 1, set price 799.00. */
+/**
+ * Test Bistro Set (Walnut): Test Bistro Chair 129.00 × 4 + Small Table 349.00 × 1, set discount
+ * 66.00 → 799.00 (calculations 18.8).
+ */
 const bistro = (
   rule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES' = 'KEEP_SET_DISCOUNT',
   allowPieceRemoval = true,
 ): Extract<CatalogTile, { kind: 'SET' }> => ({
   kind: 'SET',
-  key: 's|v',
-  setSizeId: 'size-1',
+  key: 'v-walnut',
   variantId: 'v-walnut',
   productId: 'p-1',
   name: 'Test Bistro Set',
-  sizeName: 'Full set',
   variant: 'Walnut',
   category: 'Dining',
   hasPhoto: false,
@@ -23,26 +24,29 @@ const bistro = (
   available: 1,
   allowPieceRemoval,
   pieceRemovalRule: rule,
+  setDiscount: '66.00',
   pieces: [
     {
-      pieceId: 'chair',
+      setItemId: 'chair',
       name: 'Chair',
+      variant: 'Walnut',
       quantity: 4,
+      priceInSet: '129.00',
       price: '129.00',
       skuId: 'sku-c',
       code: 'TST-CHR-WLN',
       available: 4,
-      sellSeparately: true,
     },
     {
-      pieceId: 'table',
+      setItemId: 'table',
       name: 'Small Table',
+      variant: 'Walnut',
       quantity: 1,
+      priceInSet: '349.00',
       price: '349.00',
       skuId: 'sku-t',
-      code: 'TST-SML-WLN',
+      code: 'TST-TBL-WLN',
       available: 1,
-      sellSeparately: true,
     },
   ],
 });
@@ -66,20 +70,47 @@ describe('set dialog: take fewer of a piece (3 of 4 chairs)', () => {
     expect(price).toBe('357.47');
     expect(line).toMatchObject({
       kind: 'SET',
-      removedPieceIds: ['table'],
-      pieceQuantities: [{ pieceId: 'chair', quantity: 3 }],
+      removedSetItemIds: ['table'],
+      setItemQuantities: [{ setItemId: 'chair', quantity: 3 }],
       quantity: 1,
     });
   });
 
-  it("c) each piece's own price: 3 of 4 chairs → 387.00 (5.7)", () => {
+  it('c) the default rule: 3 of 4 chairs → 387.00 (5.7); the dialog says the set discount is lost', () => {
     expect(setChoice(bistro('INDIVIDUAL_PRICES'), { chair: 3, table: 0 }).price).toBe('387.00');
+    const html = render(bistro('INDIVIDUAL_PRICES'), { chair: 3, table: 0 });
+    expect(html).toContain(
+      'Pieces left out: the set discount ($66.00) no longer applies; each piece keeps its own discount.',
+    );
+    expect(render(bistro('INDIVIDUAL_PRICES'))).not.toContain('set-discount-lost');
+  });
+
+  it('18.3: a piece discount is kept when pieces are left out (bed + 3 of 4 chairs → 1,501.30)', () => {
+    const tile = {
+      ...bistro('INDIVIDUAL_PRICES'),
+      price: '1600.00',
+      setDiscount: '35.40',
+      pieces: [
+        {
+          ...bistro().pieces[1]!,
+          setItemId: 'bed',
+          name: 'Bed',
+          priceInSet: '1099.00',
+          price: '1099.00',
+        },
+        { ...bistro().pieces[0]!, priceInSet: '134.10', price: '149.00', available: 10 },
+      ],
+    };
+    expect(setChoice(tile, { chair: 3 }).price).toBe('1501.30');
+    expect(setChoice(tile, {}).price).toBe('1600.00');
+    // The chair row shows its price in the set and its normal price.
+    expect(render(tile)).toContain('$134.10 each in the set (normal $149.00)');
   });
 
   it('the full set: 799.00, nothing removed or lowered; nothing taken: no price', () => {
     const full = setChoice(bistro(), {});
     expect(full.price).toBe('799.00');
-    expect(full.line).toMatchObject({ removedPieceIds: [], pieceQuantities: [] });
+    expect(full.line).toMatchObject({ removedSetItemIds: [], setItemQuantities: [] });
     expect(setChoice(bistro(), { chair: 0, table: 0 }).price).toBeNull();
   });
 
@@ -111,7 +142,7 @@ describe('set dialog: take fewer of a piece (3 of 4 chairs)', () => {
     const html = render(bistro('KEEP_SET_DISCOUNT', false), {}, false);
     expect(html).toContain(SOLD_COMPLETE);
     expect(SOLD_COMPLETE).toBe(
-      'This set is sold complete. To sell some pieces, use the single pieces (search the piece name).',
+      'This set is sold complete only. To sell some pieces, add them as items (search the item name).',
     );
     expect(html).not.toContain('Fewer Chair');
   });

@@ -12,7 +12,7 @@ import type { Tx } from '../db/transaction.js';
 
 /** Permission codes enforced by the API (SRS 2.2). */
 export const PERMISSIONS = {
-  SALE_CREATE: 'Sell, make estimates and quotations, take payments',
+  SALE_CREATE: 'Sell, make estimates, take payments',
   CUSTOMER_MANAGE: 'Add and edit customers',
   SET_PIECE_REMOVE: 'Remove a piece from a set at the POS (within the profit floor)',
   DISCOUNT_WITHIN_LIMIT: "Give discounts within the person's own limit",

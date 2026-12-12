@@ -28,6 +28,8 @@ interface OwnerSummary {
   stockValueAtCost: string;
   /** Only with STOCK_MANAGE (the card links to Inventory → Re-stock). */
   restockNeeded?: number;
+  /** Finance sales the shop still collects from the finance company (client 2026-12-11). */
+  financeToCollect?: { total: string; count: number };
 }
 
 const DOT = { ok: 'pill--ok', warn: 'pill--warn', danger: 'pill--danger' } as const;
@@ -80,6 +82,22 @@ export function OwnerDashboardPage() {
             {d ? formatMoney(d.netProfitMonth) : '…'}
           </p>
           <p className="muted small">After expenses · {d?.monthLabel}</p>
+        </section>
+        <section className="card stat">
+          <p className="muted stat__label">Finance to collect</p>
+          <p className="stat__value" data-testid="owner-finance">
+            {d ? formatMoney(d.financeToCollect?.total ?? '0') : '…'}
+          </p>
+          <p className="muted small">
+            {d?.financeToCollect ? (
+              <Link to="/sales/finance">
+                {d.financeToCollect.count} {d.financeToCollect.count === 1 ? 'sale' : 'sales'} to
+                collect
+              </Link>
+            ) : (
+              ''
+            )}
+          </p>
         </section>
       </div>
       <div className="two-col">

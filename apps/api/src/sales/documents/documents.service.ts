@@ -1,10 +1,11 @@
 /** Loads a document's data, fills its template and renders the PDF (US Letter or 80 mm). */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, purchaseTotals, round2, taxRateOn } from '@hcf/core';
+import { formatMoney, money, purchaseTotals, round2, taxRateOn } from '@hcf/core';
 import { AppError } from '../../common/app-error.js';
 import { DEFAULT_TIME_ZONE, localParts, shopDate } from '../../common/shop-time.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SettingsService } from '../../settings/settings.service.js';
+import { quoteLabel, quoteName } from '../doc-labels.js';
 import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
 import { PdfService } from './pdf.service.js';
 import {
@@ -108,13 +109,16 @@ export class DocumentsService {
             deliveryWhen: delivery?.scheduledDate
               ? `${delivery.scheduledDate.toISOString().slice(0, 10)}${delivery.windowStart ? `, ${delivery.windowStart}–${delivery.windowEnd ?? ''}` : ''}`
               : null,
+            deliveredBy: deliveredBy(delivery?.deliveryPerson),
             lines: i.lines.map((l) => this.docLine(l)),
             deliveryCharge: i.deliveryCharge.toFixed(2),
             payments: i.allocations
               .sort((a, c) => a.payment.number - c.payment.number)
-              .map(
-                (a) =>
-                  `${this.date(a.payment.receivedAt, tz)} · ${methodLabel(a.payment.method)}${a.payment.reference ? ` · Ref ${a.payment.reference}` : ''} · R-${a.payment.number} · $${a.amount.toFixed(2)}`,
+              .map((a) =>
+                a.payment.method === 'FINANCE'
+                  ? // Client 2026-12-11: "Paid by Finance (Company) $2,000.00 · Ref …".
+                    `${this.date(a.payment.receivedAt, tz)} · Paid by ${paidByLabel(a.payment)} ${formatMoney(a.amount.toFixed(2))}${a.payment.reference ? ` · Ref ${a.payment.reference}` : ''} · R-${a.payment.number}`
+                  : `${this.date(a.payment.receivedAt, tz)} · ${methodLabel(a.payment.method)}${a.payment.reference ? ` · Ref ${a.payment.reference}` : ''} · R-${a.payment.number} · $${a.amount.toFixed(2)}`,
               ),
             subtotal: i.subtotal.toFixed(2),
             taxRatePct: pct(i.taxRatePct),
@@ -173,9 +177,25 @@ export class DocumentsService {
       case 'receipt': {
         const p = await this.prisma.payment.findUnique({
           where: { id },
-          include: { customer: true, receivedBy: { select: { fullName: true } } },
+          include: {
+            customer: true,
+            receivedBy: { select: { fullName: true } },
+            financeCompany: true,
+          },
         });
         if (!p) throw notFound('Payment');
+        // A split payment (client 2026-12-11): one receipt, the first R-number, every method.
+        const parts = p.splitId
+          ? await this.prisma.payment.findMany({
+              where: { splitId: p.splitId },
+              include: { financeCompany: true },
+              orderBy: { number: 'asc' },
+            })
+          : [p];
+        const first = parts[0]!;
+        const partIds = new Set(parts.map((x) => x.id));
+        const cashPart = parts.find((x) => x.method === 'CASH');
+        const partsTotal = round2(parts.reduce((t, x) => t.plus(x.amount.toString()), money('0')));
         const invoice = p.forInvoiceId
           ? await this.prisma.invoice.findUnique({
               where: { id: p.forInvoiceId },
@@ -185,17 +205,21 @@ export class DocumentsService {
         const before = invoice
           ? round2(
               invoice.allocations
-                .filter((a) => a.payment.number < p.number)
+                .filter((a) => a.payment.number < first.number && !partIds.has(a.paymentId))
                 .reduce((t, a) => t.plus(a.amount.toString()), money('0')),
             )
           : round2('0');
-        const thisApplied = invoice?.allocations.find((a) => a.paymentId === p.id);
+        const thisApplied = round2(
+          (invoice?.allocations ?? [])
+            .filter((a) => partIds.has(a.paymentId))
+            .reduce((t, a) => t.plus(a.amount.toString()), money('0')),
+        );
         const after = invoice
           ? round2(
               money(invoice.total.toString())
                 .minus(invoice.amountCredited.toString())
                 .minus(before)
-                .minus(thisApplied?.amount.toString() ?? '0'),
+                .minus(thisApplied),
             )
           : round2('0');
         const next = invoice?.deliveries
@@ -203,22 +227,26 @@ export class DocumentsService {
           .sort((a, c) => a.scheduledDate!.getTime() - c.scheduledDate!.getTime())[0];
         return {
           paper: 'Letter',
-          fileName: `receipt-R-${p.number}.pdf`,
-          title: `Receipt R-${p.number}`,
+          fileName: `receipt-R-${first.number}.pdf`,
+          title: `Receipt R-${first.number}`,
           html: receiptHtml(b, {
-            receipt: `R-${p.number}`,
-            dateTime: this.dateTime(p.receivedAt, tz),
-            date: this.date(p.receivedAt, tz),
+            receipt: `R-${first.number}`,
+            dateTime: this.dateTime(first.receivedAt, tz),
+            date: this.date(first.receivedAt, tz),
             receivedBy: p.receivedBy.fullName,
             customer: { name: customerName(p.customer), phone: p.customer.phone },
             invoiceNumber: invoice?.number ?? null,
-            method: methodLabel(p.method),
-            reference: p.reference,
-            amount: p.amount.toFixed(2),
+            rows: parts.map((x) => ({
+              receipt: `R-${x.number}`,
+              method: paidByLabel(x),
+              reference: x.reference,
+              amount: x.amount.toFixed(2),
+            })),
+            amount: partsTotal.toFixed(2),
             pending: p.status === 'PENDING_VERIFICATION',
-            cashRounding: p.cashRounding.toFixed(2),
-            tendered: p.tendered?.toFixed(2) ?? null,
-            change: p.changeGiven?.toFixed(2) ?? null,
+            cashRounding: (cashPart?.cashRounding ?? money('0')).toFixed(2),
+            tendered: cashPart?.tendered?.toFixed(2) ?? null,
+            change: cashPart?.changeGiven?.toFixed(2) ?? null,
             invoiceTotal: invoice?.total.toFixed(2) ?? '0.00',
             paidBefore: before.toFixed(2),
             balanceAfter: (after.isNegative() ? round2('0') : after).toFixed(2),
@@ -284,13 +312,14 @@ export class DocumentsService {
             createdBy: { select: { fullName: true } },
           },
         });
-        if (!q) throw notFound('Quotation');
+        if (!q) throw notFound('Estimate');
         const address = q.customer.addresses.find((a) => a.isDefault) ?? q.customer.addresses[0];
         return {
           paper: 'Letter',
-          fileName: `quotation-Q-${q.number}.pdf`,
-          title: `Quotation Q-${q.number}`,
+          fileName: `${quoteName(q).toLowerCase()}-${quoteLabel(q)}.pdf`,
+          title: `${quoteName(q)} ${quoteLabel(q)}`,
           html: quotationHtml(b, {
+            kind: q.kind,
             number: q.number,
             date: this.date(q.issuedAt, tz),
             validUntil: q.validUntil.toISOString().slice(0, 10),
@@ -510,7 +539,7 @@ export class DocumentsService {
               quantity: i.quantity,
             })),
             balance: invoiceOwing(d.invoice).toFixed(2),
-            deliveredBy: d.deliveryPerson?.name ?? null,
+            deliveredBy: deliveredBy(d.deliveryPerson),
           }),
         };
       }
@@ -536,8 +565,8 @@ export class DocumentsService {
             },
           },
         },
-        allocations: { include: { payment: true } },
-        deliveries: true,
+        allocations: { include: { payment: { include: { financeCompany: true } } } },
+        deliveries: { include: { deliveryPerson: true } },
       },
     });
     if (!i) throw notFound('Invoice');
@@ -579,4 +608,18 @@ function sizeOf(sku: {
   return !sku.product.category.usesDimensions && sku.piece.dimensions
     ? `Size ${sku.piece.dimensions}`
     : null;
+}
+
+/** "Swift Movers Ltd. · (403) 555-0101" — who delivers, printed on the invoice and delivery note. */
+export function deliveredBy(
+  person: { name: string; phone: string | null } | null | undefined,
+): string | null {
+  return person ? [person.name, person.phone].filter(Boolean).join(' · ') : null;
+}
+
+/** "Finance (Acme Financial)" for a finance payment, else the method's name. */
+function paidByLabel(p: { method: string; financeCompany?: { name: string } | null }) {
+  return p.method === 'FINANCE' && p.financeCompany
+    ? `Finance (${p.financeCompany.name})`
+    : methodLabel(p.method);
 }

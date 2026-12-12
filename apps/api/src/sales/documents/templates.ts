@@ -57,6 +57,7 @@ const STYLE = `
   .bal td { font-weight: bold; font-size: 13px; color: #8a6d2b; }
   .foot { margin-top: 22px; color: #444; font-size: 10.5px; border-top: 1px solid #ddd; padding-top: 8px; }
   .sign { display: flex; gap: 24px; margin-top: 28px; }
+  .guarantee { margin: 10px 0 0; padding: 8px 12px; border: 1px solid #b8913a; font-size: 12px; letter-spacing: 0.02em; }
   .sign div { flex: 1; border-top: 1px solid #141414; padding-top: 4px; font-size: 10px; color: #555; }
   .box { width: 14px; height: 14px; border: 1px solid #141414; display: inline-block; }
 `;
@@ -128,6 +129,8 @@ export interface InvoiceDoc {
   customer: { name: string; address: string | null; phone: string | null; email: string | null };
   deliverTo: string | null;
   deliveryWhen: string | null;
+  /** The delivery company or driver with phone (client request 8), when one is chosen. */
+  deliveredBy?: string | null;
   lines: DocLine[];
   deliveryCharge: string;
   payments: string[];
@@ -165,7 +168,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
         ${d.customer.address ? `<p>${esc(d.customer.address)}</p>` : ''}
         <p>${esc([d.customer.phone, d.customer.email].filter(Boolean).join(' · '))}</p></div>
       <div><p class="label">DELIVER TO</p><p>${esc(d.deliverTo ?? 'Customer pickup')}</p>
-        ${d.deliveryWhen ? `<p>Delivery: ${esc(d.deliveryWhen)}</p>` : ''}</div>
+        ${d.deliveryWhen ? `<p>Delivery: ${esc(d.deliveryWhen)}</p>` : ''}${d.deliveredBy ? `<p>Delivered by: ${esc(d.deliveredBy)}</p>` : ''}</div>
     </div>
     ${linesTable(lines)}
     <div style="display:flex;gap:24px;align-items:flex-start">
@@ -196,8 +199,9 @@ export interface ReceiptDoc {
   receivedBy: string;
   customer: { name: string; phone: string | null };
   invoiceNumber: number | null;
-  method: string;
-  reference: string | null;
+  /** One row per method: a split payment lists every one (client 2026-12-11). */
+  rows: { receipt: string; method: string; reference: string | null; amount: string }[];
+  /** Total of this receipt. */
   amount: string;
   pending: boolean;
   cashRounding: string;
@@ -223,7 +227,12 @@ export function receiptHtml(b: Business, r: ReceiptDoc): string {
       <div><p class="label">FOR</p><p>${r.invoiceNumber ? `Invoice #${r.invoiceNumber}` : '—'}</p></div>
     </div>
     <table><thead><tr><th>Date</th><th>Method</th><th>Reference</th><th class="num">Amount</th></tr></thead>
-      <tbody><tr><td>${esc(r.date)}</td><td>${esc(r.method)}</td><td>${esc(r.reference ?? '—')}</td><td class="num">${$(r.amount)}</td></tr></tbody></table>
+      <tbody>${r.rows
+        .map(
+          (x) =>
+            `<tr><td>${esc(r.date)}</td><td>${esc(x.method)}${r.rows.length > 1 ? ` (${esc(x.receipt)})` : ''}</td><td>${esc(x.reference ?? '—')}</td><td class="num">${$(x.amount)}</td></tr>`,
+        )
+        .join('')}</tbody></table>
     ${totalsTable([
       ['Invoice total', $(r.invoiceTotal)],
       ['Paid before', $(r.paidBefore)],
@@ -333,6 +342,8 @@ export function estimateHtml(b: Business, e: EstimateDoc): string {
 // ── Quotation ────────────────────────────────────────────────────────────────
 
 export interface QuotationDoc {
+  /** ESTIMATE (client 2026-12-11, E-…) or an older QUOTATION (Q-…). */
+  kind: 'ESTIMATE' | 'QUOTATION';
   number: number;
   date: string;
   validUntil: string;
@@ -357,6 +368,7 @@ export function quotationHtml(b: Business, q: QuotationDoc): string {
       discount: null,
       amount: q.deliveryCharge,
     });
+  if (q.kind === 'ESTIMATE') return estimateDocHtml(b, q, lines);
   return page(
     `Quotation Q-${q.number}`,
     `${header(b, 'QUOTATION', [
@@ -377,6 +389,37 @@ export function quotationHtml(b: Business, q: QuotationDoc): string {
     ])}
     <div class="sign"><div>Customer acceptance — signature</div><div>Date</div></div>
     <div class="foot"><p>Quotation = fixed price until the valid-until date. Not an invoice.</p></div>`,
+  );
+}
+
+/**
+ * The Estimate (client 2026-12-11): fixed price until a date, customer signature line.
+ * "ESTIMATE — price guaranteed until [date]".
+ */
+function estimateDocHtml(b: Business, q: QuotationDoc, lines: DocLine[]): string {
+  const label = `E-${q.number}`;
+  return page(
+    `Estimate ${label}`,
+    `${header(b, 'ESTIMATE', [
+      `<p>No.</p><p class="no">${label}</p>`,
+      `<p>Date: ${esc(q.date)}</p>`,
+      `<p>Valid until: ${esc(q.validUntil)}</p>`,
+      `<p>Prepared by: ${esc(q.preparedBy)}</p>`,
+    ])}
+    <p class="guarantee"><strong>ESTIMATE — price guaranteed until ${esc(q.validUntil)}</strong></p>
+    <div class="parties">
+      <div><p class="label">PREPARED FOR</p><p><strong>${esc(q.customer.name)}</strong></p><p>${esc(q.customer.phone ?? '')}</p><p>${esc(q.customer.address ?? '')}</p></div>
+      <div><p class="label">NOTES</p><p>The prices below are fixed until ${esc(q.validUntil)}.</p><p>Stock is not reserved until the order is confirmed.</p></div>
+    </div>
+    ${linesTable(lines)}
+    ${totalsTable([
+      ['Subtotal', n(q.subtotal)],
+      [`GST ${q.taxRatePct}%`, n(q.taxTotal)],
+      ['Estimate total (CAD)', $(q.total), 'grand'],
+    ])}
+    <p style="margin-top:16px">I accept this estimate at the prices above.</p>
+    <div class="sign"><div>Customer signature</div><div>Print name</div><div>Date</div></div>
+    <div class="foot"><p>Estimate ${label} — fixed price until ${esc(q.validUntil)}. Not an invoice.</p></div>`,
   );
 }
 

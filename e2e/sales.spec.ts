@@ -74,8 +74,9 @@ test('05-1/2. Milano + Oslo 10% + $79 delivery → 1,776.71; $500 by card → ba
   await tile(page, 'Milano Sofa 3-Seater Grey').click();
   await tile(page, 'Oslo Coffee Table Walnut').click();
   await discount(page, 'Oslo Coffee Table', '10');
-  await page.getByLabel('Fulfilment Milano Sofa 3-Seater').selectOption('DELIVERY');
-  await page.getByLabel('Fulfilment Oslo Coffee Table').selectOption('DELIVERY');
+  // One delivery per sale (client request 2): one Fulfilment choice for the whole sale.
+  await expect(page.getByRole('combobox', { name: /Fulfilment/ })).toHaveCount(1);
+  await page.getByLabel('Fulfilment', { exact: true }).selectOption('DELIVERY');
   await page.getByLabel('Delivery charge').fill('79');
   await expect(page.getByTestId('sale-subtotal')).toHaveText('$1,692.10');
   await expect(page.getByTestId('sale-gst')).toHaveText('$84.61');
@@ -116,18 +117,18 @@ test('05-3. Modern Sofa Set without the sofa → 1,989.46, one set line with Lov
   await page.getByRole('button', { name: 'Clear' }).click();
   await tile(page, 'Modern Sofa Set Grey').click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Remove Sofa' }).click();
+  await dialog.getByRole('button', { name: 'Remove Modern Sofa' }).click();
   await expect(dialog.getByTestId('set-price')).toHaveText('$1,989.46');
   await snap(page, 'set-builder');
   await dialog.getByRole('button', { name: 'Add to sale' }).click();
-  await expect(line(page, 'Modern Sofa Set')).toContainText('without Sofa');
+  await expect(line(page, 'Modern Sofa Set')).toContainText('without Modern Sofa');
   await expect(line(page, 'Modern Sofa Set')).toContainText('$1,989.46');
   await chooseCustomer(page, 'Sarah Thompson');
   await page.getByRole('button', { name: 'Confirm sale & take payment' }).click();
   await expect(page.getByText(/Invoice #185/)).toBeVisible();
   await page.getByRole('link', { name: 'Cancel' }).click();
   await expect(page.getByRole('table', { name: 'Items' })).toContainText(
-    '1 × Loveseat (MOD-LOV-GRY) · 1 × Chair (MOD-CHR-GRY)',
+    '1 × Modern Loveseat (MOD-LOV-GRY) · 1 × Modern Chair (MOD-CHR-GRY)',
   );
 });
 
@@ -166,7 +167,7 @@ test('05-5. cash sale of 361.19 → cash due 361.20, tendered 380 → change 18.
   await signIn(page, AYESHA);
   await openPos(page);
   await page.getByRole('button', { name: 'Clear' }).click();
-  await chooseCustomer(page, 'Walk-in customer');
+  await chooseCustomer(page, 'Mark Lee');
   await tile(page, 'Aria Dining Chair Beige').click();
   await tile(page, 'Aria Dining Chair Beige').click();
   await tile(page, 'Accent Cushion Set Gold').click();
@@ -242,32 +243,29 @@ test('05-7/8. Reserved shows in Inventory; the Owner sees profit and can hide it
   await page.getByRole('button', { name: 'Clear' }).click();
 });
 
-test('06-1. estimate → quotation → invoice', async ({ page }) => {
+test('06-1. estimate (price guaranteed until a date) → invoice', async ({ page }) => {
   await signIn(page, OWNER);
-  await mainMenu(page).getByRole('link', { name: 'Sales & Invoices' }).click();
-  await page.getByRole('link', { name: 'New estimate' }).click();
-  await page.getByRole('button', { name: 'Choose customer' }).click();
-  await page.getByRole('dialog').getByLabel('Search customers').fill('Sarah');
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: /^Sarah Thompson/ })
-    .click();
-  await page.getByLabel('Based on').fill('Custom sectional, fabric not chosen yet');
-  await page.getByLabel('Line 1 item').fill('Custom L-shape sectional');
-  await page.getByLabel('Line 1 estimated price').fill('2450');
-  await page.getByRole('button', { name: 'Add line' }).click();
-  await page.getByLabel('Line 2 item').fill('Delivery & assembly');
-  await page.getByLabel('Line 2 estimated price').fill('312');
-  await page.getByRole('button', { name: 'Save estimate' }).click();
-  await expect(page.getByRole('heading', { name: 'Estimate E-17' })).toBeVisible();
-  await expect(page.getByTestId('estimate-total')).toHaveText('≈ $2,900.10');
-  await page.getByRole('link', { name: 'Make quotation / sale from this estimate' }).click();
-  await expect(page.getByTestId('sale-customer')).toHaveText('Sarah Thompson');
+  await openPos(page);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  // No Quotation button any more; Estimate waits for a customer (client 2026-12-11).
+  await expect(page.getByRole('button', { name: 'Quotation', exact: true })).toHaveCount(0);
   await tile(page, 'Nordic Bed Queen Oak').click();
-  await page.getByRole('button', { name: 'Save as Quotation' }).click();
-  await expect(page.getByRole('heading', { name: 'Quotation Q-41' })).toBeVisible();
-  await snap(page, 'quotation');
-  await savePdf(page, 'quotation', page.url().split('/').pop()!, 'quotation');
+  await expect(page.getByTestId('pos-estimate')).toBeDisabled();
+  await chooseCustomer(page, 'Sarah Thompson');
+  await page.getByTestId('pos-estimate').click();
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(
+    new Date(),
+  );
+  const plus30 = new Date(`${today}T12:00:00Z`);
+  plus30.setUTCDate(plus30.getUTCDate() + 30);
+  await expect(page.getByLabel('Price guaranteed until')).toHaveValue(
+    plus30.toISOString().slice(0, 10),
+  );
+  await page.getByTestId('estimate-save').click();
+  await expect(page.getByRole('heading', { name: /^Estimate E-\d+$/ })).toBeVisible();
+  await expect(page.getByTestId('quotation-status')).toHaveText('Draft');
+  await snap(page, 'estimate');
+  await savePdf(page, 'quotation', page.url().split('/').pop()!, 'estimate');
   await page.getByRole('button', { name: 'Convert to invoice' }).click();
   await expect(page.getByText(/^Invoice #\d+ · Sarah Thompson$/)).toBeVisible();
 });
@@ -284,11 +282,14 @@ test('06-2/3. schedule invoice 184 with Ali R. ($60); delivered collecting 1,276
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(
     new Date(),
   );
+  // Same Date | Time window block as on the sale screen.
+  await expect(dialog.getByLabel('Time window')).toBeDisabled();
   await dialog.getByLabel('Date').fill(today);
-  await dialog.getByLabel('Delivered by').selectOption({ label: 'Ali R. (in-house)' });
+  await dialog.getByLabel('Time window').selectOption({ label: 'Afternoon 12–4' });
+  await dialog.getByLabel('Delivered by').selectOption({ label: 'Ali R.' });
   await expect(dialog.getByLabel('Pay to driver')).toHaveValue('60.00');
   await dialog.getByRole('button', { name: 'Schedule' }).click();
-  // The walk-in sales above took their items at the counter (DN-71, DN-72), so this note is later.
+  // Earlier sales may have taken their items at the counter, so the note number is not fixed.
   await expect(page.getByText(/DN-\d+ · Delivery/)).toBeVisible();
   await mainMenu(page).getByRole('link', { name: 'Deliveries' }).click();
   await expect(page.getByRole('table', { name: 'Deliveries' })).toContainText('Sarah Thompson');

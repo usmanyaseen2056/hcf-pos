@@ -7,7 +7,7 @@ import {
   type MoneyInput,
 } from '@hcf/core';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
 import { Dialog } from '../components/Dialog';
@@ -15,11 +15,13 @@ import { ListTable } from '../components/ListTable';
 import { amountText, wholeNumber } from '../numbers';
 import { usePublicSettings } from '../api/session';
 import { LoadState } from '../settings/common';
-import { shopToday } from '../time';
+import { formatLogTime, shopToday } from '../time';
 import {
   BILL_STATUS,
   useGstPct,
   useLedger,
+  usePaymentsTo,
+  useSupplierFiles,
   useSuppliers,
   type Ledger,
   type ReceiptToBill,
@@ -93,7 +95,7 @@ export function SuppliersPage() {
               noun="supplier"
               head={
                 <tr>
-                  <th>Supplier</th>
+                  <th>Company</th>
                   <th className="num">Balance</th>
                 </tr>
               }
@@ -110,7 +112,9 @@ export function SuppliersPage() {
                       {s.name}
                     </button>
                     <span className="cell-sub">
-                      {[s.notes, s.isActive ? null : 'Inactive'].filter(Boolean).join(' · ') || ' '}
+                      {[s.contactName, s.notes, s.isActive ? null : 'Inactive']
+                        .filter(Boolean)
+                        .join(' · ') || ' '}
                     </span>
                   </td>
                   <td className="num">{owes(s.balance)}</td>
@@ -185,9 +189,16 @@ function SupplierLedger({
   return (
     <section className="card stack" aria-label={`Supplier ledger ${l.supplier.name}`}>
       <div className="row">
-        <h2 className="card__title" style={{ margin: 0, flex: 1 }}>
-          Supplier ledger · {l.supplier.name}
-        </h2>
+        <div style={{ flex: 1 }}>
+          <h2 className="card__title" style={{ margin: 0 }}>
+            Supplier ledger · {l.supplier.name}
+          </h2>
+          {row?.contactName && (
+            <span className="muted small" data-testid="supplier-contact">
+              Contact: {[row.contactName, row.phone].filter(Boolean).join(' · ')}
+            </span>
+          )}
+        </div>
         <button type="button" className="btn btn--small" onClick={onEdit} disabled={!row}>
           Edit details
         </button>
@@ -336,11 +347,256 @@ function SupplierLedger({
           </table>
         </>
       )}
+      <SupplierPayments supplierId={l.supplier.id} />
+      <SupplierFiles supplierId={l.supplier.id} />
       {dialog === 'pay' && <PaymentDialog ledger={l} onClose={() => setDialog(null)} />}
       {dialog === 'bill' && (
         <BillDialog ledger={l} receiptId={billFor} onClose={() => setDialog(null)} />
       )}
       {dialog === 'return' && <ReturnDialog ledger={l} onClose={() => setDialog(null)} />}
+    </section>
+  );
+}
+
+/** Every payment to this supplier (client request 5): date, amount, method, reference, by whom. */
+function SupplierPayments({ supplierId }: { supplierId: string }) {
+  const q = usePaymentsTo(supplierId);
+  return (
+    <section className="stack" aria-label="Payments">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h3 className="card__title" style={{ margin: 0 }}>
+          Payments
+        </h3>
+        {q.data && (
+          <span className="strong" data-testid="supplier-total-paid">
+            Total paid {formatMoney(q.data.totalPaid)}
+          </span>
+        )}
+      </div>
+      {!q.data ? (
+        <LoadState query={q} />
+      ) : q.data.payments.length === 0 ? (
+        <p className="muted small" style={{ margin: 0 }}>
+          No payments to this supplier yet.
+        </p>
+      ) : (
+        <table className="table" aria-label="Payments to this supplier">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th className="num">Amount</th>
+              <th>Method</th>
+              <th>Reference</th>
+              <th>For bills</th>
+              <th>Recorded by</th>
+            </tr>
+          </thead>
+          <tbody>
+            {q.data.payments.map((p) => (
+              <tr key={p.id}>
+                <td className="nowrap">{p.date}</td>
+                <td className="num">{formatMoney(p.amount)}</td>
+                <td>{p.method}</td>
+                <td>{p.reference ?? '—'}</td>
+                <td>{p.bills.join(', ') || '—'}</td>
+                <td>{p.by}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="strong">
+              <td>Total paid</td>
+              <td className="num">{formatMoney(q.data.totalPaid)}</td>
+              <td colSpan={4} />
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </section>
+  );
+}
+
+/** "1.4 MB" / "820 KB". */
+const fileSize = (bytes: number) =>
+  bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+const FILE_ACCEPT =
+  '.pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png';
+
+/**
+ * Files kept on the supplier (client request 6): their list of goods, price lists… Opened or
+ * downloaded any time; deactivated, never deleted.
+ */
+function SupplierFiles({ supplierId }: { supplierId: string }) {
+  const q = useSupplierFiles(supplierId);
+  const { data: settings } = usePublicSettings();
+  const timeZone = settings?.timeZone;
+  const refresh = useRefreshPurchasing();
+  const input = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const upload = async (file: File) => {
+    setError(null);
+    setSaved(null);
+    if (file.size > 20 * 1024 * 1024)
+      return setError('This file is too large. Please choose one under 20 MB.');
+    setBusy(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      if (note.trim()) body.append('note', note.trim());
+      await api(`/purchasing/suppliers/${supplierId}/files`, { method: 'POST', body });
+      setNote('');
+      setSaved(`${file.name} saved.`);
+      await refresh();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = '';
+    }
+  };
+  const setActive = async (id: string, isActive: boolean) => {
+    setError(null);
+    try {
+      await api(`/purchasing/supplier-files/${id}/active`, { method: 'POST', body: { isActive } });
+      await refresh();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+  const rows = (q.data ?? []).filter((f) => showAll || f.isActive);
+  const hidden = (q.data ?? []).filter((f) => !f.isActive).length;
+  const when = (iso: string) => formatLogTime(new Date(iso), timeZone).slice(0, 16);
+  return (
+    <section className="stack" aria-label="Files">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h3 className="card__title" style={{ margin: 0 }}>
+          Files
+        </h3>
+        {hidden > 0 && (
+          <label className="checkbox small">
+            <input
+              type="checkbox"
+              checked={showAll}
+              onChange={(e) => setShowAll(e.target.checked)}
+            />
+            Show deactivated ({hidden})
+          </label>
+        )}
+      </div>
+      <div className="row">
+        <input
+          className="input"
+          style={{ flex: 1 }}
+          aria-label="Note for the file (optional)"
+          placeholder="Note (optional), e.g. Price list 2027"
+          maxLength={300}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        <input
+          ref={input}
+          type="file"
+          accept={FILE_ACCEPT}
+          aria-label="Choose a file to add"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void upload(f);
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={busy}
+          onClick={() => input.current?.click()}
+        >
+          {busy ? 'Saving…' : 'Add file'}
+        </button>
+      </div>
+      <p className="muted small" style={{ margin: 0 }}>
+        PDF, Word, Excel or a JPG/PNG picture, up to 20 MB. Kept on the main PC and in every backup.
+      </p>
+      {saved && (
+        <p className="alert alert--ok small" role="status">
+          {saved}
+        </p>
+      )}
+      {error && (
+        <p className="alert alert--danger" role="alert">
+          {error}
+        </p>
+      )}
+      {!q.data ? (
+        <LoadState query={q} />
+      ) : rows.length === 0 ? (
+        <p className="muted small" style={{ margin: 0 }}>
+          No files yet.
+        </p>
+      ) : (
+        <table className="table" aria-label="Supplier files">
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>Added</th>
+              <th className="num">Size</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((f) => (
+              <tr key={f.id} className={f.isActive ? undefined : 'muted'}>
+                <td>
+                  <a
+                    href={`/api/purchasing/supplier-files/${f.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {f.fileName}
+                  </a>
+                  <span className="cell-sub">
+                    {[
+                      f.note,
+                      f.isActive
+                        ? null
+                        : `Deactivated ${f.deactivatedAt ? when(f.deactivatedAt) : ''} by ${f.deactivatedBy ?? ''}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || ' '}
+                  </span>
+                </td>
+                <td className="nowrap">
+                  {when(f.uploadedAt)}
+                  <span className="cell-sub">{f.uploadedBy}</span>
+                </td>
+                <td className="num">{fileSize(f.sizeBytes)}</td>
+                <td className="nowrap">
+                  <a
+                    className="btn btn--small"
+                    href={`/api/purchasing/supplier-files/${f.id}?download=1`}
+                    download={f.fileName}
+                  >
+                    Download
+                  </a>{' '}
+                  <button
+                    type="button"
+                    className="btn btn--small"
+                    onClick={() => void setActive(f.id, !f.isActive)}
+                  >
+                    {f.isActive ? 'Deactivate' : 'Show again'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </section>
   );
 }
@@ -404,7 +660,7 @@ function SupplierDialog({
   return (
     <Dialog title={supplier ? `Edit ${supplier.name}` : 'Add supplier'} onClose={onClose} wide>
       <div className="form-grid">
-        {field('name', 'Name')}
+        {field('name', 'Company name')}
         {field('contactName', 'Contact person (optional)')}
         {field('phone', 'Phone (optional)', 'tel')}
         {field('email', 'Email for purchase orders (optional)', 'email')}

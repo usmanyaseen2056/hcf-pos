@@ -13,7 +13,7 @@ import { money } from './money.js';
 import { checkLinePrice, lowestAllowedPrice, marginPct } from './profit.js';
 import { profitReport } from './profitReport.js';
 import { creditNote, exchangeDifference, type ReturnComponent } from './returns.js';
-import { allocateSetLine, setPrice, type SetPiece } from './sets.js';
+import { allocateSetLine, setFromPieces, setPrice, setSummary, type SetPiece } from './sets.js';
 import { restockLevelProblem, restockSuggestion } from './restock.js';
 import { availableQuantity, setAvailableQuantity } from './stock.js';
 import { documentTotals, taxRateOn } from './totals.js';
@@ -858,5 +858,134 @@ describe('§16 purchases and suppliers', () => {
     expect(checkReceive({ ordered: 4, receivedBefore: 0, good: 3, damaged: 1 })).toEqual({
       stillToCome: 0,
     });
+  });
+});
+
+describe('§18 sets built from existing products (added 2026-12-07)', () => {
+  const bed = { price: '1099.00', quantity: 1 };
+  const chairs = {
+    price: '149.00',
+    quantity: 4,
+    discount: { type: 'PERCENT' as const, value: '10' },
+  };
+  const built = setFromPieces({
+    pieces: [bed, chairs],
+    setDiscount: { type: 'AMOUNT', value: '35.40' },
+  });
+  const inSet = (taken: number) => [
+    { individualPrice: '1099.00', quantity: 1, takenQuantity: 1 },
+    { individualPrice: '134.10', quantity: 4, takenQuantity: taken },
+  ];
+
+  it('18.1 bed + 4 chairs 10% off, set discount 35.40 → F 1,635.40, S 1,600.00, saves 95.00', () => {
+    expect(built.pieces.map((p) => [c(p.priceInSet), c(p.discountEach), c(p.lineInSet)])).toEqual([
+      ['1099.00', '0.00', '1099.00'],
+      ['134.10', '14.90', '536.40'],
+    ]);
+    expect([c(built.normalTotal), c(built.piecesTotal), c(built.setDiscountAmount)]).toEqual([
+      '1695.00',
+      '1635.40',
+      '35.40',
+    ]);
+    expect([c(built.setPrice), c(built.savings)]).toEqual(['1600.00', '95.00']);
+    const t = documentTotals({
+      lines: [{ lineGross: built.setPrice, discountAmount: '0' }],
+      deliveryCharge: '0',
+      taxRatePct: '5',
+    });
+    expect([c(t.taxTotal), c(t.total)]).toEqual(['80.00', '1680.00']);
+    const owner = setSummary({
+      setPrice: built.setPrice,
+      pieces: [
+        { individualPrice: '1099.00', cost: '640.00', quantity: 1 },
+        { individualPrice: '134.10', cost: '82.00', quantity: 4 },
+      ],
+    });
+    expect([c(owner.cost), c(owner.profit)]).toEqual(['968.00', '632.00']);
+  });
+
+  it('18.2 allocation by price in set → Bed 1,075.21 · Chair × 4 524.79', () => {
+    expect(
+      cents(
+        allocateSetLine('1600.00', [
+          { individualPrice: '1099.00', quantity: 1 },
+          { individualPrice: '134.10', quantity: 4 },
+        ]),
+      ),
+    ).toEqual(['1075.21', '524.79']);
+  });
+
+  it('18.3 bed + 3 of 4 chairs, pieces keep their discount → 1,501.30 + 75.07 = 1,576.37', () => {
+    const price = setPrice({ setPrice: '1600.00', pieces: inSet(3), rule: 'INDIVIDUAL_PRICES' });
+    expect(c(price)).toBe('1501.30');
+    const t = documentTotals({
+      lines: [{ lineGross: price, discountAmount: '0' }],
+      deliveryCharge: '0',
+      taxRatePct: '5',
+    });
+    expect([c(t.taxTotal), c(t.total)]).toEqual(['75.07', '1576.37']);
+    expect(
+      cents(
+        allocateSetLine(price, [
+          { individualPrice: '1099.00', quantity: 1 },
+          { individualPrice: '134.10', quantity: 3 },
+        ]),
+      ),
+    ).toEqual(['1099.00', '402.30']);
+  });
+
+  it('18.4 bed + 3 of 4 chairs, keep the set discount → 1,468.80', () => {
+    const price = setPrice({ setPrice: '1600.00', pieces: inSet(3), rule: 'KEEP_SET_DISCOUNT' });
+    expect(c(price)).toBe('1468.80');
+    const t = documentTotals({
+      lines: [{ lineGross: price, discountAmount: '0' }],
+      deliveryCharge: '0',
+      taxRatePct: '5',
+    });
+    expect([c(t.taxTotal), c(t.total)]).toEqual(['73.44', '1542.24']);
+  });
+
+  it('18.5 chairs $20.00 off each, set discount 5% → F 1,615.00, discount 80.75, S 1,534.25', () => {
+    const s = setFromPieces({
+      pieces: [bed, { ...chairs, discount: { type: 'AMOUNT', value: '20.00' } }],
+      setDiscount: { type: 'PERCENT', value: '5' },
+    });
+    expect([c(s.pieces[1]!.priceInSet), c(s.piecesTotal)]).toEqual(['129.00', '1615.00']);
+    expect([c(s.setDiscountAmount), c(s.setPrice)]).toEqual(['80.75', '1534.25']);
+  });
+
+  it('18.6 a discount bigger than the piece or than F is refused', () => {
+    const tooMuch = (fn: () => unknown) =>
+      expect(fn).toThrow(expect.objectContaining({ code: 'DISCOUNT_EXCEEDS_LINE' }));
+    tooMuch(() =>
+      setFromPieces({ pieces: [{ ...bed, discount: { type: 'AMOUNT', value: '1100.00' } }] }),
+    );
+    tooMuch(() =>
+      setFromPieces({ pieces: [bed], setDiscount: { type: 'AMOUNT', value: '1099.01' } }),
+    );
+    expect(() => setFromPieces({ pieces: [] })).toThrow(CalculationError);
+  });
+
+  it('18.7 Modern Sofa Set: set discount 199.98 → 3,599.99 (5.1)', () => {
+    const s = setFromPieces({
+      pieces: [
+        { price: '1699.99', quantity: 1 },
+        { price: '1299.99', quantity: 1 },
+        { price: '799.99', quantity: 1 },
+      ],
+      setDiscount: { type: 'AMOUNT', value: '199.98' },
+    });
+    expect([c(s.setPrice), c(s.savings)]).toEqual(['3599.99', '199.98']);
+  });
+
+  it('18.8 Test Bistro Set: set discount 66.00 → 799.00 (6.4); no set discount → S = F', () => {
+    const pieces = [
+      { price: '129.00', quantity: 4 },
+      { price: '349.00', quantity: 1 },
+    ];
+    expect(
+      c(setFromPieces({ pieces, setDiscount: { type: 'AMOUNT', value: '66.00' } }).setPrice),
+    ).toBe('799.00');
+    expect(c(setFromPieces({ pieces }).setPrice)).toBe('865.00');
   });
 });

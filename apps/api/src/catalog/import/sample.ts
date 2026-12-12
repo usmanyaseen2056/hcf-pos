@@ -1,39 +1,14 @@
 /**
  * The sample file for the owner's test (docs/templates/sample-products-one-bad-row.xlsx):
- * new products that import, ONE bad row (category "Side Table" → did you mean "Side Tables"?),
- * and one row that already exists in the demo data (skipped: price and stock NOT changed).
+ * new products that import, a set built from two of them (Bistro Dining Set, "Sets" sheet), ONE bad
+ * row (category "Side Table" → did you mean "Side Tables"?), and one row that already exists in the
+ * demo data (skipped: price and stock NOT changed).
  */
-import type { ProductColumnKey } from './template.js';
-
-const row = (
-  values: Partial<Record<ProductColumnKey, string>>,
-): Record<ProductColumnKey, string> => ({
-  product: '',
-  sellAs: '',
-  category: '',
-  supplier: '',
-  description: '',
-  colour: '',
-  piece: '',
-  qtyInSet: '',
-  dimensions: '',
-  sellSeparately: '',
-  sku: '',
-  cost: '',
-  price: '',
-  setPrice: '',
-  stockShowroom: '',
-  stockWarehouse: '',
-  lowStock: '',
-  restockTo: '',
-  details: '',
-  ...values,
-});
+import { productRow as row, setRow } from './template.js';
 
 export const SAMPLE_ROWS = [
   row({
     product: 'Verona Accent Chair',
-    sellAs: 'Single',
     category: 'Sofas',
     supplier: '[Supplier A]',
     colour: 'Teal',
@@ -47,7 +22,6 @@ export const SAMPLE_ROWS = [
   }),
   row({
     product: 'Verona Accent Chair',
-    sellAs: 'Single',
     category: 'Sofas',
     supplier: '[Supplier A]',
     colour: 'Mustard',
@@ -60,7 +34,6 @@ export const SAMPLE_ROWS = [
   }),
   row({
     product: 'Luxe Platform Bed King',
-    sellAs: 'Single',
     category: 'Beds',
     supplier: '[Supplier B]',
     colour: 'Walnut',
@@ -73,17 +46,14 @@ export const SAMPLE_ROWS = [
     dimensions: 'King/Master',
   }),
   row({
-    product: 'Bistro Dining Set',
-    sellAs: 'Set',
+    product: 'Bistro Table',
     category: 'Dining',
     supplier: '[Supplier C]',
     colour: 'Black',
-    piece: 'Bistro table',
-    qtyInSet: '1',
     dimensions: '36 × 36 × 30',
+    sku: 'BIS-TBL-BLK',
     cost: '190.00',
     price: '399.00',
-    setPrice: '699.00',
     stockShowroom: '1',
     stockWarehouse: '2',
     lowStock: '1',
@@ -91,17 +61,14 @@ export const SAMPLE_ROWS = [
     details: 'Shape: Round; Seats: 2',
   }),
   row({
-    product: 'Bistro Dining Set',
-    sellAs: 'Set',
+    product: 'Bistro Chair',
     category: 'Dining',
     supplier: '[Supplier C]',
     colour: 'Black',
-    piece: 'Bistro chair',
-    qtyInSet: '2',
     dimensions: '18 × 20 × 33',
+    sku: 'BIS-CHR-BLK',
     cost: '70.00',
     price: '189.00',
-    setPrice: '699.00',
     stockShowroom: '2',
     stockWarehouse: '4',
     lowStock: '2',
@@ -110,7 +77,6 @@ export const SAMPLE_ROWS = [
   // The bad row: a category that does not exist.
   row({
     product: 'Cleo Side Table',
-    sellAs: 'Single',
     category: 'Side Table',
     supplier: '[Supplier C]',
     colour: 'Brass',
@@ -122,7 +88,6 @@ export const SAMPLE_ROWS = [
   // Already in the demo data: skipped, nothing changed.
   row({
     product: 'Milano Sofa 3-Seater',
-    sellAs: 'Single',
     category: 'Sofas',
     colour: 'Grey',
     cost: '700.00',
@@ -130,4 +95,16 @@ export const SAMPLE_ROWS = [
     stockShowroom: '9',
     stockWarehouse: '9',
   }),
+];
+
+/** Bistro Dining Set = Bistro Table + 2 Bistro Chairs: 399.00 + 378.00 = 777.00 − 78.00 = 699.00. */
+export const SAMPLE_SET_ROWS = [
+  setRow({
+    set: 'Bistro Dining Set',
+    category: 'Dining',
+    setDiscount: '78.00',
+    piecesLeftOut: 'Yes',
+  }),
+  setRow({ set: 'Bistro Dining Set', colourVersion: 'Black', sku: 'BIS-TBL-BLK', quantity: '1' }),
+  setRow({ set: 'Bistro Dining Set', colourVersion: 'Black', sku: 'BIS-CHR-BLK', quantity: '2' }),
 ];

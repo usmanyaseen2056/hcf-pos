@@ -65,6 +65,7 @@ export const METHOD_LABELS: Record<PaymentMethod, string> = {
   ETRANSFER: 'Interac e-Transfer',
   CASH: 'Cash',
   STORE_CREDIT: 'Store credit',
+  FINANCE: 'Finance (to collect from the company)',
 };
 
 export interface Viewer {

@@ -18,6 +18,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { customerName, invoiceOwing, methodLabel } from './customers.service.js';
 import { DeliveriesService, STATUS_LABEL } from './deliveries.service.js';
+import { quoteLabel, quoteName } from './doc-labels.js';
 
 export const CancelSchema = z.object({
   reason: z.enum(['Customer changed mind', 'Item not available', 'Price disagreement', 'Other']),
@@ -34,8 +35,9 @@ export const CancelSchema = z.object({
   pin: z.string().max(10).nullish(),
 });
 
+/** "older": quotations and rough estimates from before 2026-12-11 (readable only). */
 export type ListFilter =
-  'all' | 'estimates' | 'quotations' | 'delivery' | 'balance' | 'completed' | 'cancelled';
+  'all' | 'estimates' | 'older' | 'delivery' | 'balance' | 'completed' | 'cancelled';
 
 const PAGE = 50;
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
@@ -75,7 +77,7 @@ export class InvoicesService {
       status: string;
     }[] = [];
     const skip = (query.page - 1) * PAGE;
-    const wantInvoices = !['estimates', 'quotations'].includes(query.filter);
+    const wantInvoices = !['estimates', 'older'].includes(query.filter);
     if (wantInvoices) {
       const where: Prisma.InvoiceWhereInput = {
         ...(q
@@ -136,26 +138,31 @@ export class InvoicesService {
         });
       }
     }
-    if (['all', 'quotations'].includes(query.filter)) {
+    if (['all', 'estimates', 'older'].includes(query.filter)) {
+      // Estimates (E-…, client 2026-12-11) and the older quotations (Q-…) share this table.
       const quotes = await this.prisma.quotation.findMany({
-        where: q
-          ? {
-              OR: [
-                ...(num ? [{ number: Number(num) }] : []),
-                ...(customerWhere ? [{ customer: customerWhere }] : []),
-              ],
-            }
-          : {},
+        where: {
+          ...(query.filter === 'estimates' ? { kind: 'ESTIMATE' as const } : {}),
+          ...(query.filter === 'older' ? { kind: 'QUOTATION' as const } : {}),
+          ...(q
+            ? {
+                OR: [
+                  ...(num ? [{ number: Number(num) }] : []),
+                  ...(customerWhere ? [{ customer: customerWhere }] : []),
+                ],
+              }
+            : {}),
+        },
         include: { customer: true },
-        orderBy: { number: 'desc' },
-        skip: query.filter === 'quotations' ? skip : 0,
+        orderBy: { issuedAt: 'desc' },
+        skip: query.filter === 'estimates' ? skip : 0,
         take: PAGE + 1,
       });
       for (const x of quotes)
         rows.push({
           kind: 'QUOTATION',
           id: x.id,
-          label: `Quotation Q-${x.number}`,
+          label: `${quoteName(x)} ${quoteLabel(x)}`,
           at: x.issuedAt.toISOString(),
           customer: customerName(x.customer),
           total: x.total.toFixed(2),
@@ -164,7 +171,8 @@ export class InvoicesService {
           status: x.status.charAt(0) + x.status.slice(1).toLowerCase(),
         });
     }
-    if (['all', 'estimates'].includes(query.filter)) {
+    if (['all', 'older'].includes(query.filter)) {
+      // Rough estimates from before 2026-12-11 (price not fixed), readable only.
       const estimates = await this.prisma.estimate.findMany({
         where: q
           ? {
@@ -176,14 +184,14 @@ export class InvoicesService {
           : {},
         include: { customer: true },
         orderBy: { number: 'desc' },
-        skip: query.filter === 'estimates' ? skip : 0,
+        skip: 0,
         take: PAGE + 1,
       });
       for (const e of estimates)
         rows.push({
           kind: 'ESTIMATE',
           id: e.id,
-          label: `Estimate E-${e.number}`,
+          label: `Old estimate E-${e.number}`,
           at: e.issuedAt.toISOString(),
           customer: e.customer ? customerName(e.customer) : '—',
           total: `≈ ${e.estTotal.toFixed(2)}`,
@@ -214,18 +222,28 @@ export class InvoicesService {
           },
         },
         allocations: {
-          include: { payment: { include: { receivedBy: { select: { fullName: true } } } } },
+          include: {
+            payment: {
+              include: {
+                receivedBy: { select: { fullName: true } },
+                financeCompany: { select: { name: true } },
+              },
+            },
+          },
         },
         creditNotes: true,
         deliveries: { include: { deliveryPerson: true, items: true }, orderBy: { number: 'asc' } },
         expenses: { where: { voidedAt: null }, include: { category: true } },
-        quotation: { select: { id: true, number: true } },
+        quotation: { select: { id: true, number: true, kind: true } },
       },
     });
     if (!i) throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
     const pending = await this.prisma.payment.findMany({
       where: { forInvoiceId: id, status: { in: ['PENDING_VERIFICATION', 'VOID'] } },
-      include: { receivedBy: { select: { fullName: true } } },
+      include: {
+        receivedBy: { select: { fullName: true } },
+        financeCompany: { select: { name: true } },
+      },
     });
     const history = await this.prisma.activityLog.findMany({
       where: {
@@ -318,7 +336,9 @@ export class InvoicesService {
       servedBy: i.createdBy.fullName,
       workstation: i.workstation?.name ?? null,
       notes: i.notes,
-      quotation: i.quotation ? { id: i.quotation.id, label: `Q-${i.quotation.number}` } : null,
+      quotation: i.quotation
+        ? { id: i.quotation.id, label: `${quoteName(i.quotation)} ${quoteLabel(i.quotation)}` }
+        : null,
       customer: {
         id: i.customer.id,
         name: customerName(i.customer),
@@ -383,6 +403,8 @@ export class InvoicesService {
         receipt: `R-${p.number}`,
         at: p.receivedAt.toISOString(),
         method: methodLabel(p.method),
+        methodCode: p.method,
+        financeCompany: p.financeCompany?.name ?? null,
         amount: p.amount.toFixed(2),
         applied,
         reference: p.reference,
@@ -471,6 +493,41 @@ export class InvoicesService {
         );
       if (input.advance === 'REFUND' && i.amountPaid.greaterThan(0) && !input.refundMethod)
         throw refuse('REFUND_METHOD', 'Choose how the advance is refunded.');
+      // Finance sale (client 2026-12-11, calculations §19): only the Owner's PIN may cancel it,
+      // and the money paid stays as store credit — never cash, card, e-Transfer or finance.
+      const finance = await tx.payment.count({
+        where: { forInvoiceId: id, method: 'FINANCE', status: 'CONFIRMED' },
+      });
+      if (finance) {
+        if (!(await this.approvals.isOwner(approvedBy)))
+          throw new AppError(
+            'FINANCE_NO_RETURNS',
+            'Finance sale — no returns or cancelling. Only the Owner (PIN) can allow it, as store credit only.',
+            HttpStatus.FORBIDDEN,
+          );
+        if (input.advance !== 'STORE_CREDIT')
+          throw refuse(
+            'FINANCE_STORE_CREDIT_ONLY',
+            'Finance sale: the money paid can only become store credit.',
+          );
+        await this.activity.log(
+          {
+            action: 'FINANCE_RETURN_ALLOWED',
+            userId: by.userId,
+            workstationId: by.workstationId,
+            entityType: 'Invoice',
+            entityId: i.id,
+            details: {
+              invoice: i.number,
+              kind: 'CANCEL',
+              approvedBy:
+                (await tx.user.findUnique({ where: { id: approvedBy } }))?.fullName ?? approvedBy,
+              refund: 'Store credit only',
+            },
+          },
+          tx,
+        );
+      }
 
       // calculations §7: every piece comes back and the delivery charge is refunded → the credit
       // note equals the invoice (last-return rule: GST = the invoice's GST).

@@ -17,7 +17,6 @@ const ids = {
   daniel: '',
   osloWalnut: '',
   osloOak: '',
-  sofaFullSet: '',
   sofaGrey: '',
   owner: '',
   maria: '',
@@ -46,9 +45,8 @@ beforeAll(async () => {
   ids.osloOak = (await sku('OSL-CT-OAK')).id;
   const sofa = await t.prisma.product.findFirstOrThrow({
     where: { name: 'Modern Sofa Set' },
-    include: { setSizes: true, variants: true },
+    include: { variants: true },
   });
-  ids.sofaFullSet = sofa.setSizes.find((s) => s.name === 'Full set')!.id;
   ids.sofaGrey = sofa.variants.find((v) => v.name === 'Grey')!.id;
   ids.owner = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'owner' } })).id;
   ids.maria = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'maria' } })).id;
@@ -142,15 +140,15 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
     const { id, comps } = await finishedSale([
       {
         kind: 'SET',
-        setSizeId: ids.sofaFullSet,
         variantId: ids.sofaGrey,
-        removedPieceIds: [],
+        removedSetItemIds: [],
+        setItemQuantities: [],
         quantity: 1,
         discount: null,
         fulfilment: 'PICKUP',
       },
     ]);
-    const chair = comps.find((c) => c.pieceName === 'Chair')!;
+    const chair = comps.find((c) => c.pieceName === 'Modern Chair')!;
     const level = () =>
       t.prisma.stockLevel.findUniqueOrThrow({
         where: { skuId_locationId: { skuId: chair.skuId, locationId: ids.showroom } },
@@ -202,7 +200,7 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
     ]);
     expect(
       cn.lines.map((l) => [l.description, l.amount.toFixed(2), l.taxAmount.toFixed(2)]),
-    ).toEqual([['Modern Sofa Set — Chair', '757.89', '37.89']]);
+    ).toEqual([['Modern Sofa Set — Modern Chair', '757.89', '37.89']]);
     expect(cn.refunds.map((r) => [r.method, r.amount.toFixed(2)])).toEqual([['CARD', '795.78']]);
     expect((await level()).onHand).toBe(before + 1);
     // The same chair cannot come back twice.

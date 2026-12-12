@@ -7,6 +7,7 @@ import { formatPhone, money, normalizePostalCode, phoneDigits, round2, sum } fro
 import { z } from 'zod';
 import { ActivityService, changedFields } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
+import { quoteLabel, quoteName } from './doc-labels.js';
 import { AppError } from '../common/app-error.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import type { Prisma } from '../generated/prisma/client.js';
@@ -86,27 +87,44 @@ export class CustomersService {
     private readonly activity: ActivityService,
   ) {}
 
-  /** Search by name, phone (digits) or email; close spellings too (pg_trgm). Active only. */
+  /**
+   * Search (client 2026-12-11): A→Z by name. "M" finds customers whose first OR last name starts
+   * with M (indexed prefix, migration finance_split_estimates); name matches first, then phone /
+   * email, then (3+ letters) names containing it or spelled closely (pg_trgm). Active only; old
+   * walk-in records are hidden.
+   */
   async search(q: string) {
-    const term = q.trim();
+    const term = q.trim().toLowerCase();
     const digits = phoneDigits(term);
+    const like = term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
     const rows = term
       ? await this.prisma.$queryRaw<{ id: string }[]>`
-          SELECT id FROM "Customer"
-          WHERE "isActive" AND "mergedIntoId" IS NULL AND (
-            (coalesce("firstName",'') || ' ' || coalesce("lastName",'')) ILIKE ${`%${term}%`}
-            OR lower(coalesce(email,'')) LIKE ${`%${term.toLowerCase()}%`}
-            OR (${digits.length >= 3} AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE ${`%${digits}%`})
-            OR similarity(coalesce("firstName",'') || ' ' || coalesce("lastName",''), ${term}) > 0.3
-            OR similarity("firstName", ${term}) > 0.3
-            OR similarity(coalesce("lastName",''), ${term}) > 0.3
+          WITH hits AS (
+            SELECT id, 0 AS rank FROM "Customer"
+            WHERE lower("firstName") LIKE ${`${like}%`} OR lower("lastName") LIKE ${`${like}%`}
+              OR lower("firstName" || ' ' || coalesce("lastName",'')) LIKE ${`${like}%`}
+            UNION ALL
+            SELECT id, 1 FROM "Customer"
+            WHERE (${digits.length >= 3} AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE ${`%${digits}%`})
+              OR (${term.length >= 3} AND lower(coalesce(email,'')) LIKE ${`%${like}%`})
+            UNION ALL
+            SELECT id, 2 FROM "Customer"
+            WHERE ${term.length >= 3} AND (
+              lower("firstName" || ' ' || coalesce("lastName",'')) LIKE ${`%${like}%`}
+              OR similarity("firstName" || ' ' || coalesce("lastName",''), ${term}) > 0.3
+              OR similarity("firstName", ${term}) > 0.3
+              OR similarity(coalesce("lastName",''), ${term}) > 0.3)
           )
-          ORDER BY similarity(coalesce("firstName",'') || ' ' || coalesce("lastName",''), ${term}) DESC,
-                   "lastName", "firstName"
-          LIMIT 50`
+          SELECT c.id FROM (SELECT id, min(rank) AS rank FROM hits GROUP BY id) h
+          JOIN "Customer" c ON c.id = h.id
+          WHERE c."isActive" AND c."mergedIntoId" IS NULL AND c.type <> 'WALK_IN'
+          ORDER BY h.rank, lower(c."firstName"), lower(coalesce(c."lastName",'')), c.id
+          LIMIT 100`
       : await this.prisma.$queryRaw<{ id: string }[]>`
-          SELECT id FROM "Customer" WHERE "isActive" AND "mergedIntoId" IS NULL
-          ORDER BY "updatedAt" DESC LIMIT 50`;
+          SELECT id FROM "Customer"
+          WHERE "isActive" AND "mergedIntoId" IS NULL AND type <> 'WALK_IN'
+          ORDER BY lower("firstName"), lower(coalesce("lastName",'')), id
+          LIMIT 100`;
     const ids = rows.map((r) => r.id);
     const customers = await this.prisma.customer.findMany({
       where: { id: { in: ids } },
@@ -150,7 +168,7 @@ export class CustomersService {
     if (digits.length < 7 && !email) return [];
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT id FROM "Customer"
-      WHERE "isActive" AND "mergedIntoId" IS NULL AND id::text <> ${exceptId ?? ''}
+      WHERE "isActive" AND "mergedIntoId" IS NULL AND type <> 'WALK_IN' AND id::text <> ${exceptId ?? ''}
         AND ((${digits.length >= 7} AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE ${`%${digits}`})
           OR (${!!email} AND lower(coalesce(email,'')) = ${email ?? ''}))
       LIMIT 5`;
@@ -211,7 +229,7 @@ export class CustomersService {
         at: e.issuedAt.toISOString(),
         kind: 'ESTIMATE' as const,
         id: e.id,
-        label: `Estimate E-${e.number}`,
+        label: `Old estimate E-${e.number}`,
         amount: e.estTotal.toFixed(2),
         status: e.status,
       })),
@@ -219,7 +237,7 @@ export class CustomersService {
         at: q.issuedAt.toISOString(),
         kind: 'QUOTATION' as const,
         id: q.id,
-        label: `Quotation Q-${q.number}`,
+        label: `${quoteName(q)} ${quoteLabel(q)}`,
         amount: q.total.toFixed(2),
         status: q.status,
       })),
@@ -257,6 +275,11 @@ export class CustomersService {
       return { ...a, postalCode: postal };
     });
     if (addresses.length && !addresses.some((a) => a.isDefault)) addresses[0]!.isDefault = true;
+    // Client 2026-12-11: no walk-ins; every new customer has a name and a phone number.
+    if (!id && input.type === 'WALK_IN')
+      throw invalid('Choose Regular or Credit: walk-in customers are no longer used.', 'type');
+    if (!id && phoneDigits(input.phone ?? '').length < 7)
+      throw invalid('Write the phone number (at least 7 digits).', 'phone');
     if (input.type === 'CREDIT' && !input.creditLimit) {
       // A credit customer without a limit is allowed: the limit is only a warning (Phase 05 decision).
     }
@@ -328,8 +351,13 @@ export class CustomersService {
 
 export function methodLabel(method: string): string {
   return (
-    { CARD: 'Card', ETRANSFER: 'e-Transfer', CASH: 'Cash', STORE_CREDIT: 'Store credit' }[method] ??
-    method
+    {
+      CARD: 'Card',
+      ETRANSFER: 'e-Transfer',
+      CASH: 'Cash',
+      STORE_CREDIT: 'Store credit',
+      FINANCE: 'Finance',
+    }[method] ?? method
   );
 }
 

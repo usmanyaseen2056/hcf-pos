@@ -74,7 +74,7 @@ export class StockReportService {
         .map((s) => ({
           skuId: s.skuId,
           code: s.code,
-          item: `${s.row.product}${s.row.sellAs === 'SET' ? ` · ${s.piece}` : ''} · ${s.row.variant}`,
+          item: `${s.row.product} · ${s.row.variant}`,
           available: s.available,
           minimum: s.lowStockLevel,
           showroom: s.showroom,

@@ -1,0 +1,121 @@
+# Windows main-PC installation (Phase 11)
+
+Use this guide for the main Windows 11 PC. Back up all data before an upgrade. Only a Windows
+administrator should run the installer. It creates no Windows user account and changes no power plan.
+
+## 1. Prepare the PC
+
+1. Choose the front-counter PC that staff switch on first.
+2. Run Windows Update and restart when it asks.
+3. Give the PC a fixed IP address in the router. Note it, for example `192.168.1.20`.
+4. Copy the HCF-POS package to a folder such as `C:\HCF-Install`.
+5. Download the PostgreSQL 16 Windows `.exe` installer and the Node.js 22 `.msi` installer from their
+official sites. The app downloads Chromium during installation for PDF printing, so the main PC
+needs internet access during setup; normal sales do not need internet access.
+
+> Screenshot placeholder: fixed-IP address in the router
+
+## 2. Install
+
+Open PowerShell **as administrator** and run:
+
+```powershell
+Set-Location C:\HCF-Install
+.\scripts\windows\install.ps1 `
+  -PackageDir ".\HCF-POS" `
+  -PostgreSQLInstaller "C:\Install\PostgreSQL-16.exe" `
+  -NodeInstaller "C:\Install\node-v22.msi" `
+  -StartingInvoiceNumber 184 `
+  -ShopLanCidrs "192.168.1.0/24"
+```
+
+The installer:
+
+- installs PostgreSQL 16, Node.js 22 and Chromium for PDF printing;
+- creates the `HCF-POS` Windows service;
+- applies database migrations and loads base-only data;
+- starts the app sequence at the starting invoice number;
+- creates the shop-LAN firewall rule restricted to the exact subnet you supplied;
+- protects `.env`, secrets, uploaded data and backups from normal Windows users;
+- restarts the app automatically after a failure.
+
+Do not use the demo seed on the real PC.
+
+> Screenshot placeholder: administrator PowerShell installation output
+
+## 3. First run
+
+Open `http://localhost:3000` on the main PC. Complete the first-run wizard:
+
+1. Business name and address.
+2. GST number.
+3. Logo.
+4. Confirm Showroom and Warehouse.
+5. Confirm the starting invoice number.
+6. Create the Owner, Manager and Cashier users.
+7. Set the backup password and closing time.
+8. Connect Google Drive.
+
+The first-run screen must not contain demo customers or demo products.
+
+> Screenshot placeholder: business details and first-run wizard
+
+## 4. Other PCs and network isolation
+
+On each other PC open Chrome or Edge and go to:
+
+```text
+http://192.168.1.20:3000
+```
+
+Create a desktop shortcut. Do not install PostgreSQL or the API on other PCs.
+
+For the router:
+
+1. Staff network: private/shop Wi-Fi, separate from guests.
+2. Guest Wi-Fi: enable **Client isolation** and/or block guest access to the LAN.
+3. Confirm a phone on guest Wi-Fi cannot open `http://192.168.1.20:3000`.
+4. Confirm a staff PC can open it.
+5. Give customers only guest Wi-Fi.
+
+> Screenshot placeholder: router guest-network settings
+
+## 5. Printers
+
+Set each Windows PC to US Letter, 100% scale, default margins. Print one invoice and compare its
+paper size and logo. The printer button produces a PDF; the browser print dialog controls the local
+printer.
+
+> Screenshot placeholder: US Letter printer setting
+
+## 6. Verify the install
+
+Run:
+
+```powershell
+.\scripts\windows\health.ps1
+Get-Service HCF-POS
+Get-Service | Where-Object Name -like 'postgresql-x64-16*'
+```
+
+The health script must exit with code `0`. Restart the main PC and verify both services start.
+Sign in from all shop PCs and confirm invoice numbers stay in sequence.
+
+As a normal Windows account, try to open `C:\HCF-POS\.env`, `C:\HCF-POS\secrets`,
+`C:\HCF-POS\data`, `C:\HCF-POS\backups` and the PostgreSQL data folder. Access must be denied.
+
+## 7. Upgrade
+
+Copy the new package to the PC and run:
+
+```powershell
+.\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
+```
+
+The upgrade stops the app, makes a database and data-folder backup, applies migrations, and starts
+the app again. If the upgrade fails, restore the folder named `upgrade-backup-YYYYMMDD-HHMMSS`.
+
+## 8. Restore
+
+Use [RESTORE.md](RESTORE.md). A full restore should put sales, customers, photos and the logo back
+within four business hours on the same or replacement PC.

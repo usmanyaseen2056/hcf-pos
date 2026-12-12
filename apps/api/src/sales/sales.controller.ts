@@ -21,6 +21,7 @@ import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { zodDto } from '../common/zod-validation.pipe.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { suggestAddresses } from './address-suggest.js';
 import { CustomerSchema, CustomersService } from './customers.service.js';
 import {
   DeliveriesService,
@@ -31,23 +32,30 @@ import {
 import { DocumentsService, type DocumentKind } from './documents/documents.service.js';
 import { EmailSchema, EmailService } from './email.service.js';
 import { CancelSchema, InvoicesService, type ListFilter } from './invoices.service.js';
-import { PaymentSchema, PaymentsService } from './payments.service.js';
+import { PaymentSchema, PaymentsService, SplitSchema } from './payments.service.js';
+import { FinanceCompanySchema, FinanceReceivedSchema, FinanceService } from './finance.service.js';
 import { ExchangeSchema, PreviewSchema, ReturnSchema, ReturnsService } from './returns.service.js';
 import { CartSchema } from './pricing.js';
-import { ConfirmSchema, EstimateSchema, QuotationSchema, SalesService } from './sales.service.js';
+import { ConfirmSchema, QuotationSchema, SalesService } from './sales.service.js';
 
 class CustomerDto extends zodDto(CustomerSchema) {}
 class CartDto extends zodDto(CartSchema) {}
 class ConfirmDto extends zodDto(ConfirmSchema) {}
 class QuotationDto extends zodDto(QuotationSchema) {}
-class EstimateDto extends zodDto(EstimateSchema) {}
 class PaymentDto extends zodDto(
   PaymentSchema.extend({
     /** Paid in full: hand over the "Customer pickup" pieces now (owner testing A1). */
     takeNow: z.boolean().default(false),
   }),
 ) {}
+class SplitDto extends zodDto(
+  SplitSchema.extend({
+    takeNow: z.boolean().default(false),
+  }),
+) {}
 class CancelDto extends zodDto(CancelSchema) {}
+class FinanceCompanyDto extends zodDto(FinanceCompanySchema) {}
+class FinanceReceivedDto extends zodDto(FinanceReceivedSchema) {}
 class ScheduleDto extends zodDto(ScheduleSchema) {}
 class UpdateDeliveryDto extends zodDto(UpdateDeliverySchema) {}
 class DoneDto extends zodDto(DoneSchema) {}
@@ -72,7 +80,7 @@ class QuoteStatusDto extends zodDto(
 const FILTERS: ListFilter[] = [
   'all',
   'estimates',
-  'quotations',
+  'older',
   'delivery',
   'balance',
   'completed',
@@ -106,6 +114,7 @@ export class SalesController {
     private readonly documents: DocumentsService,
     private readonly email: EmailService,
     private readonly returns: ReturnsService,
+    private readonly finance: FinanceService,
     private readonly prisma: PrismaService,
     private readonly config: AppConfigService,
     private readonly clock: Clock,
@@ -157,38 +166,8 @@ export class SalesController {
   /** Address suggestions (optional, internet only). Never needed: typing by hand always works. */
   @RequirePermission('CUSTOMER_MANAGE', 'SALE_CREATE')
   @Get('addresses/suggest')
-  async suggest(@Query('q') q?: string) {
-    const base = this.config.values.ADDRESS_SUGGEST_URL;
-    const text = (q ?? '').trim().slice(0, 120);
-    if (!base) return { enabled: false, suggestions: [] };
-    if (text.length < 4) return { enabled: true, suggestions: [] };
-    try {
-      const url = new URL('/api/', base);
-      url.searchParams.set('q', text);
-      url.searchParams.set('limit', '5');
-      url.searchParams.set('lang', 'en');
-      // Around Calgary first.
-      url.searchParams.set('lat', '51.0447');
-      url.searchParams.set('lon', '-114.0719');
-      const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
-      if (!res.ok) return { enabled: true, offline: true, suggestions: [] };
-      const data = (await res.json()) as {
-        features?: { properties?: Record<string, string | undefined> }[];
-      };
-      const suggestions = (data.features ?? [])
-        .map((f) => f.properties ?? {})
-        .filter((p) => p.countrycode === 'CA' || p.country === 'Canada')
-        .map((p) => ({
-          line1: [p.housenumber, p.street ?? p.name].filter(Boolean).join(' '),
-          city: p.city ?? p.town ?? p.village ?? '',
-          province: p.state === 'Alberta' ? 'AB' : (p.state ?? '').slice(0, 2).toUpperCase(),
-          postalCode: p.postcode ?? '',
-        }))
-        .filter((s) => s.line1);
-      return { enabled: true, suggestions, attribution: '© OpenStreetMap contributors' };
-    } catch {
-      return { enabled: true, offline: true, suggestions: [] };
-    }
+  suggest(@Query('q') q?: string) {
+    return suggestAddresses(this.config.values.ADDRESS_SUGGEST_URL, q);
   }
 
   // ── Selling ────────────────────────────────────────────────────────────────
@@ -257,12 +236,6 @@ export class SalesController {
   }
 
   @RequirePermission('SALE_CREATE')
-  @Post('estimates')
-  saveEstimate(@Body() body: EstimateDto, @Auth() auth: AuthContext) {
-    return this.sales.saveEstimate(body, auth);
-  }
-
-  @RequirePermission('SALE_CREATE')
   @Get('estimates/:id')
   estimate(@Param('id', ParseUUIDPipe) id: string) {
     return this.sales.estimateDetail(id);
@@ -294,6 +267,67 @@ export class SalesController {
   pay(@Param('id', ParseUUIDPipe) id: string, @Body() body: PaymentDto, @Auth() auth: AuthContext) {
     const { takeNow, ...payment } = body;
     return this.deliveries.payAndTakeNow(id, payment, takeNow, auth);
+  }
+
+  /** Split payment (calculations §19): every row in one transaction, one receipt. */
+  @RequirePermission('SALE_CREATE')
+  @Post('invoices/:id/payments/split')
+  paySplit(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: SplitDto,
+    @Auth() auth: AuthContext,
+  ) {
+    const { takeNow, ...split } = body;
+    return this.deliveries.payAndTakeNow(id, split, takeNow, auth);
+  }
+
+  // ── Finance (client 2026-12-11) ───────────────────────────────────────────
+  /** Active finance companies for the payment screen. */
+  @RequirePermission('SALE_CREATE')
+  @Get('finance/companies')
+  financeCompanies() {
+    return this.finance.companies(true);
+  }
+
+  /** Settings → Finance companies: all of them, active first. */
+  @RequirePermission('SETTINGS_MANAGE')
+  @Get('settings/finance-companies')
+  allFinanceCompanies() {
+    return this.finance.companies(false);
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Post('settings/finance-companies')
+  addFinanceCompany(@Body() body: FinanceCompanyDto, @Auth() auth: AuthContext) {
+    return this.finance.saveCompany(null, body, auth);
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Put('settings/finance-companies/:id')
+  saveFinanceCompany(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: FinanceCompanyDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.finance.saveCompany(id, body, auth);
+  }
+
+  /** "Finance to collect" (Sales & Invoices): open or received. */
+  @RequirePermission('PAYMENT_CONFIRM')
+  @Get('finance/to-collect')
+  financeToCollect(@Query('show') show?: string) {
+    return this.finance.toCollect(show === 'RECEIVED' ? 'RECEIVED' : 'OPEN');
+  }
+
+  @RequirePermission('PAYMENT_CONFIRM')
+  @Post('finance/:id/received')
+  @HttpCode(200)
+  financeReceived(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: FinanceReceivedDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.finance.markReceived(id, body, auth);
   }
 
   @RequirePermission('PAYMENT_CONFIRM')

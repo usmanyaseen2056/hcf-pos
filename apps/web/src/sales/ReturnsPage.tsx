@@ -37,6 +37,8 @@ interface Returnable {
     windowPassed: boolean;
   }[];
   refundMethods: { method: Exclude<Method, 'STORE_CREDIT'>; label: string; available: string }[];
+  /** Any Finance payment: no returns; the Owner (PIN) may allow store credit only. */
+  financeSale?: boolean;
 }
 
 interface Preview {
@@ -201,10 +203,14 @@ function ReturnForm({
   }>(null);
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const finance = !!data.data?.financeSale;
   const approvers = useQuery({
-    queryKey: ['approvers', 'RETURNS'],
+    queryKey: ['approvers', 'RETURNS', finance],
     queryFn: () =>
-      api<{ id: string; fullName: string; role: string }[]>('/approvals/approvers?for=RETURNS'),
+      api<{ id: string; fullName: string; role: string }[]>(
+        `/approvals/approvers?for=RETURNS${finance ? '&ownerOnly=1' : ''}`,
+      ),
+    enabled: !!data.data,
   });
   const showroom = locations.data?.find((l) => l.name === 'Showroom')?.id ?? '';
 
@@ -426,6 +432,12 @@ function ReturnForm({
         </div>
         {r.status === 'CANCELLED' && (
           <p className="alert alert--danger">This invoice is cancelled: nothing can be returned.</p>
+        )}
+        {r.financeSale && (
+          <p className="alert alert--danger" data-testid="finance-no-returns">
+            Finance sale — no returns. Only the Owner (with PIN) can allow a return, and the money
+            goes to store credit only.
+          </p>
         )}
         {anyNotDelivered && (
           <p className="alert alert--warn" data-testid="not-delivered-note">
@@ -698,7 +710,9 @@ function ReturnForm({
         )}
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="return-approver">Approved by (Manager / Owner)</label>
+            <label htmlFor="return-approver">
+              {r.financeSale ? 'Approved by (Owner only)' : 'Approved by (Manager / Owner)'}
+            </label>
             <select
               id="return-approver"
               className="input"
@@ -774,7 +788,7 @@ function ExchangePicker({
   const found = q
     ? (catalog.data ?? [])
         .filter((t) =>
-          `${t.name} ${t.variant} ${t.kind === 'ITEM' ? t.code : t.sizeName}`
+          `${t.name} ${t.variant} ${t.kind === 'ITEM' ? t.code : t.pieces.map((x) => x.code).join(' ')}`
             .toLowerCase()
             .includes(q),
         )
@@ -816,21 +830,20 @@ function ExchangePicker({
                         }
                       : {
                           kind: 'SET',
-                          setSizeId: t.setSizeId,
                           variantId: t.variantId,
-                          removedPieceIds: [],
+                          removedSetItemIds: [],
+                          setItemQuantities: [],
                           quantity: 1,
                           discount: null,
                           fulfilment: 'PICKUP',
-                          name: `${t.name} ${t.sizeName} · ${t.variant}`,
+                          name: `${t.name} · ${t.variant}`,
                         },
                   ]);
                 }}
               >
                 Add
               </button>{' '}
-              {t.name} ·{' '}
-              {t.kind === 'ITEM' ? `${t.variant} · ${t.code}` : `${t.sizeName} · ${t.variant}`} ·{' '}
+              {t.name} · {t.kind === 'ITEM' ? `${t.variant} · ${t.code}` : `Set · ${t.variant}`} ·{' '}
               {formatMoney(t.price)} {t.available < 1 ? '(out of stock)' : ''}
             </li>
           ))}

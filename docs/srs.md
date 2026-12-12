@@ -40,6 +40,7 @@ development planning.*
 |-------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 1.0         | Initial draft.                                                                                                                                                                                                                                                                                                                                                                                 |
 | 1.1         | Technical review: Canadian compliance corrections, stock/invoice lifecycle, sync design, non-functional requirements.                                                                                                                                                                                                                                                                          |
+| 1.6         | Client changes (11 Dec 2026): one "Estimate" document (fixed price, valid until a date, E-numbers) replaces quotations; no walk-in customer; split payments; Finance payment method with "Finance to collect"; finance sales cannot be returned (Owner may allow store credit only); faster customer search (first or last name, A→Z). |
 | 1.5         | Client decisions (27 Nov 2026): no cost to the client — no domain, no paid cloud, no live remote dashboard. Owner remote access = the Owner's own Google Drive (free; connected once in Settings; Drive "file" scope only): the main PC uploads the daily/weekly/monthly reports (PDF + Excel) every hour while online and once at closing, plus the nightly encrypted backup; offline it queues and uploads later. Shop network = plain HTTP on the LAN (no certificate, no domain). No sign-off or documents sent before delivery. |
 | 1.4         | Client decisions (Nov 2026):
 | 1.2         | Client feedback and owner decisions: local-network product with optional cloud for remote reports and backup; TypeScript stack; cash sessions and bank transfer removed; single Card method; simple sequential invoice numbers; Showroom + Warehouse; sets and set pricing; estimates; expenses, delivery people and net profit; GST on subtotal; black & gold theme. Full list in Appendix A. |
@@ -392,26 +393,23 @@ service and no live remote dashboard.
 
 # 5. Estimates, quotations, invoices and deliveries
 
-## 5.1 Estimate
+## 5.1 Estimate *(one document since client change 2026-12-11)*
 
-- An approximate price, e.g. for a custom/special order whose final
-  supplier price or fabric is not known yet.
+- The **Estimate** is the only document before an invoice (the old rough "estimate" and the
+  "Quotation" are merged into it). It is a **fixed price** valid until a stated date (default today
+  + 30 days, editable when saving). Numbered E-1, E-2, … from its own counter.
 
-- Printed clearly as "ESTIMATE — not a fixed price", with estimated
-  amounts and estimated GST.
+- Printed as "ESTIMATE — price guaranteed until \[date\]" with a customer signature line.
 
-- Numbered E-1, E-2, …. Does not reserve stock. Can be converted into a
-  quotation or directly into an invoice at the final price.
+- Statuses: Draft → Sent → Accepted / Rejected / Expired → Converted. Does not reserve stock;
+  availability is re-checked when it is converted **directly into an invoice**.
 
-## 5.2 Quotation
+- The sale screen has one "Estimate" button; it needs a named customer, like a sale.
 
-- A **fixed price** valid until a stated date. Numbered Q-1, Q-2, ….
+## 5.2 Quotation *(replaced by the Estimate on 2026-12-11)*
 
-- Statuses: Draft → Sent → Accepted / Rejected / Expired → Converted.
-  Does not reserve stock; availability is re-checked when converted.
-
-- Printed with "Fixed price — guaranteed until \[date\]" and a customer
-  acceptance signature line.
+- No new quotations. Old quotations (Q-…) and old rough estimates stay readable under Sales &
+  Invoices → "Older documents"; nothing is deleted.
 
 > **Legal wording:** The exact wording on estimates and quotations
 > should be confirmed by the client's lawyer \[Pending\].
@@ -433,6 +431,10 @@ service and no live remote dashboard.
 - Advance payments, multiple installments, remaining balance, delivery
   or pickup per line, special instructions.
 
+- **Every sale has a named customer** *(client 2026-12-11)*: no walk-in. Quick add needs only a name
+  and phone (with the duplicate-phone warning). The server refuses a sale or estimate without a
+  customer. Old walk-in records stay in the data, hidden from search.
+
 - Print on US Letter; PDF; email when internet is available.
 
 - Invoice content: business name, logo, address, phone, email, **GST
@@ -453,7 +455,10 @@ service and no live remote dashboard.
 
 ## 5.5 Deliveries
 
-- Per line: delivery or customer pickup. Delivery: date, time window,
+- Per line: delivery or customer pickup. *(Client 2026-12-08: the sale screen and
+  quotation convert offer **one** choice per sale — Delivery or Pickup — that applies to every line,
+  so a sale has one delivery and one delivery charge. The data still stores it per line.)* A delivery
+  company (email, address, notes) can be chosen when the delivery is scheduled. Delivery: date, time window,
   address, items, **delivered by** (from the delivery people list),
   **driver pay**, status (Scheduled, Out for delivery, Delivered,
   Failed/Rescheduled).
@@ -485,6 +490,7 @@ service and no live remote dashboard.
 | Interac e-Transfer | Main method. May be marked Pending until the Owner/Manager confirms it arrived.                                       |
 | Cash               | Rarely used. Rounded to the nearest \$0.05 (see 6.2).                                                                 |
 | Store credit       | From returns or overpayments.                                                                                         |
+| Finance            | *(2026-12-11)* A finance company pays for the customer: company (Settings → Finance companies), amount, optional reference. Never cash-rounded, never more than the balance. The invoice counts as paid; the shop collects from the company (Sales & Invoices → Finance to collect → Mark received, with date). |
 
 Bank transfer is not offered (removed at client request).
 
@@ -497,6 +503,15 @@ Bank transfer is not offered (removed at client request).
 - **Cash rounding:** cash payments only, rounded to the nearest \$0.05
   after GST (1–2¢ and 6–7¢ round down; 3–4¢ and 8–9¢ round up). GST is
   calculated on the unrounded amount. Rounding is recorded separately.
+
+- **Split payment** *(2026-12-11, calculations §19)*: several methods in one confirm (e.g. \$100 cash
+  + \$110 card), saved in one transaction; each keeps its own receipt number and the printed receipt
+  lists every method. At most one Cash row; cash counts last and is rounded only when it pays
+  everything left.
+
+- **Finance sales**: no returns, refunds or cancellations with money back. Only the Owner (PIN) may
+  allow one, and the money goes to store credit only (an exchange moves the value to the new
+  invoice). Each allowed case writes an Activity log row.
 
 - Card refunds are made on the card machine; the POS records them.
 
@@ -786,7 +801,7 @@ PART 2 — SYSTEM DESIGN
 | **Module**       | **Main tables**                                                                                                                                      |
 |------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Users & security | Users, Roles, Permissions, Sessions, ApprovalPins, ActivityLog, LoginEvents                                                                                    |
-| Products         | Categories, CategoryAttributes, Products, Variants, Pieces (SKUs), SetSizes, SetSizeComponents, ProductImages, Suppliers link                        |
+| Products         | Categories, CategoryAttributes, Products, Variants, Pieces (SKUs), SetItems, SetItemSkus, ProductImages, Suppliers link                        |
 | Inventory        | Locations (Showroom, Warehouse), StockMovements, StockLevels (per SKU per location), Reservations, Transfers, Adjustments, DamagedStock, StockCounts |
 | Customers        | Customers, CustomerAddresses, CustomerLedger                                                                                                         |
 | Sales documents  | Estimates, Quotations (+ items), Invoices, InvoiceLines, InvoiceLineComponents (set piece allocations), CreditNotes (+ lines), DocumentCounters      |

@@ -3,6 +3,8 @@
  * the sale screen (POST /sales/price) and for the invoice itself (POST /sales):
  *   §1 line amounts → §2 bill discount spread → §3 totals and GST → §5 set price when pieces are
  *   removed → §6 allocation of each line to its pieces → §9 profit floor and discount limit.
+ * A set is built from single items (§18): its pieces are those items' SKUs, weighted by their
+ * price in the set (normal price − piece discount, saved with the set).
  */
 import { createHash } from 'node:crypto';
 import { HttpStatus } from '@nestjs/common';
@@ -49,16 +51,16 @@ export const CartLineSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('SET'),
-    setSizeId: z.uuid(),
+    /** The set's colour version (Variant of the set product). */
     variantId: z.uuid(),
-    /** Pieces the customer does not want (whole pieces, all their units). */
-    removedPieceIds: z.array(z.uuid()).max(30).default([]),
+    /** Items of the set the customer does not want (SetItem ids; all their units). */
+    removedSetItemIds: z.array(z.uuid()).max(30).default([]),
     /**
-     * Pieces the customer takes fewer of (e.g. 3 of the set's 4 chairs): units taken per set.
-     * Pieces not listed are taken in full (or not at all when in removedPieceIds).
+     * Items the customer takes fewer of (e.g. 3 of the set's 4 chairs): units taken per set.
+     * Items not listed are taken in full (or not at all when in removedSetItemIds).
      */
-    pieceQuantities: z
-      .array(z.object({ pieceId: z.uuid(), quantity: z.number().int().min(0).max(1000) }))
+    setItemQuantities: z
+      .array(z.object({ setItemId: z.uuid(), quantity: z.number().int().min(0).max(1000) }))
       .max(30)
       .default([]),
     quantity: qty,
@@ -96,9 +98,13 @@ export interface PricedLine {
   detail: string;
   productId: string;
   variantId: string;
-  setSizeId: string | null;
-  removedPieceIds: string[];
+  removedSetItemIds: string[];
   priceRule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES' | null;
+  /**
+   * A set with pieces left out: how its price was worked out, for the cashier to explain, e.g.
+   * "Pieces left out: the set discount ($35.40) no longer applies; each piece keeps its own discount."
+   */
+  priceNote: string | null;
   quantity: number;
   unitPrice: string;
   lineGross: string;
@@ -150,6 +156,16 @@ const fail = (code: string, message: string) => new AppError(code, message, Http
 export interface FixedPrice {
   unitPrice: string;
   discount: Discount | null;
+  setSnapshot?: SetSnapshotItem[] | null;
+}
+
+/** Set composition saved with a quotation, so later set edits cannot alter it on conversion. */
+export interface SetSnapshotItem {
+  setItemId: string;
+  skuId: string;
+  pieceName: string;
+  quantity: number;
+  priceInSet: string;
 }
 
 /**
@@ -182,20 +198,30 @@ export async function priceCart(
 
   // Load what the lines refer to.
   const skuIds = cart.lines.flatMap((l) => (l.kind === 'ITEM' ? [l.skuId] : []));
-  const sizeIds = cart.lines.flatMap((l) => (l.kind === 'SET' ? [l.setSizeId] : []));
-  const sizes = await db.setSize.findMany({
-    where: { id: { in: sizeIds } },
-    include: {
-      components: { include: { piece: true } },
-      product: { include: { pieces: true } },
-    },
-  });
   const variantIds = cart.lines.flatMap((l) => (l.kind === 'SET' ? [l.variantId] : []));
-  const setSkus = variantIds.length
-    ? await db.sku.findMany({ where: { variantId: { in: variantIds } } })
+  const setVariants = variantIds.length
+    ? await db.variant.findMany({
+        where: { id: { in: variantIds } },
+        include: {
+          product: {
+            include: {
+              setItems: { orderBy: { sortOrder: 'asc' }, include: { item: true, skus: true } },
+            },
+          },
+        },
+      })
     : [];
+  const fixedSnapshotSkuIds =
+    options.fixed?.flatMap((fixed) => fixed.setSnapshot?.map((item) => item.skuId) ?? []) ?? [];
+  const pieceSkuIds = setVariants
+    .flatMap((v) =>
+      v.product.setItems.flatMap((i) =>
+        i.skus.filter((x) => x.variantId === v.id).map((x) => x.skuId),
+      ),
+    )
+    .concat(fixedSnapshotSkuIds);
   const skus = await db.sku.findMany({
-    where: { id: { in: [...skuIds, ...setSkus.map((s) => s.id)] } },
+    where: { id: { in: [...skuIds, ...pieceSkuIds] } },
     include: { product: true, variant: true, piece: true },
   });
   const skuById = new Map(skus.map((s) => [s.id, s]));
@@ -223,8 +249,8 @@ export async function priceCart(
     detail: string;
     productId: string;
     variantId: string;
-    setSizeId: string | null;
     priceRule: PricedLine['priceRule'];
+    priceNote: string | null;
     unitPrice: string;
     discount: Discount | null;
     components: Omit<PricedComponent, 'allocatedAmount'>[];
@@ -235,26 +261,24 @@ export async function priceCart(
     if (line.kind === 'ITEM') {
       const sku = skuById.get(line.skuId);
       if (!sku) throw fail('NOT_FOUND', 'One of the items does not exist any more.');
-      const label = `${sku.product.name}${sku.product.sellAs === 'SET' ? ` — ${sku.piece.name}` : ''}`;
+      const label = sku.product.name;
       if (!sku.isActive || !sku.product.isActive || !sku.variant.isActive)
         throw fail('NOT_FOR_SALE', `${label} (${sku.variant.name}) is not for sale any more.`);
-      if (sku.product.sellAs === 'SET' && !sku.piece.sellSeparately)
-        throw fail('NOT_FOR_SALE', `${label} is only sold as part of the set.`);
       return {
         line,
         description: label,
         detail: `${sku.variant.name} · ${sku.code}`,
         productId: sku.productId,
         variantId: sku.variantId,
-        setSizeId: null,
         priceRule: null,
+        priceNote: null,
         unitPrice: fixed?.unitPrice ?? sku.price.toFixed(2),
         discount: fixed ? fixed.discount : (line.discount ?? null),
         components: [
           {
             skuId: sku.id,
             code: sku.code,
-            pieceName: sku.product.sellAs === 'SET' ? sku.piece.name : sku.product.name,
+            pieceName: sku.product.name,
             quantity: line.quantity,
             individualPrice: sku.price.toFixed(2),
             unitCost: sku.avgCost.toFixed(4),
@@ -263,32 +287,109 @@ export async function priceCart(
         cost: money(sku.avgCost.toString()).times(line.quantity).toFixed(4),
       };
     }
-    const size = sizes.find((s) => s.id === line.setSizeId);
-    if (!size) throw fail('NOT_FOUND', 'One of the sets does not exist any more.');
-    const product = size.product;
-    if (!size.isActive || !product.isActive)
-      throw fail('NOT_FOR_SALE', `${product.name} (${size.name}) is not for sale any more.`);
-    const removed = new Set(line.removedPieceIds);
+    const variant = setVariants.find((v) => v.id === line.variantId);
+    const product = variant?.product;
+    if (!variant || !product || product.sellAs !== 'SET')
+      throw fail('NOT_FOUND', 'One of the sets does not exist any more.');
+    if (!variant.isActive || !product.isActive || variant.setPrice === null)
+      throw fail('NOT_FOR_SALE', `${product.name} (${variant.name}) is not for sale any more.`);
+    if (fixed?.setSnapshot) {
+      const removed = new Set(line.removedSetItemIds);
+      const snapshotIds = new Set(fixed.setSnapshot.map((item) => item.setItemId));
+      for (const id of removed)
+        if (!snapshotIds.has(id))
+          throw fail('BAD_PIECE', 'A removed piece is not part of the quoted set.');
+      const changed = fixed.setSnapshot.some((item) => removed.has(item.setItemId));
+      if (changed) {
+        if (!product.allowPieceRemoval)
+          throw fail(
+            'PIECE_REMOVAL_NOT_ALLOWED',
+            `${product.name} is sold complete only: pieces cannot be left out.`,
+          );
+        if (!viewer.permissions.has('SET_PIECE_REMOVE'))
+          throw new AppError(
+            'FORBIDDEN',
+            'You may not remove pieces from a set.',
+            HttpStatus.FORBIDDEN,
+          );
+      }
+      const snapshotParts = fixed.setSnapshot
+        .filter((item) => !removed.has(item.setItemId))
+        .map((item) => ({ item, sku: skuById.get(item.skuId), taken: item.quantity }));
+      if (snapshotParts.some((p) => !p.sku))
+        throw fail(
+          'NOT_FOR_SALE',
+          `${product.name} cannot be sold because a quoted piece is gone.`,
+        );
+      if (snapshotParts.every((p) => p.taken === 0))
+        throw fail('NO_PIECES_TAKEN', 'Choose at least one piece of the set.');
+      const parts = snapshotParts as {
+        item: SetSnapshotItem;
+        sku: (typeof skus)[number];
+        taken: number;
+      }[];
+      for (const p of parts)
+        if (!p.sku.isActive || !p.sku.variant.isActive || !p.sku.product.isActive)
+          throw fail(
+            'NOT_FOR_SALE',
+            `${p.item.pieceName} is no longer for sale, so ${product.name} cannot be sold.`,
+          );
+      const taken = parts.filter((p) => p.taken > 0);
+      const without = fixed.setSnapshot
+        .filter((item) => removed.has(item.setItemId))
+        .map((item) => item.pieceName);
+      return {
+        line,
+        description: product.name,
+        detail: `${variant.name} · ${
+          without.length
+            ? `Set: ${taken.map((p) => p.item.pieceName).join(' + ')}; without ${without.join(', ')}`
+            : `Set: ${taken.map((p) => (p.taken > 1 ? `${p.taken} × ${p.item.pieceName}` : p.item.pieceName)).join(' + ')}`
+        }`,
+        productId: product.id,
+        variantId: variant.id,
+        priceRule: changed ? product.pieceRemovalRule : null,
+        priceNote: changed ? 'Pieces left out: quoted set composition.' : null,
+        unitPrice: fixed.unitPrice,
+        discount: fixed.discount,
+        components: taken.map((p) => ({
+          skuId: p.sku.id,
+          code: p.sku.code,
+          pieceName: p.item.pieceName,
+          quantity: p.taken * line.quantity,
+          individualPrice: p.item.priceInSet,
+          unitCost: p.sku.avgCost.toFixed(4),
+        })),
+        cost: sum(
+          taken.map((p) => money(p.sku.avgCost.toString()).times(p.taken * line.quantity)),
+        ).toFixed(4),
+      };
+    }
+    const items = product.setItems;
+    const removed = new Set(line.removedSetItemIds);
     for (const id of removed)
-      if (!size.components.some((c) => c.pieceId === id))
+      if (!items.some((i) => i.id === id))
         throw fail('BAD_PIECE', 'A removed piece is not part of this set.');
-    const fewer = new Map(line.pieceQuantities.map((q) => [q.pieceId, q.quantity]));
+    const fewer = new Map(line.setItemQuantities.map((q) => [q.setItemId, q.quantity]));
     for (const [id, quantity] of fewer) {
-      const c = size.components.find((x) => x.pieceId === id);
-      if (!c) throw fail('BAD_PIECE', 'A piece is not part of this set.');
-      if (quantity > c.quantity)
+      const item = items.find((x) => x.id === id);
+      if (!item) throw fail('BAD_PIECE', 'A piece is not part of this set.');
+      if (quantity > item.quantity)
         throw fail(
           'BAD_PIECE',
-          `${product.name} has ${c.quantity} ${c.piece.name}: the customer cannot take more.`,
+          `${product.name} has ${item.quantity} × ${item.item.name}: the customer cannot take more.`,
         );
     }
-    /** Units of a piece taken per set: all, fewer (3 of 4 chairs), or none (removed). */
-    const takenOf = (pieceId: string, quantity: number) =>
-      removed.has(pieceId) ? 0 : (fewer.get(pieceId) ?? quantity);
-    const changed = size.components.some((c) => takenOf(c.pieceId, c.quantity) < c.quantity);
+    /** Units of an item taken per set: all, fewer (3 of 4 chairs), or none (removed). */
+    const takenOf = (id: string, quantity: number) =>
+      removed.has(id) ? 0 : (fewer.get(id) ?? quantity);
+    const changed = items.some((i) => takenOf(i.id, i.quantity) < i.quantity);
     if (changed) {
       if (!product.allowPieceRemoval)
-        throw fail('PIECE_REMOVAL_NOT_ALLOWED', `Pieces cannot be removed from ${product.name}.`);
+        throw fail(
+          'PIECE_REMOVAL_NOT_ALLOWED',
+          `${product.name} is sold complete only: pieces cannot be left out.`,
+        );
       if (!viewer.permissions.has('SET_PIECE_REMOVE'))
         throw new AppError(
           'FORBIDDEN',
@@ -296,54 +397,68 @@ export async function priceCart(
           HttpStatus.FORBIDDEN,
         );
     }
-    const parts = size.components.map((c) => {
-      const sku = setSkus.find((s) => s.variantId === line.variantId && s.pieceId === c.pieceId);
-      const full = sku ? skuById.get(sku.id) : undefined;
-      if (!full || full.productId !== product.id)
-        throw fail('NOT_FOR_SALE', `${product.name}: this colour has no ${c.piece.name}.`);
-      if (!full.isActive || !full.variant.isActive)
+    const parts = items.map((item) => {
+      const link = item.skus.find((x) => x.variantId === variant.id);
+      const sku = link ? skuById.get(link.skuId) : undefined;
+      if (!link || !sku)
+        throw fail('NOT_FOR_SALE', `${product.name} (${variant.name}) has no ${item.item.name}.`);
+      if (!sku.isActive || !sku.variant.isActive || !sku.product.isActive)
         throw fail(
           'NOT_FOR_SALE',
-          `${product.name} (${full.variant.name}) is not for sale any more.`,
+          `${item.item.name} (${sku.variant.name}) is not for sale any more, so ${product.name} cannot be sold.`,
         );
-      return { c, sku: full, taken: takenOf(c.pieceId, c.quantity) };
+      return {
+        item,
+        sku,
+        priceInSet: link.priceInSet.toFixed(2),
+        taken: takenOf(item.id, item.quantity),
+      };
     });
     if (parts.every((p) => p.taken === 0))
       throw fail('NO_PIECES_TAKEN', 'Choose at least one piece of the set.');
+    const S = variant.setPrice.toFixed(2);
     const unitPrice = setPrice({
-      setPrice: size.price.toFixed(2),
+      setPrice: S,
       pieces: parts.map((p) => ({
-        individualPrice: p.sku.price.toFixed(2),
-        quantity: p.c.quantity,
+        individualPrice: p.priceInSet,
+        quantity: p.item.quantity,
         takenQuantity: p.taken,
       })),
       rule: product.pieceRemovalRule,
     }).toFixed(2);
     const taken = parts.filter((p) => p.taken > 0);
-    const colour = parts[0]!.sku.variant.name;
-    const without = parts.filter((p) => p.taken === 0).map((p) => p.c.piece.name);
+    const without = parts.filter((p) => p.taken === 0).map((p) => p.item.item.name);
     const partial = parts
-      .filter((p) => p.taken > 0 && p.taken < p.c.quantity)
-      .map((p) => `${p.taken} of ${p.c.quantity} ${p.c.piece.name}`);
+      .filter((p) => p.taken > 0 && p.taken < p.item.quantity)
+      .map((p) => `${p.taken} of ${p.item.quantity} ${p.item.item.name}`);
+    const F = sum(parts.map((p) => money(p.priceInSet).times(p.item.quantity)));
+    const setDiscount = F.minus(S);
+    const priceNote = !changed
+      ? null
+      : product.pieceRemovalRule === 'INDIVIDUAL_PRICES'
+        ? setDiscount.greaterThan(0)
+          ? `Pieces left out: the set discount ($${setDiscount.toFixed(2)}) no longer applies; each piece keeps its own discount.`
+          : 'Pieces left out: each piece at its price in the set.'
+        : 'Pieces left out: the set discount is shared by the pieces taken.';
     return {
       line,
-      description: `${product.name}${size.name !== 'Full set' ? ` (${size.name})` : ''}`,
-      detail: `${colour} · ${
+      description: product.name,
+      detail: `${variant.name} · ${
         [...partial, ...(without.length ? [`without ${without.join(', ')}`] : [])].join(', ') ||
-        `Set: ${taken.map((p) => p.c.piece.name).join(' + ')}`
+        `Set: ${taken.map((p) => (p.taken > 1 ? `${p.taken} × ${p.item.item.name}` : p.item.item.name)).join(' + ')}`
       }`,
       productId: product.id,
-      variantId: line.variantId,
-      setSizeId: size.id,
+      variantId: variant.id,
       priceRule: changed ? product.pieceRemovalRule : null,
+      priceNote,
       unitPrice: fixed?.unitPrice ?? unitPrice,
       discount: fixed ? fixed.discount : (line.discount ?? null),
       components: taken.map((p) => ({
         skuId: p.sku.id,
         code: p.sku.code,
-        pieceName: p.c.piece.name,
+        pieceName: p.item.item.name,
         quantity: p.taken * line.quantity,
-        individualPrice: p.sku.price.toFixed(2),
+        individualPrice: p.priceInSet,
         unitCost: p.sku.avgCost.toFixed(4),
       })),
       cost: sum(
@@ -442,9 +557,9 @@ export async function priceCart(
       detail: d.detail,
       productId: d.productId,
       variantId: d.variantId,
-      setSizeId: d.setSizeId,
-      removedPieceIds: d.line.kind === 'SET' ? d.line.removedPieceIds : [],
+      removedSetItemIds: d.line.kind === 'SET' ? d.line.removedSetItemIds : [],
       priceRule: d.priceRule,
+      priceNote: d.priceNote,
       quantity: d.line.quantity,
       unitPrice: money(d.unitPrice).toFixed(2),
       lineGross: a.lineGross.toFixed(2),

@@ -16,6 +16,8 @@ const ConfigSchema = z
       .string()
       .min(1, 'DATABASE_URL is missing. Copy .env.example to .env (cp .env.example .env).'),
     API_PORT: z.coerce.number().int().positive().default(3000),
+    /** Exact production shop-LAN subnets; never include guest Wi-Fi. */
+    SHOP_LAN_CIDRS: z.string().trim().optional().default(''),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
@@ -71,6 +73,37 @@ const ConfigSchema = z
      */
     DRIVE_MODE: z.enum(['google', 'folder']).default('google'),
     DRIVE_FOLDER: z.string().trim().optional(),
+    /**
+     * Sign-in limit (10 tries a minute per computer, 5 first-Owner setups an hour). Always on in
+     * production. "off" is only for the browser tests, which sign in many times a minute.
+     */
+    SIGN_IN_LIMIT: z.enum(['on', 'off']).default('on'),
+  })
+  .superRefine((c, ctx) => {
+    if (c.NODE_ENV === 'production' && c.SIGN_IN_LIMIT === 'off') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SIGN_IN_LIMIT'],
+        message: 'The sign-in limit is always on in production. Remove SIGN_IN_LIMIT from .env.',
+      });
+    }
+    const cidrs = c.SHOP_LAN_CIDRS.split(',').map((part) => part.trim());
+    const validCidr =
+      /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\/(?:[0-9]|[12]\d|3[0-2])$/;
+    if (c.NODE_ENV === 'production' && (!cidrs[0] || cidrs.some((part) => !validCidr.test(part)))) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SHOP_LAN_CIDRS'],
+        message:
+          'Production must set exact shop-LAN CIDRs (for example 192.168.1.0/24); do not use guest Wi-Fi ranges.',
+      });
+    } else if (c.SHOP_LAN_CIDRS && cidrs.some((part) => !validCidr.test(part))) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SHOP_LAN_CIDRS'],
+        message: 'Use comma-separated IPv4 CIDRs such as 192.168.1.0/24.',
+      });
+    }
   })
   .transform((c) => ({
     ...c,

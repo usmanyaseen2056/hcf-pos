@@ -1,5 +1,5 @@
-import { formatMoney, money, roundToNickel } from '@hcf/core';
-import { useQueryClient } from '@tanstack/react-query';
+import { formatMoney, money, roundToNickel, splitPayment, type SplitResult } from '@hcf/core';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
@@ -7,7 +7,7 @@ import { LoadState } from '../settings/common';
 import { SALE_LISTS, openPdf, useCustomer, useInvoice, type InvoiceDetail } from './api';
 import { amountText, moneyProblem } from '../numbers';
 
-type Method = 'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT';
+export type Method = 'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT' | 'FINANCE';
 type Mode = 'FULL' | 'ADVANCE' | 'CUSTOM';
 
 const METHODS: { value: Method; label: string; note: string }[] = [
@@ -15,7 +15,9 @@ const METHODS: { value: Method; label: string; note: string }[] = [
   { value: 'ETRANSFER', label: 'e-Transfer', note: 'Interac' },
   { value: 'CASH', label: 'Cash', note: 'Rounded to 5¢' },
   { value: 'STORE_CREDIT', label: 'Store credit', note: '' },
+  { value: 'FINANCE', label: 'Finance', note: 'Finance company' },
 ];
+const labelOf = (m: Method) => METHODS.find((x) => x.value === m)!.label;
 
 /** The help line for the chosen method only (owner testing B7). */
 export function methodHelp(method: Method, storeCredit: string): string {
@@ -28,6 +30,8 @@ export function methodHelp(method: Method, storeCredit: string): string {
       return 'Cash is rounded to 5¢ only when it pays off the balance.';
     case 'STORE_CREDIT':
       return `Uses the customer's store credit (balance ${formatMoney(storeCredit)}).`;
+    case 'FINANCE':
+      return 'The finance company pays the shop later: the invoice counts as paid, and the amount waits in “Finance to collect”. Never rounded.';
   }
 }
 
@@ -40,13 +44,13 @@ export function overpaymentNote(input: {
   paying: string | null;
   balance: string;
   customerName: string;
-  walkIn: boolean;
 }): string | null {
-  if (!input.paying || !(input.method === 'CARD' || input.method === 'ETRANSFER')) return null;
+  if (!input.paying) return null;
   const extra = money(input.paying).minus(input.balance);
   if (!extra.greaterThan(0)) return null;
-  if (input.walkIn)
-    return `That is ${formatMoney(extra)} more than the balance. A walk-in customer cannot keep store credit: take ${formatMoney(input.balance)}.`;
+  if (input.method === 'FINANCE')
+    return `Finance can pay at most the balance: ${formatMoney(input.balance)}.`;
+  if (!(input.method === 'CARD' || input.method === 'ETRANSFER')) return null;
   return `Extra ${formatMoney(extra)} goes to ${input.customerName}'s store credit.`;
 }
 
@@ -66,6 +70,44 @@ export function hasPickupToHandOver(i: Pick<InvoiceDetail, 'lines' | 'deliveries
   );
 }
 
+export interface SplitRow {
+  method: Method;
+  amount: string;
+  reference: string;
+  financeCompanyId: string;
+}
+
+/**
+ * The live figures of a split payment (calculations §19, packages/core): what is still owed, the
+ * cash rounding and change — or why it cannot be saved. Rows without an amount are left out.
+ */
+export function splitPreview(
+  balance: string,
+  rows: SplitRow[],
+): { result: SplitResult | null; remaining: string; problem: string | null } {
+  const filled = rows.filter((r) => r.amount.trim() && !moneyProblem(r.amount));
+  if (filled.length === 0) return { result: null, remaining: balance, problem: null };
+  try {
+    const result = splitPayment({
+      balance,
+      rows: filled.map((r) => ({ method: r.method, amount: r.amount.trim() })),
+    });
+    return { result, remaining: result.remaining.toFixed(2), problem: null };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    return {
+      result: null,
+      remaining: balance,
+      problem: message.replace(/is (\d)/, 'is $$$1'),
+    };
+  }
+}
+
+interface FinanceCompany {
+  id: string;
+  name: string;
+}
+
 /** Take payment (docs/screens/Payment.dc.html). */
 export function PaymentPage() {
   const { id = '' } = useParams();
@@ -83,6 +125,13 @@ export function PaymentPage() {
   );
 }
 
+const emptyRow = (method: Method): SplitRow => ({
+  method,
+  amount: '',
+  reference: '',
+  financeCompanyId: '',
+});
+
 function PaymentForm({
   invoiceId,
   detail: i,
@@ -92,19 +141,24 @@ function PaymentForm({
   detail: InvoiceDetail;
   storeCredit: string;
 }) {
-  const walkIn = i.customer.type === 'WALK_IN';
   const [method, setMethod] = useState<Method>('CARD');
   const [mode, setMode] = useState<Mode>('FULL');
+  const [split, setSplit] = useState(false);
+  const [rows, setRows] = useState<SplitRow[]>([emptyRow('CARD'), emptyRow('CASH')]);
   const [amount, setAmount] = useState('');
   const [tendered, setTendered] = useState('');
   const [reference, setReference] = useState('');
+  const [financeCompanyId, setFinanceCompanyId] = useState('');
   const [pending, setPending] = useState(false);
-  const [takeNow, setTakeNow] = useState(walkIn);
+  const [takeNow, setTakeNow] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const companies = useQuery({
+    queryKey: ['finance-companies'],
+    queryFn: () => api<FinanceCompany[]>('/finance/companies'),
+  });
   const balance = i.totals.balance;
   const cashDue = roundToNickel(balance).toFixed(2);
   // Store credit: at most what the customer has (owner testing B4).
@@ -116,29 +170,26 @@ function PaymentForm({
     paying && !pending
       ? money(balance).minus(money(paying).greaterThan(balance) ? balance : paying)
       : money(balance);
-  const remainingNow = remaining.isNegative() ? money('0') : remaining;
+  const preview = splitPreview(balance, rows);
+  const remainingNow = split
+    ? money(preview.remaining)
+    : remaining.isNegative()
+      ? money('0')
+      : remaining;
   const change =
     method === 'CASH' && paying && tendered.trim() && !moneyProblem(tendered)
       ? money(tendered.trim()).minus(paying)
       : null;
-  const extraNote = overpaymentNote({
-    method,
-    paying,
-    balance,
-    customerName: i.customer.name,
-    walkIn,
-  });
+  const extraNote = split
+    ? null
+    : overpaymentNote({ method, paying, balance, customerName: i.customer.name });
   const offerTakeNow = hasPickupToHandOver(i) && remainingNow.isZero() && !pending;
+  const activeCompanies = companies.data ?? [];
 
   if (money(balance).isZero())
     return (
       <section className="card stack">
         <h2 className="card__title">Invoice #{i.number} is paid</h2>
-        {saved && (
-          <p className="alert alert--ok" role="status" data-testid="pay-saved">
-            {saved}
-          </p>
-        )}
         <p>Nothing is owed on this invoice.</p>
         <Link className="btn" to={`/sales/invoices/${invoiceId}`}>
           Open the invoice
@@ -146,52 +197,38 @@ function PaymentForm({
       </section>
     );
 
+  const done = async (r: { id: string; receipt: string; change: string }) => {
+    await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
+    openPdf('receipt', r.id);
+    void navigate(
+      `/sales/invoices/${invoiceId}?paid=${encodeURIComponent(r.receipt)}&change=${r.change}`,
+    );
+  };
+
   const submit = async () => {
     setError(null);
-    setSaved(null);
     if (!paying) return setError('Write the amount received.');
-    if (extraNote && walkIn) return setError(extraNote);
+    if (method === 'FINANCE' && !financeCompanyId) return setError('Choose the finance company.');
+    if (extraNote && method === 'FINANCE') return setError(extraNote);
     if (extraNote && !window.confirm(`${extraNote} Confirm the payment?`)) return;
     setBusy(true);
     try {
-      const r = await api<{
-        id: string;
-        receipt: string;
-        amount: string;
-        change: string;
-        storeCreditAdded: string;
-        balanceAfter: string;
-        pickedUp: string | null;
-      }>(`/invoices/${invoiceId}/payments`, {
-        method: 'POST',
-        body: {
-          method,
-          amount: paying,
-          tendered: method === 'CASH' ? tendered.trim() || paying : null,
-          reference: reference.trim() || null,
-          pending: method === 'ETRANSFER' && pending,
-          takeNow: offerTakeNow && takeNow,
+      const r = await api<{ id: string; receipt: string; change: string }>(
+        `/invoices/${invoiceId}/payments`,
+        {
+          method: 'POST',
+          body: {
+            method,
+            amount: paying,
+            tendered: method === 'CASH' ? tendered.trim() || paying : null,
+            reference: reference.trim() || null,
+            pending: method === 'ETRANSFER' && pending,
+            financeCompanyId: method === 'FINANCE' ? financeCompanyId : null,
+            takeNow: offerTakeNow && takeNow,
+          },
         },
-      });
-      await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
-      openPdf('receipt', r.id);
-      // A walk-in leaves nothing owing: stay here until the balance is 0 (owner testing A3).
-      if (walkIn && money(r.balanceAfter).greaterThan(0)) {
-        setSaved(
-          `${r.receipt} saved: ${formatMoney(r.amount)} by ${METHODS.find((m) => m.value === method)!.label.toLowerCase()}.` +
-            `${money(r.change).greaterThan(0) ? ` Change ${formatMoney(r.change)}.` : ''}` +
-            ` Still to pay: ${formatMoney(r.balanceAfter)}.`,
-        );
-        setAmount('');
-        setTendered('');
-        setReference('');
-        setMode('FULL');
-        await qc.invalidateQueries({ queryKey: ['invoice', invoiceId] });
-        return;
-      }
-      void navigate(
-        `/sales/invoices/${invoiceId}?paid=${encodeURIComponent(r.receipt)}&change=${r.change}`,
       );
+      await done(r);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -199,20 +236,54 @@ function PaymentForm({
     }
   };
 
+  /** Split payment (calculations §19): every row in one transaction, one receipt. */
+  const submitSplit = async () => {
+    setError(null);
+    const filled = rows.filter((r) => r.amount.trim());
+    if (filled.length === 0) return setError('Write the amounts.');
+    if (rows.some((r) => r.amount.trim() && moneyProblem(r.amount)))
+      return setError('Check the amounts.');
+    if (preview.problem) return setError(preview.problem);
+    if (filled.some((r) => r.method === 'FINANCE' && !r.financeCompanyId))
+      return setError('Choose the finance company.');
+    setBusy(true);
+    try {
+      const r = await api<{ id: string; receipt: string; change: string }>(
+        `/invoices/${invoiceId}/payments/split`,
+        {
+          method: 'POST',
+          body: {
+            rows: filled.map((x) => ({
+              method: x.method,
+              amount: x.amount.trim(),
+              reference: x.reference.trim() || null,
+              financeCompanyId: x.method === 'FINANCE' ? x.financeCompanyId : null,
+            })),
+            takeNow: offerTakeNow && takeNow,
+          },
+        },
+      );
+      await done(r);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setRow = (k: number, patch: Partial<SplitRow>) =>
+    setRows((list) => list.map((r, n) => (n === k ? { ...r, ...patch } : r)));
+
   const amountProblem = moneyProblem(amount);
   const tenderedProblem = moneyProblem(tendered);
+  const cashRow = preview.result?.rows.find((r) => r.method === 'CASH');
 
   return (
-    <section className="card stack" style={{ maxWidth: 720 }}>
+    <section className="card stack" style={{ maxWidth: 760 }}>
       <h2 className="card__title">Take payment</h2>
       <p className="muted" style={{ margin: 0 }}>
         Invoice #{i.number} · {i.customer.name}
       </p>
-      {saved && (
-        <p className="alert alert--ok" role="status" data-testid="pay-saved">
-          {saved}
-        </p>
-      )}
       <div>
         <div className="sum-row">
           <span>Subtotal (after discount, incl. delivery)</span>
@@ -226,10 +297,13 @@ function PaymentForm({
           <span>Total</span>
           <span>{formatMoney(i.totals.total)}</span>
         </div>
-        <div className="sum-row">
-          <span>Already paid</span>
-          <span>{formatMoney(i.totals.amountPaid)}</span>
-        </div>
+        {/* Only when something was paid before (client 2026-12-11). */}
+        {money(i.totals.amountPaid).greaterThan(0) && (
+          <div className="sum-row" data-testid="pay-already">
+            <span>Already paid</span>
+            <span>{formatMoney(i.totals.amountPaid)}</span>
+          </div>
+        )}
         {money(i.totals.pending).greaterThan(0) && (
           <div className="sum-row muted">
             <span>e-Transfer pending (not counted yet)</span>
@@ -242,125 +316,290 @@ function PaymentForm({
         </div>
       </div>
 
-      <span className="label strong">Payment method</span>
-      <div className="choice-group" role="group" aria-label="Payment method">
-        {METHODS.map((m) => (
-          <button
-            key={m.value}
-            type="button"
-            className="choice"
-            data-testid={`pay-method-${m.value}`}
-            aria-pressed={method === m.value}
-            disabled={m.value === 'STORE_CREDIT' && !money(storeCredit).greaterThan(0)}
-            onClick={() => {
-              setMethod(m.value);
-              setPending(false);
-            }}
-          >
-            {m.label}
-            <span className="muted small block">
-              {m.value === 'STORE_CREDIT' ? `Balance ${formatMoney(storeCredit)}` : m.note}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      <div className="choice-group" role="group" aria-label="How much">
-        {(
-          [
-            [
-              'FULL',
-              method === 'CASH'
-                ? `Full amount (cash due ${formatMoney(cashDue)})`
-                : method === 'STORE_CREDIT' && creditCap !== balance
-                  ? `All store credit (${formatMoney(creditCap)})`
-                  : 'Full amount',
-            ],
-            ['ADVANCE', 'Advance / Deposit'],
-            ['CUSTOM', 'Custom amount'],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            className="choice"
-            data-testid={`pay-mode-${value}`}
-            aria-pressed={mode === value}
-            disabled={walkIn && value === 'ADVANCE'}
-            onClick={() => setMode(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {walkIn && (
-        <p className="muted small" style={{ margin: 0 }}>
-          A walk-in customer leaves nothing owing. To split it (for example card + cash), choose
-          Custom amount: this screen stays open until the balance is $0.00.
-        </p>
-      )}
-
-      <div className="form-grid">
-        {mode !== 'FULL' && (
-          <div className="field">
-            <label htmlFor="pay-amount">Amount received</label>
-            <input
-              id="pay-amount"
-              className="input"
-              inputMode="decimal"
-              aria-invalid={!!amountProblem}
-              value={amount}
-              onChange={(e) => setAmount(amountText(e.target.value))}
-            />
-            {amountProblem && <span className="field__error">{amountProblem}</span>}
+      {!split ? (
+        <>
+          <span className="label strong">Payment method</span>
+          <div className="choice-group" role="group" aria-label="Payment method">
+            {METHODS.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                className="choice"
+                data-testid={`pay-method-${m.value}`}
+                aria-pressed={method === m.value}
+                disabled={m.value === 'STORE_CREDIT' && !money(storeCredit).greaterThan(0)}
+                onClick={() => {
+                  setMethod(m.value);
+                  setPending(false);
+                }}
+              >
+                {m.label}
+                <span className="muted small block">
+                  {m.value === 'STORE_CREDIT' ? `Balance ${formatMoney(storeCredit)}` : m.note}
+                </span>
+              </button>
+            ))}
           </div>
-        )}
-        {method === 'CASH' && (
-          <div className="field">
-            <label htmlFor="pay-tendered">Cash tendered</label>
-            <input
-              id="pay-tendered"
-              className="input"
-              inputMode="decimal"
-              aria-invalid={!!tenderedProblem}
-              value={tendered}
-              onChange={(e) => setTendered(amountText(e.target.value))}
-            />
-            {tenderedProblem && <span className="field__error">{tenderedProblem}</span>}
-            {change && !change.isNegative() && (
-              <span className="strong" data-testid="pay-change">
-                Change {formatMoney(change.toFixed(2))}
-              </span>
+
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <div className="choice-group" role="group" aria-label="How much">
+              {(
+                [
+                  [
+                    'FULL',
+                    method === 'CASH'
+                      ? `Full amount (cash due ${formatMoney(cashDue)})`
+                      : method === 'STORE_CREDIT' && creditCap !== balance
+                        ? `All store credit (${formatMoney(creditCap)})`
+                        : 'Full amount',
+                  ],
+                  ['ADVANCE', 'Advance / Deposit'],
+                  ['CUSTOM', 'Custom amount'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className="choice"
+                  data-testid={`pay-mode-${value}`}
+                  aria-pressed={mode === value}
+                  onClick={() => setMode(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="btn"
+              data-testid="pay-split"
+              onClick={() => {
+                setError(null);
+                setSplit(true);
+              }}
+            >
+              Split payment
+            </button>
+          </div>
+
+          <div className="form-grid">
+            {mode !== 'FULL' && (
+              <div className="field">
+                <label htmlFor="pay-amount">Amount received</label>
+                <input
+                  id="pay-amount"
+                  className="input"
+                  inputMode="decimal"
+                  aria-invalid={!!amountProblem}
+                  value={amount}
+                  onChange={(e) => setAmount(amountText(e.target.value))}
+                />
+                {amountProblem && <span className="field__error">{amountProblem}</span>}
+              </div>
+            )}
+            {method === 'CASH' && (
+              <div className="field">
+                <label htmlFor="pay-tendered">Cash tendered</label>
+                <input
+                  id="pay-tendered"
+                  className="input"
+                  inputMode="decimal"
+                  aria-invalid={!!tenderedProblem}
+                  value={tendered}
+                  onChange={(e) => setTendered(amountText(e.target.value))}
+                />
+                {tenderedProblem && <span className="field__error">{tenderedProblem}</span>}
+                {change && !change.isNegative() && (
+                  <span className="strong" data-testid="pay-change">
+                    Change {formatMoney(change.toFixed(2))}
+                  </span>
+                )}
+              </div>
+            )}
+            {method === 'FINANCE' && (
+              <FinanceCompanyField
+                id="pay-finance-company"
+                companies={activeCompanies}
+                value={financeCompanyId}
+                onChange={setFinanceCompanyId}
+              />
+            )}
+            {(method === 'CARD' || method === 'ETRANSFER' || method === 'FINANCE') && (
+              <div className="field">
+                <label htmlFor="pay-reference">
+                  {method === 'FINANCE' ? 'Finance' : labelOf(method)} reference (optional)
+                </label>
+                <input
+                  id="pay-reference"
+                  className="input"
+                  value={reference}
+                  onChange={(e) => setReference(e.target.value)}
+                />
+              </div>
             )}
           </div>
-        )}
-        {(method === 'CARD' || method === 'ETRANSFER') && (
-          <div className="field">
-            <label htmlFor="pay-reference">
-              {method === 'CARD' ? 'Card' : 'e-Transfer'} reference (optional)
+          {method === 'ETRANSFER' && (
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={pending}
+                onChange={(e) => setPending(e.target.checked)}
+              />
+              Not in the bank yet — mark as pending (it counts once the Owner or a Manager confirms
+              it)
             </label>
-            <input
-              id="pay-reference"
-              className="input"
-              value={reference}
-              onChange={(e) => setReference(e.target.value)}
-            />
+          )}
+          <p className="muted small" style={{ margin: 0 }} data-testid="pay-help">
+            {methodHelp(method, storeCredit)}
+          </p>
+          {extraNote && (
+            <p className="alert alert--warn small" role="status" data-testid="pay-extra">
+              {extraNote}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="label strong">Split payment</span>
+            <button
+              type="button"
+              className="btn btn--small"
+              onClick={() => {
+                setError(null);
+                setSplit(false);
+              }}
+            >
+              One method only
+            </button>
           </div>
-        )}
-      </div>
-      {method === 'ETRANSFER' && !walkIn && (
-        <label className="checkbox">
-          <input type="checkbox" checked={pending} onChange={(e) => setPending(e.target.checked)} />
-          Not in the bank yet — mark as pending (it counts once the Owner or a Manager confirms it)
-        </label>
-      )}
-      <p className="muted small" style={{ margin: 0 }} data-testid="pay-help">
-        {methodHelp(method, storeCredit)}
-      </p>
-      {extraNote && (
-        <p className="alert alert--warn small" role="status" data-testid="pay-extra">
-          {extraNote}
-        </p>
+          <table className="table form-table" aria-label="Split payment">
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th className="num">Amount</th>
+                <th>Finance company / reference</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, k) => (
+                <tr key={k} data-testid={`split-row-${k}`}>
+                  <td>
+                    <select
+                      className="input"
+                      aria-label={`Payment ${k + 1} method`}
+                      value={r.method}
+                      onChange={(e) => setRow(k, { method: e.target.value as Method })}
+                    >
+                      {METHODS.filter(
+                        (m) => m.value !== 'STORE_CREDIT' || money(storeCredit).greaterThan(0),
+                      ).map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td className="num">
+                    <input
+                      className="input num"
+                      inputMode="decimal"
+                      aria-label={`Payment ${k + 1} amount`}
+                      aria-invalid={!!(r.amount && moneyProblem(r.amount))}
+                      value={r.amount}
+                      onChange={(e) => setRow(k, { amount: amountText(e.target.value) })}
+                    />
+                  </td>
+                  <td>
+                    {r.method === 'FINANCE' ? (
+                      <div className="row">
+                        <select
+                          className="input"
+                          aria-label={`Payment ${k + 1} finance company`}
+                          value={r.financeCompanyId}
+                          onChange={(e) => setRow(k, { financeCompanyId: e.target.value })}
+                        >
+                          <option value="">Choose…</option>
+                          {activeCompanies.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          className="input"
+                          aria-label={`Payment ${k + 1} reference`}
+                          placeholder="Ref (optional)"
+                          value={r.reference}
+                          onChange={(e) => setRow(k, { reference: e.target.value })}
+                        />
+                      </div>
+                    ) : r.method === 'CARD' || r.method === 'ETRANSFER' ? (
+                      <input
+                        className="input"
+                        aria-label={`Payment ${k + 1} reference`}
+                        placeholder="Ref (optional)"
+                        value={r.reference}
+                        onChange={(e) => setRow(k, { reference: e.target.value })}
+                      />
+                    ) : r.method === 'CASH' ? (
+                      <span className="muted small">
+                        Cash counts last; rounded to 5¢ only if it pays the rest
+                      </span>
+                    ) : (
+                      <span className="muted small">Balance {formatMoney(storeCredit)}</span>
+                    )}
+                  </td>
+                  <td>
+                    {rows.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn btn--small"
+                        aria-label={`Remove payment ${k + 1}`}
+                        onClick={() => setRows((list) => list.filter((_, n) => n !== k))}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {rows.length < 6 && (
+            <div>
+              <button
+                type="button"
+                className="btn btn--small"
+                data-testid="split-add"
+                onClick={() => setRows((list) => [...list, emptyRow('CARD')])}
+              >
+                + Add another
+              </button>
+            </div>
+          )}
+          {cashRow && !cashRow.cashRounding.isZero() && (
+            <div className="sum-row muted">
+              <span>Cash rounding (cash pays the rest)</span>
+              <span>
+                {cashRow.cashRounding.isNegative() ? '' : '+'}
+                {cashRow.cashRounding.toFixed(2)}
+              </span>
+            </div>
+          )}
+          {cashRow && cashRow.change.greaterThan(0) && (
+            <div className="sum-row strong" data-testid="split-change">
+              <span>Change</span>
+              <span>{formatMoney(cashRow.change.toFixed(2))}</span>
+            </div>
+          )}
+          {preview.problem && (
+            <p className="alert alert--warn small" role="status" data-testid="split-problem">
+              {preview.problem}
+            </p>
+          )}
+        </>
       )}
       <div className="sum-row strong">
         <span>Remaining after this payment</span>
@@ -384,18 +623,47 @@ function PaymentForm({
       )}
       <div className="dialog__actions">
         <Link className="btn" to={`/sales/invoices/${invoiceId}`}>
-          {saved ? 'Back to the invoice' : 'Cancel'}
+          Cancel
         </Link>
         <button
           type="button"
           className="btn btn--primary"
           data-testid="pay-confirm"
-          disabled={busy || !paying}
-          onClick={() => void submit()}
+          disabled={busy || (split ? !preview.result : !paying)}
+          onClick={() => void (split ? submitSplit() : submit())}
         >
           {busy ? 'Saving…' : 'Confirm & print receipt'}
         </button>
       </div>
     </section>
+  );
+}
+
+function FinanceCompanyField({
+  id,
+  companies,
+  value,
+  onChange,
+}: {
+  id: string;
+  companies: FinanceCompany[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>Finance company</label>
+      <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Choose…</option>
+        {companies.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+      {companies.length === 0 && (
+        <span className="muted small">Add finance companies in Settings → Finance companies.</span>
+      )}
+    </div>
   );
 }

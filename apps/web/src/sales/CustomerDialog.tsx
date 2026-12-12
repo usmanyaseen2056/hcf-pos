@@ -1,4 +1,4 @@
-import { normalizePostalCode } from '@hcf/core';
+import { normalizePostalCode, phoneDigits } from '@hcf/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../api/client';
@@ -146,6 +146,8 @@ export function NewCustomerForm({
   const save = async () => {
     setError(null);
     if (!f.firstName.trim()) return setError('Write the first name.');
+    // Client 2026-12-11: every customer has a name and a phone number (no walk-ins).
+    if (phoneDigits(f.phone).length < 7) return setError('Write the phone number.');
     const hasAddress = f.line1.trim() !== '';
     if (hasAddress && !normalizePostalCode(f.postalCode))
       return setError('The postal code must look like A1A 1A1 (e.g. T2X 0A1).');
@@ -292,7 +294,7 @@ export function NewCustomerForm({
         <div className="field">
           <span className="label">Customer type</span>
           <div className="choice-group" role="group" aria-label="Customer type">
-            {(['REGULAR', 'WALK_IN', 'CREDIT'] as const).map((t) => (
+            {(['REGULAR', 'CREDIT'] as const).map((t) => (
               <button
                 key={t}
                 type="button"

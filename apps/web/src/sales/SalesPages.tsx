@@ -1,27 +1,25 @@
-import { formatMoney, money, percentOf } from '@hcf/core';
+import { formatMoney, money } from '@hcf/core';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
-import { usePublicSettings } from '../api/session';
+import { can, useMe, usePublicSettings } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
 import { formatLogTime } from '../time';
 import { SALE_LISTS, openPdf, type EstimateDetail } from './api';
-import { CustomerDialog } from './CustomerDialog';
 import { EmailDialog, EmailStatus } from './InvoicePage';
-import { amountText, wholeNumber } from '../numbers';
 
-type Filter =
-  'all' | 'estimates' | 'quotations' | 'delivery' | 'balance' | 'completed' | 'cancelled';
+type Filter = 'all' | 'estimates' | 'older' | 'delivery' | 'balance' | 'completed' | 'cancelled';
 const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'estimates', label: 'Estimates' },
-  { value: 'quotations', label: 'Quotations' },
   { value: 'delivery', label: 'Waiting for delivery' },
   { value: 'balance', label: 'Balance due' },
   { value: 'completed', label: 'Completed' },
   { value: 'cancelled', label: 'Cancelled' },
+  // Quotations and rough estimates from before 2026-12-11: readable only.
+  { value: 'older', label: 'Older documents' },
 ];
 
 interface Row {
@@ -42,6 +40,7 @@ export function SalesListPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [page, setPage] = useState(1);
   const timeZone = usePublicSettings().data?.timeZone;
+  const me = useMe().data;
   const list = useQuery({
     queryKey: ['invoices', search, filter, page],
     queryFn: () =>
@@ -59,7 +58,7 @@ export function SalesListPage() {
   return (
     <div className="stack-lg">
       <p className="muted" style={{ margin: 0 }}>
-        Estimates, quotations and invoices — invoice numbers run in order: 184, 185, 186…
+        Estimates and invoices — invoice numbers run in order: 184, 185, 186…
       </p>
       <div className="row">
         <input
@@ -73,9 +72,11 @@ export function SalesListPage() {
             setPage(1);
           }}
         />
-        <Link className="btn" to="/sales/estimates/new">
-          New estimate
-        </Link>
+        {can(me, 'PAYMENT_CONFIRM') && (
+          <Link className="btn" to="/sales/finance">
+            Finance to collect
+          </Link>
+        )}
         <Link className="btn btn--primary" to="/pos">
           New Sale
         </Link>
@@ -168,6 +169,10 @@ export function SalesListPage() {
 
 interface QuotationDetail {
   id: string;
+  /** ESTIMATE (E-…, since 2026-12-11) or an older QUOTATION (Q-…, readable only). */
+  kind: 'ESTIMATE' | 'QUOTATION';
+  /** "Estimate" or "Quotation". */
+  title: string;
   label: string;
   issuedAt: string;
   validUntil: string;
@@ -195,14 +200,18 @@ interface QuotationDetail {
   estimate: { id: string; label: string } | null;
 }
 
-/** A quotation: fixed price until valid-until; print, email, accept / reject, convert to invoice. */
+/**
+ * An Estimate (client 2026-12-11): fixed price until valid-until; print, email, sent / accepted /
+ * rejected, convert to an invoice (stock checked then). Older quotations are shown read only.
+ */
 export function QuotationPage() {
   const { id = '' } = useParams();
   const q = useQuery({
     queryKey: ['quotation', id],
     queryFn: () => api<QuotationDetail>(`/quotations/${id}`),
   });
-  const [fulfilment, setFulfilment] = useState<Record<number, 'DELIVERY' | 'PICKUP'>>({});
+  // One delivery per sale (client request 2): one choice for the whole quotation.
+  const [fulfilment, setFulfilment] = useState<'DELIVERY' | 'PICKUP'>('PICKUP');
   const [emailing, setEmailing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const qc = useQueryClient();
@@ -214,7 +223,8 @@ export function QuotationPage() {
         <LoadState query={q} />
       </section>
     );
-  const closed = ['CONVERTED', 'REJECTED', 'EXPIRED'].includes(d.status) || d.expired;
+  const older = d.kind === 'QUOTATION';
+  const closed = older || ['CONVERTED', 'REJECTED', 'EXPIRED'].includes(d.status) || d.expired;
   const setStatus = async (status: 'SENT' | 'ACCEPTED' | 'REJECTED') => {
     setError(null);
     try {
@@ -229,7 +239,7 @@ export function QuotationPage() {
     try {
       const r = await api<{ id: string }>(`/quotations/${id}/convert`, {
         method: 'POST',
-        body: { fulfilment: d.lines.map((_, k) => fulfilment[k] ?? 'PICKUP') },
+        body: { fulfilment: d.lines.map(() => fulfilment) },
       });
       await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
       void navigate(`/sales/invoices/${r.id}/pay`);
@@ -245,11 +255,11 @@ export function QuotationPage() {
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <div>
           <h2 className="subhead" style={{ fontSize: 22 }}>
-            Quotation {d.label}
+            {d.title} {d.label}
           </h2>
           <p className="muted" style={{ margin: 0 }}>
             {d.customer.name} · prepared by {d.preparedBy} · valid until {d.validUntil}
-            {d.estimate ? ` · from estimate ${d.estimate.label}` : ''}
+            {d.estimate ? ` · from old estimate ${d.estimate.label}` : ''}
           </p>
         </div>
         <span
@@ -262,7 +272,7 @@ export function QuotationPage() {
         </span>
       </div>
       <section className="card">
-        <table className="table" aria-label="Quotation lines">
+        <table className="table" aria-label={`${d.title} lines`}>
           <thead>
             <tr>
               <th>Item</th>
@@ -270,7 +280,6 @@ export function QuotationPage() {
               <th className="num">Unit price</th>
               <th className="num">Discount</th>
               <th className="num">Amount</th>
-              {!closed && <th>Fulfilment</th>}
             </tr>
           </thead>
           <tbody>
@@ -283,24 +292,6 @@ export function QuotationPage() {
                   {money(l.discountAmount).isZero() ? '—' : formatMoney(l.discountAmount)}
                 </td>
                 <td className="num">{formatMoney(l.lineTotal)}</td>
-                {!closed && (
-                  <td>
-                    <select
-                      className="input"
-                      aria-label={`Fulfilment line ${k + 1}`}
-                      value={fulfilment[k] ?? 'PICKUP'}
-                      onChange={(e) =>
-                        setFulfilment({
-                          ...fulfilment,
-                          [k]: e.target.value as 'DELIVERY' | 'PICKUP',
-                        })
-                      }
-                    >
-                      <option value="PICKUP">Customer pickup</option>
-                      <option value="DELIVERY">Delivery</option>
-                    </select>
-                  </td>
-                )}
               </tr>
             ))}
           </tbody>
@@ -319,7 +310,7 @@ export function QuotationPage() {
             <span>{formatMoney(d.totals.taxTotal)}</span>
           </div>
           <div className="sum-row sum-row--total">
-            <span>Quotation total</span>
+            <span>{d.title} total</span>
             <span>{formatMoney(d.totals.total)}</span>
           </div>
         </div>
@@ -334,7 +325,7 @@ export function QuotationPage() {
           Print / PDF
         </button>
         <button type="button" className="btn" onClick={() => setEmailing(true)}>
-          Email quotation
+          Email {d.title.toLowerCase()}
         </button>
         {!closed && (
           <>
@@ -351,6 +342,16 @@ export function QuotationPage() {
             >
               Customer rejected
             </button>
+            <select
+              className="input"
+              aria-label="Fulfilment"
+              style={{ maxWidth: 190 }}
+              value={fulfilment}
+              onChange={(e) => setFulfilment(e.target.value as 'DELIVERY' | 'PICKUP')}
+            >
+              <option value="PICKUP">Customer pickup</option>
+              <option value="DELIVERY">Delivery</option>
+            </select>
             <button type="button" className="btn btn--primary" onClick={() => void convert()}>
               Convert to invoice
             </button>
@@ -362,15 +363,16 @@ export function QuotationPage() {
       </section>
       <EmailStatus documentId={id} />
       <p className="muted small">
-        Quotation = fixed price until the valid-until date. Stock is reserved only when it becomes
-        an invoice.
+        {older
+          ? 'An older quotation (before estimates replaced quotations): readable only.'
+          : 'Estimate = price guaranteed until the valid-until date. Stock is checked and reserved only when it becomes an invoice.'}
       </p>
       {emailing && (
         <EmailDialog
           kind="quotation"
           documentId={id}
           defaultTo={d.customer.email ?? ''}
-          title={`Email quotation ${d.label}`}
+          title={`Email ${d.title.toLowerCase()} ${d.label}`}
           onClose={() => setEmailing(false)}
         />
       )}
@@ -378,7 +380,10 @@ export function QuotationPage() {
   );
 }
 
-/** An estimate: approximate price. Convert it by making a quotation or a sale from it. */
+/**
+ * An old rough estimate (before 2026-12-11, price not fixed): readable only. Its items can still
+ * be opened in the sale screen to make an Estimate or a sale.
+ */
 export function EstimatePage() {
   const { id = '' } = useParams();
   const e = useQuery({
@@ -401,7 +406,7 @@ export function EstimatePage() {
       </p>
       <div>
         <h2 className="subhead" style={{ fontSize: 22 }}>
-          Estimate {d.label}
+          Old estimate {d.label}
         </h2>
         <p className="muted" style={{ margin: 0 }}>
           {d.customer?.name ?? 'No customer'} · prepared by {d.preparedBy} ·{' '}
@@ -409,7 +414,7 @@ export function EstimatePage() {
         </p>
       </div>
       <p className="alert alert--ok">
-        This is an estimate, not a fixed price.{d.notes ? ` Based on: ${d.notes}` : ''}
+        An old estimate: the price was not fixed.{d.notes ? ` Based on: ${d.notes}` : ''}
       </p>
       <section className="card">
         <table className="table" aria-label="Estimate lines">
@@ -459,11 +464,11 @@ export function EstimatePage() {
             className="btn btn--primary"
             to={`/pos?estimate=${id}${d.customer ? `&customer=${d.customer.id}` : ''}`}
           >
-            Make quotation / sale from this estimate
+            Open in the sale screen
           </Link>
         )}
         {d.quotation && (
-          <Link to={`/sales/quotations/${d.quotation.id}`}>Quotation {d.quotation.label} →</Link>
+          <Link to={`/sales/quotations/${d.quotation.id}`}>{d.quotation.label} →</Link>
         )}
         {d.invoice && (
           <Link to={`/sales/invoices/${d.invoice.id}`}>Invoice {d.invoice.label} →</Link>
@@ -473,7 +478,7 @@ export function EstimatePage() {
       {!done && (
         <p className="muted small">
           The sale screen opens with this customer: choose the real products at their final prices,
-          then “Save as Quotation” (or confirm the sale). The estimate is then marked converted.
+          then “Estimate” (or confirm the sale). This old estimate is then marked converted.
         </p>
       )}
       {emailing && (
@@ -483,184 +488,6 @@ export function EstimatePage() {
           defaultTo={d.customer?.email ?? ''}
           title={`Email estimate ${d.label}`}
           onClose={() => setEmailing(false)}
-        />
-      )}
-    </div>
-  );
-}
-
-/** A new estimate written by hand (custom orders whose price is not final yet). */
-export function NewEstimatePage() {
-  const [customer, setCustomer] = useState<{ id: string; name: string } | null>(null);
-  const [choosing, setChoosing] = useState(false);
-  const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState([{ description: '', quantity: '1', estUnitPrice: '' }]);
-  const [error, setError] = useState<string | null>(null);
-  const navigate = useNavigate();
-  const qc = useQueryClient();
-  const amount = (l: (typeof lines)[number]) =>
-    /^\d+$/.test(l.quantity) && /^\d{1,8}(\.\d{1,2})?$/.test(l.estUnitPrice)
-      ? money(l.estUnitPrice).times(l.quantity)
-      : money('0');
-  const subtotal = lines.reduce((t, l) => t.plus(amount(l)), money('0'));
-  const gst = percentOf(subtotal.toFixed(2), '5');
-  const save = async () => {
-    setError(null);
-    try {
-      const r = await api<{ id: string }>('/estimates', {
-        method: 'POST',
-        body: {
-          customerId: customer?.id ?? null,
-          notes: notes || null,
-          lines: lines
-            .filter((l) => l.description.trim())
-            .map((l) => ({
-              description: l.description.trim(),
-              quantity: Number(l.quantity) || 1,
-              estUnitPrice: l.estUnitPrice.trim(),
-            })),
-        },
-      });
-      await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
-      void navigate(`/sales/estimates/${r.id}`);
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-  };
-  return (
-    <div className="stack-lg">
-      <p>
-        <Link to="/sales">← Back to orders</Link>
-      </p>
-      <section className="card stack">
-        <h2 className="card__title">New estimate</h2>
-        <p className="muted small" style={{ margin: 0 }}>
-          For a price that is not final yet (e.g. a custom order). For catalogue items, use the sale
-          screen and “Save as Estimate”.
-        </p>
-        <div className="row">
-          <span>
-            {customer ? (
-              <strong>{customer.name}</strong>
-            ) : (
-              <span className="muted">No customer chosen</span>
-            )}
-          </span>
-          <button type="button" className="btn btn--small" onClick={() => setChoosing(true)}>
-            {customer ? 'Change' : 'Choose customer'}
-          </button>
-        </div>
-        <div className="field">
-          <label htmlFor="est-notes">Based on</label>
-          <input
-            id="est-notes"
-            className="input"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="e.g. Custom sectional, fabric not chosen yet"
-          />
-        </div>
-        <table className="table form-table" aria-label="Estimate lines">
-          <thead>
-            <tr>
-              <th>Item</th>
-              <th className="num">Qty</th>
-              <th className="num">Estimated price</th>
-              <th className="num">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((l, k) => (
-              <tr key={k}>
-                <td>
-                  <input
-                    aria-label={`Line ${k + 1} item`}
-                    className="input"
-                    value={l.description}
-                    onChange={(e) =>
-                      setLines(
-                        lines.map((x, j) => (j === k ? { ...x, description: e.target.value } : x)),
-                      )
-                    }
-                  />
-                </td>
-                <td className="num">
-                  <input
-                    aria-label={`Line ${k + 1} quantity`}
-                    className="input qty-input"
-                    type="number"
-                    min={1}
-                    value={l.quantity}
-                    onChange={(e) =>
-                      setLines(
-                        lines.map((x, j) =>
-                          j === k ? { ...x, quantity: wholeNumber(e.target.value) } : x,
-                        ),
-                      )
-                    }
-                  />
-                </td>
-                <td className="num">
-                  <input
-                    aria-label={`Line ${k + 1} estimated price`}
-                    className="input"
-                    inputMode="decimal"
-                    value={l.estUnitPrice}
-                    onChange={(e) =>
-                      setLines(
-                        lines.map((x, j) =>
-                          j === k ? { ...x, estUnitPrice: amountText(e.target.value) } : x,
-                        ),
-                      )
-                    }
-                  />
-                </td>
-                <td className="num">≈ {formatMoney(amount(l).toFixed(2))}</td>
-              </tr>
-            ))}
-            <tr>
-              <td colSpan={3} className="strong">
-                Estimated subtotal · GST 5% · total
-              </td>
-              <td className="num strong">
-                ≈ {formatMoney(subtotal.toFixed(2))} · {formatMoney(gst.toFixed(2))} ·{' '}
-                {formatMoney(subtotal.plus(gst).toFixed(2))}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div>
-          <button
-            type="button"
-            className="btn btn--small"
-            onClick={() =>
-              setLines([...lines, { description: '', quantity: '1', estUnitPrice: '' }])
-            }
-          >
-            Add line
-          </button>
-        </div>
-        {error && (
-          <p className="alert alert--danger" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="dialog__actions">
-          <Link className="btn" to="/sales">
-            Cancel
-          </Link>
-          <button type="button" className="btn btn--primary" onClick={() => void save()}>
-            Save estimate
-          </button>
-        </div>
-      </section>
-      {choosing && (
-        <CustomerDialog
-          onClose={() => setChoosing(false)}
-          onChosen={(c) => {
-            setCustomer({ id: c.id, name: c.name });
-            setChoosing(false);
-          }}
         />
       )}
     </div>

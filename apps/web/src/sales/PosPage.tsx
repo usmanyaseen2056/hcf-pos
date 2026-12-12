@@ -1,9 +1,9 @@
 import { formatMoney, money, percentOf } from '@hcf/core';
 import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
-import type { Me } from '../api/session';
+import { usePublicSettings, type Me } from '../api/session';
 import { Dialog } from '../components/Dialog';
 import { Thumb } from '../inventory/InventoryPage';
 import { LoadState } from '../settings/common';
@@ -14,6 +14,7 @@ import {
   useApprovers,
   useCatalog,
   useCustomer,
+  useDeliveryPeople,
   useEstimate,
   usePrice,
   type Cart,
@@ -24,9 +25,20 @@ import {
   type PricedCart,
   type PricedLine,
 } from './api';
+import { AddDeliveryCompanyDialog } from './AddDeliveryCompanyDialog';
 import { CustomerDialog } from './CustomerDialog';
-import { SetDialog } from './SetDialog';
+import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
+import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
+import { SetDialog, setChoice, type Taken } from './SetDialog';
 import { amountText, moneyProblem } from '../numbers';
+import { shopToday } from '../time';
+
+/** "2026-12-11" + 30 → "2026-01-10" (calendar days). */
+export function addDaysTo(date: string, days: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
 const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryCharge: '0' };
 const KEY = 'hcf-cart';
@@ -69,6 +81,32 @@ export function lineCheckNote(
   };
 }
 
+/**
+ * The sale screen fills the window (owner request B, 2026-12-08): the products and the cart scroll
+ * separately, so the customer, the total and the payment buttons always stay in view. Only on wide
+ * screens, where products and cart sit side by side; narrow screens keep one long page.
+ */
+function useFillWindow() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      if (window.innerWidth <= 1100) return setHeight(undefined);
+      const scroller = el.closest('.content') ?? document.documentElement;
+      const top = el.getBoundingClientRect().top + scroller.scrollTop;
+      const main = el.closest('.main');
+      const bottom = main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0;
+      setHeight(Math.max(480, Math.floor(window.innerHeight - top - bottom)));
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+  return [ref, height] as const;
+}
+
 /** New Sale (docs/screens/NewSale.dc.html, NewSaleOwner.dc.html). */
 export function PosPage({ me }: { me: Me }) {
   const saved = useMemo(() => loadCart(), []);
@@ -77,14 +115,23 @@ export function PosPage({ me }: { me: Me }) {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [setTile, setSetTile] = useState<Extract<CatalogTile, { kind: 'SET' }> | null>(null);
+  const [photoOf, setPhotoOf] = useState<CatalogTile | null>(null);
   const [discountFor, setDiscountFor] = useState<number | 'bill' | null>(null);
   const [choosingCustomer, setChoosingCustomer] = useState(false);
   const [approval, setApproval] = useState<{ priceKey: string; token: string; by: string } | null>(
     null,
   );
   const [askPin, setAskPin] = useState(false);
+  // Estimate: "valid until" (default today + 30 days, editable) — client 2026-12-11.
+  const timeZone = usePublicSettings().data?.timeZone;
+  const [validUntil, setValidUntil] = useState<string | null>(null);
   const [hideProfit, setHideProfit] = useState(false);
-  const [delivery, setDelivery] = useState({ date: '', windowStart: '', windowEnd: '' });
+  const [delivery, setDelivery] = useState({
+    date: '',
+    windowStart: '',
+    windowEnd: '',
+    deliveryPersonId: '',
+  });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
@@ -109,6 +156,7 @@ export function PosPage({ me }: { me: Me }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const catalog = useCatalog();
+  const [posRef, posHeight] = useFillWindow();
   const cartWithCustomer = { ...cart, customerId: customer?.id ?? null };
   const priced = usePrice(cartWithCustomer);
   const p = cart.lines.length ? priced.data : undefined;
@@ -151,7 +199,13 @@ export function PosPage({ me }: { me: Me }) {
         ...c,
         lines: [
           ...c.lines,
-          { kind: 'ITEM', skuId, quantity: 1, discount: null, fulfilment: 'PICKUP' },
+          {
+            kind: 'ITEM',
+            skuId,
+            quantity: 1,
+            discount: null,
+            fulfilment: c.lines.some((l) => l.fulfilment === 'DELIVERY') ? 'DELIVERY' : 'PICKUP',
+          },
         ],
       };
     });
@@ -159,7 +213,7 @@ export function PosPage({ me }: { me: Me }) {
     setCart(EMPTY);
     setCustomer(null);
     setApproval(null);
-    setDelivery({ date: '', windowStart: '', windowEnd: '' });
+    setDelivery({ date: '', windowStart: '', windowEnd: '', deliveryPersonId: '' });
     sessionStorage.removeItem(ESTIMATE_KEY);
     setError(null);
     sessionStorage.removeItem(KEY);
@@ -167,20 +221,46 @@ export function PosPage({ me }: { me: Me }) {
 
   const token = approval && p && approval.priceKey === p.priceKey ? approval.token : null;
   const needsPin = !!p?.needsApproval && !token;
+  // One delivery per sale (client request 2, docs/screens/NewSale.dc.html): one choice for the
+  // whole sale, given to every line. It used to be one choice per line, so a two-item delivery
+  // showed "Delivery" twice in the cart.
   const hasDelivery = cart.lines.some((l) => l.fulfilment === 'DELIVERY');
+  const saleFulfilment: 'DELIVERY' | 'PICKUP' = hasDelivery ? 'DELIVERY' : 'PICKUP';
+  // "Delivered by" (owner request A): picked by whoever schedules deliveries; a new company is
+  // added only with the Settings permission (the server checks it too).
+  const canPickDriver = me.permissions.includes('DELIVERY_MANAGE');
+  const canAddCompany = me.permissions.includes('SETTINGS_MANAGE');
+  const people = useDeliveryPeople(hasDelivery && canPickDriver);
+  const [addingCompany, setAddingCompany] = useState(false);
+  const chosenPerson = people.data?.find((x) => x.id === delivery.deliveryPersonId);
+  const chooseFulfilment = (f: 'DELIVERY' | 'PICKUP') =>
+    setCart((c) => ({
+      ...c,
+      lines: c.lines.map((l) => ({ ...l, fulfilment: f })),
+      // A pickup has no delivery charge.
+      deliveryCharge: f === 'PICKUP' ? '0' : c.deliveryCharge,
+    }));
 
-  async function run(kind: 'sale' | 'estimate' | 'quotation') {
+  /** Client 2026-12-11: a sale or an estimate always has a customer (name + phone). */
+  async function run(kind: 'sale' | 'estimate', estimateValidUntil?: string) {
     setError(null);
     if (!p) return;
-    if (kind !== 'estimate' && !customer) {
+    if (!customer) {
       setChoosingCustomer(true);
-      return setError('Choose the customer first.');
+      return setError('Choose the customer first (name and phone number).');
     }
-    if (kind !== 'estimate' && needsPin) {
+    if (needsPin) {
+      // The PIN first; then press Estimate / Confirm again.
+      setValidUntil(null);
       setAskPin(true);
       return;
     }
     if (kind === 'sale' && p.problems.length) return setError(p.problems.join(' '));
+    const badTimes =
+      kind === 'sale' && hasDelivery && delivery.date
+        ? timeWindowProblem(delivery.windowStart, delivery.windowEnd)
+        : null;
+    if (badTimes) return setError(badTimes);
     setBusy(true);
     try {
       if (kind === 'sale') {
@@ -191,11 +271,13 @@ export function PosPage({ me }: { me: Me }) {
             approvalToken: token,
             estimateId,
             delivery:
-              hasDelivery && delivery.date
+              hasDelivery && (delivery.date || delivery.deliveryPersonId)
                 ? {
-                    date: delivery.date,
-                    windowStart: delivery.windowStart || null,
-                    windowEnd: delivery.windowEnd || null,
+                    date: delivery.date || null,
+                    // The times count only with a date (owner, 2026-12-09).
+                    windowStart: (delivery.date && delivery.windowStart) || null,
+                    windowEnd: (delivery.date && delivery.windowEnd) || null,
+                    deliveryPersonId: delivery.deliveryPersonId || null,
                   }
                 : null,
           },
@@ -203,29 +285,21 @@ export function PosPage({ me }: { me: Me }) {
         clear();
         await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
         void navigate(`/sales/invoices/${r.id}/pay`);
-      } else if (kind === 'quotation') {
+      } else {
+        // The Estimate (client 2026-12-11): fixed price, valid until a date, E-….
         const r = await api<{ id: string }>('/quotations', {
           method: 'POST',
-          body: { ...cartWithCustomer, approvalToken: token, estimateId },
+          body: {
+            ...cartWithCustomer,
+            approvalToken: token,
+            estimateId,
+            validUntil: estimateValidUntil ?? null,
+          },
         });
+        setValidUntil(null);
         clear();
         await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
         void navigate(`/sales/quotations/${r.id}`);
-      } else {
-        const r = await api<{ id: string }>('/estimates', {
-          method: 'POST',
-          body: {
-            customerId: customer?.id ?? null,
-            cart: {
-              lines: cart.lines,
-              billDiscount: cart.billDiscount,
-              deliveryCharge: cart.deliveryCharge,
-            },
-          },
-        });
-        clear();
-        await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
-        void navigate(`/sales/estimates/${r.id}`);
       }
     } catch (e) {
       setError(errorMessage(e));
@@ -235,8 +309,12 @@ export function PosPage({ me }: { me: Me }) {
   }
 
   return (
-    <div className="pos">
-      <section className="stack">
+    <div
+      className={`pos${posHeight ? ' pos--fill' : ''}`}
+      ref={posRef}
+      style={posHeight ? { height: posHeight } : undefined}
+    >
+      <section className="stack pos__products">
         <p className="muted" style={{ margin: 0 }}>
           Tap a product to add it. Prices are before GST.
         </p>
@@ -264,34 +342,48 @@ export function PosPage({ me }: { me: Me }) {
         {!catalog.data ? (
           <LoadState query={catalog} />
         ) : (
-          <div className="tiles" aria-label="Products">
+          <div className="tiles tiles--products" aria-label="Products">
             {tiles.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                className="tile"
-                aria-label={`${t.name} ${t.variant}`}
-                onClick={() => (t.kind === 'ITEM' ? addItem(t.skuId) : setSetTile(t))}
-              >
-                <Thumb productId={t.productId} hasPhoto={t.hasPhoto} />
-                <span className="strong">{t.name}</span>
-                <span className="muted small">
-                  {t.variant}
-                  {t.kind === 'SET' ? ' · Set' : ''}
-                </span>
-                <span className="tile__price">{formatMoney(t.price)}</span>
-                <span className={`small ${t.available > 0 ? 'muted' : 'field__error'}`}>
-                  {t.kind === 'SET'
-                    ? `${t.available} set${t.available === 1 ? '' : 's'}`
-                    : `${t.available} available`}
-                </span>
-                {showProfit && t.cost !== undefined && money(t.price).greaterThan(0) && (
-                  <span className="small muted">
-                    Cost {formatMoney(t.cost)} ·{' '}
-                    {money(t.price).minus(t.cost).dividedBy(t.price).times(100).toFixed(0)}% margin
-                  </span>
+              <div key={t.key} className="tile tile--product">
+                {t.hasPhoto ? (
+                  <button
+                    type="button"
+                    className="tile__photo"
+                    aria-label={`Photo of ${t.name} ${t.variant}`}
+                    title="See the photo full size"
+                    onClick={() => setPhotoOf(t)}
+                  >
+                    <Thumb productId={t.productId} hasPhoto />
+                  </button>
+                ) : (
+                  <Thumb productId={t.productId} hasPhoto={false} />
                 )}
-              </button>
+                <button
+                  type="button"
+                  className="tile__add"
+                  aria-label={`${t.name} ${t.variant}`}
+                  onClick={() => (t.kind === 'ITEM' ? addItem(t.skuId) : setSetTile(t))}
+                >
+                  <span className="strong">{t.name}</span>
+                  <span className="muted small">
+                    {t.variant}
+                    {t.kind === 'SET' ? ' · Set' : ''}
+                  </span>
+                  <span className="tile__price">{formatMoney(t.price)}</span>
+                  <span className={`small ${t.available > 0 ? 'muted' : 'field__error'}`}>
+                    {t.kind === 'SET'
+                      ? `${t.available} set${t.available === 1 ? '' : 's'}`
+                      : `${t.available} available`}
+                  </span>
+                  {showProfit && t.cost !== undefined && money(t.price).greaterThan(0) && (
+                    <span className="small muted">
+                      Cost {formatMoney(t.cost)} ·{' '}
+                      {money(t.price).minus(t.cost).dividedBy(t.price).times(100).toFixed(0)}%
+                      margin
+                    </span>
+                  )}
+                </button>
+              </div>
             ))}
             {tiles.length === 0 && <p className="muted">No product matches.</p>}
           </div>
@@ -299,204 +391,301 @@ export function PosPage({ me }: { me: Me }) {
       </section>
 
       <aside className="card cart" aria-label="Current sale">
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <h2 className="card__title" style={{ margin: 0 }}>
-            Current sale
-          </h2>
-          {seeCost && (
+        <div className="cart__head">
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <h2 className="card__title" style={{ margin: 0 }}>
+              Current sale
+            </h2>
+            {seeCost && (
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => setHideProfit(!hideProfit)}
+              >
+                {hideProfit ? 'Show profit' : 'Hide profit'}
+              </button>
+            )}
+          </div>
+          {estimateId && (
+            <p className="alert alert--ok small" data-testid="pos-from-estimate">
+              Making an estimate or sale from old estimate {estimate.data?.label ?? ''}: its items
+              are in the cart and can be changed.
+              {fromEstimate?.addYourself.length
+                ? ` Add these yourself (written by hand on the estimate): ${fromEstimate.addYourself.join('; ')}.`
+                : ''}
+            </p>
+          )}
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <div>
+              {customer ? (
+                <>
+                  <span className="strong" data-testid="sale-customer">
+                    {customer.name}
+                  </span>
+                  <span className="muted small block">
+                    {[customer.phone, customerTypeLabel(customer.type)].filter(Boolean).join(' · ')}
+                  </span>
+                </>
+              ) : (
+                <span className="muted">No customer chosen</span>
+              )}
+            </div>
             <button
               type="button"
               className="btn btn--small"
-              onClick={() => setHideProfit(!hideProfit)}
+              onClick={() => setChoosingCustomer(true)}
             >
-              {hideProfit ? 'Show profit' : 'Hide profit'}
+              {customer ? 'Change / New' : 'Choose customer'}
             </button>
-          )}
-        </div>
-        {estimateId && (
-          <p className="alert alert--ok small" data-testid="pos-from-estimate">
-            Making a quotation or sale from estimate {estimate.data?.label ?? ''}: its items are in
-            the cart and can be changed.
-            {fromEstimate?.addYourself.length
-              ? ` Add these yourself (written by hand on the estimate): ${fromEstimate.addYourself.join('; ')}.`
-              : ''}
-          </p>
-        )}
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <div>
-            {customer ? (
-              <>
-                <span className="strong" data-testid="sale-customer">
-                  {customer.name}
-                </span>
-                <span className="muted small block">
-                  {[customer.phone, customerTypeLabel(customer.type)].filter(Boolean).join(' · ')}
-                </span>
-              </>
-            ) : (
-              <span className="muted">No customer chosen</span>
-            )}
           </div>
-          <button
-            type="button"
-            className="btn btn--small"
-            onClick={() => setChoosingCustomer(true)}
-          >
-            {customer ? 'Change / New' : 'Choose customer'}
-          </button>
         </div>
 
-        {cart.lines.length === 0 && <p className="muted">The sale is empty. Tap a product.</p>}
-        {cart.lines.map((line, i) => {
-          const pl = p?.lines[i];
-          return (
-            <CartRow
-              key={i}
-              line={line}
-              priced={pl}
-              showProfit={showProfit}
-              approvedBy={token ? (approval?.by ?? null) : null}
-              onQty={(q) =>
-                q < 1
-                  ? update({ lines: cart.lines.filter((_, k) => k !== i) })
-                  : setLine(i, { quantity: q })
-              }
-              onDiscount={() => setDiscountFor(i)}
-              onFulfilment={(f) => setLine(i, { fulfilment: f })}
-              onRemove={() => update({ lines: cart.lines.filter((_, k) => k !== i) })}
-            />
-          );
-        })}
-
-        {cart.lines.length > 0 && (
-          <>
-            <div className="form-grid">
-              <div className="field">
-                <label htmlFor="delivery-charge">Delivery charge</label>
-                <input
-                  id="delivery-charge"
-                  className="input"
-                  inputMode="decimal"
-                  aria-invalid={!!moneyProblem(cart.deliveryCharge)}
-                  value={cart.deliveryCharge === '0' ? '' : cart.deliveryCharge}
-                  placeholder="0.00"
-                  onChange={(e) =>
-                    update({
-                      deliveryCharge:
-                        amountText(e.target.value) === '' ? '0' : amountText(e.target.value),
-                    })
-                  }
-                />
-                {moneyProblem(cart.deliveryCharge) && (
-                  <span className="field__error">{moneyProblem(cart.deliveryCharge)}</span>
-                )}
-              </div>
-              <div className="field">
-                <span className="label">Bill discount</span>
-                <button type="button" className="btn" onClick={() => setDiscountFor('bill')}>
-                  {cart.billDiscount
-                    ? `Bill discount ${discountText(cart.billDiscount)}`
-                    : 'Add bill discount'}
+        <div className="cart__body" data-testid="cart-body">
+          {/* Problems first: on a small screen they are seen without scrolling the cart. */}
+          {p?.problems.map((x) => (
+            <p key={x} className="alert alert--danger small" role="alert">
+              {x}
+            </p>
+          ))}
+          {p?.needsApproval && (
+            <p className={`alert ${token ? 'alert--ok' : 'alert--danger'} small`} role="status">
+              {token
+                ? `Approved by ${approval?.by}.`
+                : `A Manager or Owner PIN is needed: ${[...new Set(p.lines.flatMap((l) => l.check.reasons))].map((r) => REASON[r]).join(', ')}.`}{' '}
+              {!token && (
+                <button type="button" className="link-button" onClick={() => setAskPin(true)}>
+                  Enter PIN
                 </button>
-              </div>
-              {hasDelivery && (
-                <>
-                  <div className="field">
-                    <label htmlFor="delivery-date">Delivery date (optional)</label>
-                    <input
-                      id="delivery-date"
-                      className="input"
-                      type="date"
-                      value={delivery.date}
-                      onChange={(e) => setDelivery({ ...delivery, date: e.target.value })}
-                    />
-                  </div>
-                  <div className="field">
-                    <span className="label">Time window</span>
-                    <div className="row">
-                      <input
-                        aria-label="From"
-                        className="input"
-                        type="time"
-                        value={delivery.windowStart}
-                        onChange={(e) => setDelivery({ ...delivery, windowStart: e.target.value })}
-                      />
-                      <input
-                        aria-label="To"
-                        className="input"
-                        type="time"
-                        value={delivery.windowEnd}
-                        onChange={(e) => setDelivery({ ...delivery, windowEnd: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                </>
               )}
-            </div>
-            {priced.isError && (
-              <p className="alert alert--danger" role="alert">
-                {errorMessage(priced.error)}
-              </p>
-            )}
-            {p && <Totals p={p} lines={cart.lines.length} showProfit={showProfit} />}
-            {p?.problems.map((x) => (
-              <p key={x} className="alert alert--danger small" role="alert">
-                {x}
-              </p>
-            ))}
-            {p?.needsApproval && (
-              <p className={`alert ${token ? 'alert--ok' : 'alert--danger'} small`} role="status">
-                {token
-                  ? `Approved by ${approval?.by}.`
-                  : `A Manager or Owner PIN is needed: ${[...new Set(p.lines.flatMap((l) => l.check.reasons))].map((r) => REASON[r]).join(', ')}.`}{' '}
-                {!token && (
-                  <button type="button" className="link-button" onClick={() => setAskPin(true)}>
-                    Enter PIN
+            </p>
+          )}
+          {cart.lines.length === 0 && <p className="muted">The sale is empty. Tap a product.</p>}
+          {cart.lines.map((line, i) => {
+            const pl = p?.lines[i];
+            const tile =
+              line.kind === 'SET'
+                ? catalog.data?.find(
+                    (t): t is SetTile => t.kind === 'SET' && t.variantId === line.variantId,
+                  )
+                : undefined;
+            return (
+              <CartRow
+                key={i}
+                line={line}
+                priced={pl}
+                setTile={tile}
+                canChangePieces={
+                  !!tile?.allowPieceRemoval && me.permissions.includes('SET_PIECE_REMOVE')
+                }
+                onPieces={(taken) => {
+                  if (!tile || line.kind !== 'SET') return;
+                  const { price, line: next } = setChoice(tile, taken);
+                  if (!price) return; // at least one piece stays
+                  setLine(i, {
+                    removedSetItemIds: next.kind === 'SET' ? next.removedSetItemIds : [],
+                    setItemQuantities: next.kind === 'SET' ? next.setItemQuantities : [],
+                  });
+                }}
+                showProfit={showProfit}
+                approvedBy={token ? (approval?.by ?? null) : null}
+                onQty={(q) =>
+                  q < 1
+                    ? update({ lines: cart.lines.filter((_, k) => k !== i) })
+                    : setLine(i, { quantity: q })
+                }
+                onDiscount={() => setDiscountFor(i)}
+                onRemove={() => update({ lines: cart.lines.filter((_, k) => k !== i) })}
+              />
+            );
+          })}
+
+          {cart.lines.length > 0 && (
+            <>
+              <div className="form-grid">
+                <div className="field">
+                  <label htmlFor="sale-fulfilment">Fulfilment</label>
+                  <select
+                    id="sale-fulfilment"
+                    className="input"
+                    value={saleFulfilment}
+                    onChange={(e) => chooseFulfilment(e.target.value as 'DELIVERY' | 'PICKUP')}
+                  >
+                    <option value="PICKUP">Customer pickup</option>
+                    <option value="DELIVERY">Delivery</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <span className="label">Bill discount</span>
+                  <button type="button" className="btn" onClick={() => setDiscountFor('bill')}>
+                    {cart.billDiscount
+                      ? `Bill discount ${discountText(cart.billDiscount)}`
+                      : 'Add bill discount'}
                   </button>
+                </div>
+                {hasDelivery && (
+                  <div className="field">
+                    <label htmlFor="delivery-charge">Delivery charge</label>
+                    <input
+                      id="delivery-charge"
+                      className="input"
+                      inputMode="decimal"
+                      aria-invalid={!!moneyProblem(cart.deliveryCharge)}
+                      value={cart.deliveryCharge === '0' ? '' : cart.deliveryCharge}
+                      placeholder="0.00"
+                      onChange={(e) =>
+                        update({
+                          deliveryCharge:
+                            amountText(e.target.value) === '' ? '0' : amountText(e.target.value),
+                        })
+                      }
+                    />
+                    {moneyProblem(cart.deliveryCharge) && (
+                      <span className="field__error">{moneyProblem(cart.deliveryCharge)}</span>
+                    )}
+                  </div>
                 )}
-              </p>
-            )}
-          </>
-        )}
-        {error && (
-          <p className="alert alert--danger" role="alert">
-            {error}
+                {hasDelivery && canPickDriver && (
+                  <div
+                    className="delivered-by form-grid__full"
+                    role="group"
+                    aria-label="Delivered by"
+                  >
+                    <div className="delivered-by__head">
+                      <strong>Delivered by</strong>
+                      <span className="muted small">optional</span>
+                    </div>
+                    <select
+                      aria-label="Delivery company"
+                      className="input"
+                      value={delivery.deliveryPersonId}
+                      onChange={(e) =>
+                        setDelivery({ ...delivery, deliveryPersonId: e.target.value })
+                      }
+                    >
+                      <option value="">Not chosen yet</option>
+                      <DeliveryPeopleOptions people={people.data ?? []} />
+                    </select>
+                    {chosenPerson && (chosenPerson.phone || chosenPerson.address) && (
+                      <div className="small" data-testid="delivered-by-details">
+                        {chosenPerson.phone && (
+                          <span className="block">☎ {chosenPerson.phone}</span>
+                        )}
+                        {chosenPerson.address && (
+                          <span className="block">{chosenPerson.address}</span>
+                        )}
+                      </div>
+                    )}
+                    {canAddCompany ? (
+                      <button
+                        type="button"
+                        className="btn btn--small delivered-by__add"
+                        onClick={() => setAddingCompany(true)}
+                      >
+                        + Add delivery company
+                      </button>
+                    ) : (
+                      <span className="muted small">
+                        To add a new company, ask a Manager or the Owner.
+                      </span>
+                    )}
+                  </div>
+                )}
+                {hasDelivery && (
+                  <DeliveryWhenFields
+                    idPrefix="delivery"
+                    dateLabel="Delivery date (optional)"
+                    date={delivery.date}
+                    onDate={(date) => setDelivery({ ...delivery, date })}
+                    from={delivery.windowStart}
+                    to={delivery.windowEnd}
+                    onTimes={(windowStart, windowEnd) =>
+                      setDelivery({ ...delivery, windowStart, windowEnd })
+                    }
+                  />
+                )}
+              </div>
+              {priced.isError && (
+                <p className="alert alert--danger" role="alert">
+                  {errorMessage(priced.error)}
+                </p>
+              )}
+            </>
+          )}
+          <p className="muted small">
+            Sets: tap a set, then remove a piece or take fewer of it (e.g. 3 of 4 chairs).
           </p>
-        )}
-        <button
-          type="button"
-          className="btn btn--primary btn--main"
-          disabled={!p || busy || priced.isFetching}
-          onClick={() => void run('sale')}
-        >
-          Confirm sale &amp; take payment
-        </button>
-        <div className="row">
-          <button
-            type="button"
-            className="btn"
-            disabled={!p || busy}
-            onClick={() => void run('estimate')}
-          >
-            Save as Estimate
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={!p || busy}
-            onClick={() => void run('quotation')}
-          >
-            Save as Quotation
-          </button>
-          <button type="button" className="btn btn--danger" onClick={clear}>
-            Clear
-          </button>
         </div>
-        <p className="muted small">
-          Sets: tap a set, then remove a piece or take fewer of it (e.g. 3 of 4 chairs).
-        </p>
+
+        <div className="cart__foot">
+          {cart.lines.length > 0 && (
+            <>{p && <Totals p={p} lines={cart.lines.length} showProfit={showProfit} />}</>
+          )}
+          {error && (
+            <p className="alert alert--danger" role="alert">
+              {error}
+            </p>
+          )}
+          {!customer && cart.lines.length > 0 && (
+            <p className="muted small" style={{ margin: 0 }} data-testid="pos-needs-customer">
+              Choose the customer first (name and phone number).
+            </p>
+          )}
+          <button
+            type="button"
+            className="btn btn--primary btn--main"
+            data-testid="pos-confirm"
+            disabled={!p || !customer || busy || priced.isFetching}
+            onClick={() => void run('sale')}
+          >
+            Confirm sale &amp; take payment
+          </button>
+          <div className="row">
+            <button
+              type="button"
+              className="btn"
+              data-testid="pos-estimate"
+              disabled={!p || !customer || busy}
+              onClick={() => {
+                setError(null);
+                setValidUntil(addDaysTo(shopToday(new Date(), timeZone), 30));
+              }}
+            >
+              Estimate
+            </button>
+            <button type="button" className="btn btn--danger" onClick={clear}>
+              Clear
+            </button>
+          </div>
+        </div>
       </aside>
 
+      {photoOf && (
+        <Dialog
+          title={`${photoOf.name} — ${photoOf.variant}`}
+          onClose={() => setPhotoOf(null)}
+          wide
+        >
+          <img
+            className="photo-full"
+            src={`/api/products/${photoOf.productId}/photo`}
+            alt={`${photoOf.name} ${photoOf.variant}`}
+          />
+          <div className="dialog__actions">
+            <button type="button" className="btn" onClick={() => setPhotoOf(null)}>
+              Close
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {addingCompany && (
+        <AddDeliveryCompanyDialog
+          onClose={() => setAddingCompany(false)}
+          onAdded={(id) => {
+            setDelivery((d) => ({ ...d, deliveryPersonId: id }));
+            setAddingCompany(false);
+          }}
+        />
+      )}
       {choosingCustomer && (
         <CustomerDialog
           onClose={() => setChoosingCustomer(false)}
@@ -513,7 +702,7 @@ export function PosPage({ me }: { me: Me }) {
           canRemove={setTile.allowPieceRemoval && me.permissions.includes('SET_PIECE_REMOVE')}
           onClose={() => setSetTile(null)}
           onAdd={(line) => {
-            update({ lines: [...cart.lines, line] });
+            update({ lines: [...cart.lines, { ...line, fulfilment: saleFulfilment }] });
             setSetTile(null);
           }}
         />
@@ -546,6 +735,43 @@ export function PosPage({ me }: { me: Me }) {
           }}
         />
       )}
+      {validUntil !== null && (
+        <Dialog title="Save estimate" onClose={() => setValidUntil(null)}>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Estimate for {customer?.name ?? ''}: the prices are guaranteed until this date.
+          </p>
+          <div className="field">
+            <label htmlFor="estimate-valid-until">Price guaranteed until</label>
+            <input
+              id="estimate-valid-until"
+              className="input"
+              type="date"
+              min={shopToday(new Date(), timeZone)}
+              value={validUntil}
+              onChange={(e) => setValidUntil(e.target.value)}
+            />
+          </div>
+          {error && (
+            <p className="alert alert--danger" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="dialog__actions">
+            <button type="button" className="btn" onClick={() => setValidUntil(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              data-testid="estimate-save"
+              disabled={busy || !validUntil}
+              onClick={() => void run('estimate', validUntil)}
+            >
+              {busy ? 'Saving…' : 'Save estimate'}
+            </button>
+          </div>
+        </Dialog>
+      )}
       {askPin && p && (
         <ApprovalDialog
           priced={p}
@@ -560,23 +786,40 @@ export function PosPage({ me }: { me: Me }) {
   );
 }
 
+type SetTile = Extract<CatalogTile, { kind: 'SET' }>;
+
+/** Units taken per piece of a set line in the cart (all of them unless lowered or removed). */
+export function takenOf(line: CartLine): Taken {
+  if (line.kind !== 'SET') return {};
+  const taken: Taken = {};
+  for (const id of line.removedSetItemIds) taken[id] = 0;
+  for (const q of line.setItemQuantities) taken[q.setItemId] = q.quantity;
+  return taken;
+}
+
 function CartRow({
   line,
   priced,
+  setTile,
+  canChangePieces,
+  onPieces,
   showProfit,
   approvedBy,
   onQty,
   onDiscount,
-  onFulfilment,
   onRemove,
 }: {
   line: CartLine;
   priced: PricedLine | undefined;
+  /** The set's tile (its pieces), for set lines. */
+  setTile?: SetTile;
+  /** The set allows it and the person has SET_PIECE_REMOVE. */
+  canChangePieces: boolean;
+  onPieces: (taken: Taken) => void;
   showProfit: boolean;
   approvedBy: string | null;
   onQty: (q: number) => void;
   onDiscount: () => void;
-  onFulfilment: (f: 'DELIVERY' | 'PICKUP') => void;
   onRemove: () => void;
 }) {
   const label = priced?.description ?? '…';
@@ -586,6 +829,11 @@ function CartRow({
         <div>
           <span className="strong">{label}</span>
           <span className="muted small block">{priced?.detail}</span>
+          {priced?.priceNote && (
+            <span className="small block" data-testid="price-note">
+              {priced.priceNote}
+            </span>
+          )}
         </div>
         <span className="strong num">{priced ? formatMoney(priced.lineTotal) : ''}</span>
       </div>
@@ -614,20 +862,18 @@ function CartRow({
             : ''}
         </span>
       </div>
+      {setTile && (
+        <SetPieces
+          tile={setTile}
+          taken={takenOf(line)}
+          canChange={canChangePieces}
+          onChange={onPieces}
+        />
+      )}
       <div className="row small">
         <button type="button" className="link-button" onClick={onDiscount}>
           Edit discount
         </button>
-        <select
-          className="input"
-          aria-label={`Fulfilment ${label}`}
-          value={line.fulfilment}
-          onChange={(e) => onFulfilment(e.target.value as 'DELIVERY' | 'PICKUP')}
-          style={{ maxWidth: 170, height: 34 }}
-        >
-          <option value="PICKUP">Customer pickup</option>
-          <option value="DELIVERY">Delivery</option>
-        </select>
         <button type="button" className="link-button" onClick={onRemove}>
           Remove
         </button>
@@ -656,6 +902,76 @@ function CartRow({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The pieces of a set line in the cart (client request 3): take fewer of a piece (3 of 4 chairs)
+ * or remove it, right here. The server prices the line again by calculations.md §5.
+ */
+function SetPieces({
+  tile,
+  taken,
+  canChange,
+  onChange,
+}: {
+  tile: SetTile;
+  taken: Taken;
+  canChange: boolean;
+  onChange: (taken: Taken) => void;
+}) {
+  const units = (id: string, quantity: number) => taken[id] ?? quantity;
+  const left = tile.pieces.filter((x) => units(x.setItemId, x.quantity) > 0).length;
+  const set = (id: string, n: number) => onChange({ ...taken, [id]: n });
+  return (
+    <ul className="cart-pieces" aria-label={`Pieces of ${tile.name}`}>
+      {tile.pieces.map((x) => {
+        const n = units(x.setItemId, x.quantity);
+        const last = n > 0 && left === 1;
+        return (
+          <li key={x.setItemId} data-removed={n === 0 || undefined}>
+            <span className="cart-pieces__name">
+              {x.quantity > 1 ? `${n} of ${x.quantity} × ` : ''}
+              {x.name}
+            </span>
+            {canChange && (
+              <span className="cart-pieces__actions">
+                {x.quantity > 1 && n > 0 && (
+                  <span className="qty qty--small">
+                    <button
+                      type="button"
+                      aria-label={`One less ${x.name}`}
+                      disabled={n <= 1}
+                      onClick={() => set(x.setItemId, n - 1)}
+                    >
+                      −
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`One more ${x.name}`}
+                      disabled={n >= x.quantity}
+                      onClick={() => set(x.setItemId, n + 1)}
+                    >
+                      +
+                    </button>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="btn btn--small"
+                  disabled={last}
+                  title={last ? 'A set line keeps at least one piece' : undefined}
+                  aria-label={`${n > 0 ? 'Remove' : 'Put back'} ${x.name}`}
+                  onClick={() => set(x.setItemId, n > 0 ? 0 : x.quantity)}
+                >
+                  {n > 0 ? 'Remove' : 'Put back'}
+                </button>
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

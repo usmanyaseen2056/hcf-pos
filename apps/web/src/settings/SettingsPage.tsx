@@ -5,6 +5,7 @@ import { BackupTab } from './BackupTab';
 import { DriveTab } from './DriveTab';
 import { BusinessTab } from './BusinessTab';
 import { CategoriesTab } from './CategoriesTab';
+import { FinanceCompaniesTab } from './FinanceCompaniesTab';
 import { DeliveryPeopleTab, DiscountsTab, TaxTab } from './RulesTabs';
 import { UsersTab } from './UsersTab';
 
@@ -15,6 +16,7 @@ const TABS = [
   { path: 'categories', label: 'Categories' },
   { path: 'discounts', label: 'Discounts & profit' },
   { path: 'delivery-people', label: 'Delivery people' },
+  { path: 'finance-companies', label: 'Finance companies' },
   { path: 'backup', label: 'Backup' },
   { path: 'drive', label: 'Google Drive' },
   { path: 'activity', label: 'Activity log' },
@@ -39,6 +41,7 @@ export function SettingsPage({ me }: { me: Me }) {
         <Route path="categories" element={<CategoriesTab />} />
         <Route path="discounts" element={<DiscountsTab />} />
         <Route path="delivery-people" element={<DeliveryPeopleTab />} />
+        <Route path="finance-companies" element={<FinanceCompaniesTab />} />
         <Route path="backup" element={<BackupTab />} />
         <Route path="drive" element={<DriveTab />} />
         <Route path="activity" element={<ActivityTab />} />

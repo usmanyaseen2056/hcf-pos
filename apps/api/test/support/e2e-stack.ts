@@ -182,6 +182,11 @@ async function main() {
         DRIVE_MODE: 'folder',
         DRIVE_FOLDER: E2E_DRIVE_DIR,
         LOG_LEVEL: 'warn',
+        // The browser tests sign in many times a minute; production always keeps the limit.
+        SIGN_IN_LIMIT: 'off',
+        // No internet for address suggestions (a port nothing answers on): the tests never depend
+        // on an outside service, and typing an address by hand must still work.
+        ADDRESS_SUGGEST_URL: 'http://127.0.0.1:9',
       },
     }),
     run(process.execPath, [path.join(WEB_DIR, 'node_modules', 'vite', 'bin', 'vite.js')], {

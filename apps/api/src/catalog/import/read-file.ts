@@ -16,8 +16,8 @@ import {
   MAX_IMPORT_ROWS,
   PRODUCT_COLUMNS,
   PRODUCT_SHEET,
-  SET_SIZE_COLUMNS,
-  SET_SIZE_SHEET,
+  SET_COLUMNS,
+  SET_SHEET,
   type Column,
 } from './template.js';
 
@@ -34,7 +34,8 @@ export interface SheetData {
 
 export interface ImportFile {
   products: SheetData;
-  setSizes: SheetData | null;
+  /** The "Sets" sheet (sets built from products), if the file has it. */
+  sets: SheetData | null;
   /** Harmless remarks, e.g. a column the import does not use. */
   notes: string[];
 }
@@ -139,11 +140,12 @@ async function readXlsx(bytes: Buffer): Promise<ImportFile> {
   const notes: string[] = [];
   const result: ImportFile = {
     products: readSheet(products, PRODUCT_COLUMNS, notes),
-    setSizes: null,
+    sets: null,
     notes,
   };
-  const sizes = wb.getWorksheet(SET_SIZE_SHEET);
-  if (sizes) result.setSizes = readSheet(sizes, SET_SIZE_COLUMNS, notes);
+  if (wb.getWorksheet('Set sizes')) throw oldTemplate();
+  const sets = wb.getWorksheet(SET_SHEET);
+  if (sets) result.sets = readSheet(sets, SET_COLUMNS, notes);
   return result;
 }
 
@@ -207,6 +209,12 @@ export function cellText(value: ExcelJS.CellValue): string {
   return clean.trim().slice(0, MAX_CELL_CHARS);
 }
 
+/** Files made from the template before sets were built from products (2026-12-07). */
+const oldTemplate = () =>
+  refuseFile(
+    'This file uses the old template (with "Sell as", "Piece" and "Set price"). Download the new template: single items go on "Products" and sets on "Sets".',
+  );
+
 const normal = (header: string) =>
   header.replace(/\*/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -217,6 +225,8 @@ function matchColumns(
   columns: readonly Column[],
   notes: string[],
 ): SheetData {
+  if (header.some((h) => ['sell as', 'set price', 'piece'].includes(normal(h ?? ''))))
+    throw oldTemplate();
   const map = new Map<string, number>();
   header.forEach((h, i) => {
     const column = columns.find((c) => normal(c.header) === normal(h));
@@ -260,7 +270,7 @@ function readCsv(bytes: Buffer): ImportFile {
       PRODUCT_COLUMNS,
       notes,
     ),
-    setSizes: null,
+    sets: null,
     notes,
   };
 }

@@ -6,11 +6,12 @@
  * activity log and an outbox event. If anything fails, nothing is kept and no number is used.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { documentTotals, lineAmounts, money, round2, taxRateOn } from '@hcf/core';
+import { lineAmounts, money, phoneDigits, round2, sum } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
 import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
@@ -19,8 +20,16 @@ import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { loadInventory } from '../inventory/stock-view.js';
 import { customerName } from './customers.service.js';
+import { quoteLabel, quoteName } from './doc-labels.js';
 import { DeliveriesService, ScheduleSchema } from './deliveries.service.js';
-import { CartSchema, priceCart, type Cart, type FixedPrice, type PricedCart } from './pricing.js';
+import {
+  CartSchema,
+  priceCart,
+  type Cart,
+  type FixedPrice,
+  type PricedCart,
+  type SetSnapshotItem,
+} from './pricing.js';
 
 const note = z
   .string()
@@ -46,32 +55,33 @@ export const QuotationSchema = CartSchema.extend({
   estimateId: z.uuid().nullish(),
 });
 
-const moneyText = z
-  .string()
-  .trim()
-  .regex(/^\d{1,8}(\.\d{1,2})?$/, 'Use an amount like 2450 or 2450.00');
-export const EstimateSchema = z.object({
-  customerId: z.uuid().nullish(),
-  notes: note,
-  /** From the sale screen … */
-  cart: CartSchema.omit({ customerId: true }).nullish(),
-  /** … or written by hand (custom orders whose price is not final). */
-  lines: z
-    .array(
-      z.object({
-        description: z.string().trim().min(1).max(200),
-        quantity: z.number().int().min(1).max(1000),
-        estUnitPrice: moneyText,
-      }),
-    )
-    .max(60)
-    .default([]),
-});
+/** An estimate's price is guaranteed for 30 days unless changed (client 2026-12-11). */
+export const QUOTE_VALID_DAYS = 30;
 
-export const QUOTE_VALID_DAYS = 7;
 export const APPROVAL_ACTION = 'SALE_PRICE';
 
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
+
+/**
+ * Client 2026-12-11: every sale and estimate has a customer with a name and a phone number (no
+ * walk-ins). Old walk-in records are kept, hidden, and cannot be chosen for a new sale.
+ */
+export async function requireSaleCustomer(db: Pick<Tx, 'customer'>, customerId: string | null) {
+  const customer = customerId ? await db.customer.findUnique({ where: { id: customerId } }) : null;
+  if (!customer?.isActive || customer.mergedIntoId)
+    throw refuse('NO_CUSTOMER', 'Choose the customer first (name and phone number).');
+  if (customer.type === 'WALK_IN')
+    throw refuse(
+      'NO_CUSTOMER',
+      'Walk-in customers are no longer used: choose or add the customer (name and phone number).',
+    );
+  if (phoneDigits(customer.phone ?? '').length < 7)
+    throw refuse(
+      'CUSTOMER_NEEDS_PHONE',
+      `Add a phone number to ${customerName(customer)} first (Customers → Edit).`,
+    );
+  return customer;
+}
 
 @Injectable()
 export class SalesService {
@@ -125,6 +135,7 @@ export class SalesService {
   }
 
   async confirm(input: ConfirmInput, by: AuthContext) {
+    await requireSaleCustomer(this.prisma, input.customerId);
     const first = await priceCart(this.prisma, input, by, this.clock.now());
     const approvedBy = await this.approverFor(first, input.approvalToken, by);
     const result = await runInTransaction(this.prisma, (tx) =>
@@ -150,11 +161,6 @@ export class SalesService {
   ) {
     const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
     if (!customer?.isActive) throw refuse('NO_CUSTOMER', 'Choose an active customer.');
-    if (customer.type === 'WALK_IN' && input.lines.some((l) => l.fulfilment === 'DELIVERY'))
-      throw refuse(
-        'DELIVERY_NEEDS_CUSTOMER',
-        'A delivery needs a named customer with an address, not a walk-in customer.',
-      );
     const priced = await priceCart(tx, input, by, this.clock.now(), {
       ...(from.fixed ? { fixed: from.fixed, skipLimitCheck: true } : {}),
       ...(from.billDiscountAmount !== undefined
@@ -222,7 +228,6 @@ export class SalesService {
           lineNo: l.index + 1,
           lineType: l.kind,
           description: l.description,
-          setSizeId: l.setSizeId,
           variantId: l.variantId,
           priceRule: l.priceRule,
           quantity: l.quantity,
@@ -268,10 +273,11 @@ export class SalesService {
         });
     }
 
-    // Delivery lines can be scheduled right away (Phase 06 flow).
+    // Delivery lines can be scheduled right away (Phase 06 flow). A company chosen without a date
+    // still makes the delivery ("no date yet"; the date is set later) — owner request A, 2026-12-08.
     let deliveryId: string | null = null;
     const deliveryLines = priced.lines.filter((l) => l.fulfilment === 'DELIVERY');
-    if (input.delivery?.date && deliveryLines.length) {
+    if ((input.delivery?.date || input.delivery?.deliveryPersonId) && deliveryLines.length) {
       const items = componentIds.filter((c) => deliveryLines.some((l) => l.index + 1 === c.lineNo));
       const d = await this.deliveries.scheduleInTx(
         tx,
@@ -321,28 +327,17 @@ export class SalesService {
   }
 
   /**
-   * What the sale screen can sell: every active single item (one tile per colour), every set size
-   * per colour, and the pieces of sets that may be sold on their own. With availability; purchase
-   * cost only for SEE_COST_PROFIT.
+   * What the sale screen can sell: every active single item (one tile per colour) and every set
+   * (one tile per colour version), with availability; purchase cost only for SEE_COST_PROFIT.
+   * A set's pieces are single items, so each piece is also a tile of its own.
    */
   async catalog(by: AuthContext) {
     const seeCost = by.permissions.has('SEE_COST_PROFIT');
     const rows = (await loadInventory(this.prisma, { isActive: true }, 100_000)).filter(
       (r) => r.active,
     );
-    const products = await this.prisma.product.findMany({
-      where: { id: { in: [...new Set(rows.map((r) => r.productId))] } },
-      select: {
-        id: true,
-        allowPieceRemoval: true,
-        pieceRemovalRule: true,
-        pieces: { select: { id: true, sellSeparately: true } },
-      },
-    });
-    const productOf = new Map(products.map((p) => [p.id, p]));
     const tiles = [];
     for (const r of rows) {
-      const p = productOf.get(r.productId)!;
       if (r.sellAs === 'SINGLE') {
         const s = r.skus[0]!;
         tiles.push({
@@ -361,57 +356,35 @@ export class SalesService {
         });
         continue;
       }
-      for (const size of r.setSizes) {
-        tiles.push({
-          kind: 'SET' as const,
-          key: `${size.id}|${r.variantId}`,
-          setSizeId: size.id,
-          variantId: r.variantId,
-          productId: r.productId,
-          name: r.setSizes.length > 1 ? `${r.product} (${size.name})` : r.product,
-          sizeName: size.name,
-          variant: r.variant,
-          category: r.category,
-          hasPhoto: r.hasPhoto,
-          price: size.price,
-          available: size.available,
-          allowPieceRemoval: p.allowPieceRemoval,
-          pieceRemovalRule: p.pieceRemovalRule,
-          pieces: size.components.map((c) => {
-            const sku = r.skus.find((x) => x.pieceId === c.pieceId)!;
-            return {
-              pieceId: c.pieceId,
-              name: sku.piece,
-              quantity: c.quantity,
-              price: sku.price,
-              skuId: sku.skuId,
-              code: sku.code,
-              available: sku.available,
-              sellSeparately: p.pieces.find((x) => x.id === c.pieceId)?.sellSeparately ?? false,
-            };
-          }),
-          ...(seeCost ? { cost: size.cost } : {}),
-        });
-      }
-      // The pieces that may be sold on their own ("Can be sold alone"): one item tile each,
-      // e.g. "Test Bistro Set — Chair", at the piece's own price and its own stock.
-      for (const s of r.skus) {
-        if (!s.isActive || !p.pieces.find((x) => x.id === s.pieceId)?.sellSeparately) continue;
-        tiles.push({
-          kind: 'ITEM' as const,
-          key: s.skuId,
-          skuId: s.skuId,
-          productId: r.productId,
-          name: `${r.product} — ${s.piece}`,
-          variant: r.variant,
-          code: s.code,
-          category: r.category,
-          hasPhoto: r.hasPhoto,
-          price: s.price,
-          available: s.available,
-          ...(seeCost ? { cost: s.avgCost } : {}),
-        });
-      }
+      const F = sum(r.pieces.map((x) => money(x.priceInSet).times(x.quantity)));
+      tiles.push({
+        kind: 'SET' as const,
+        key: r.variantId,
+        variantId: r.variantId,
+        productId: r.productId,
+        name: r.product,
+        variant: r.variant,
+        category: r.category,
+        hasPhoto: r.hasPhoto,
+        price: r.price,
+        available: r.available,
+        allowPieceRemoval: r.allowPieceRemoval,
+        pieceRemovalRule: r.pieceRemovalRule,
+        /** The overall set discount (F − S), lost when pieces are left out (INDIVIDUAL_PRICES). */
+        setDiscount: F.minus(money(r.price)).toFixed(2),
+        pieces: r.pieces.map((x) => ({
+          setItemId: x.setItemId,
+          name: x.name,
+          variant: x.variant,
+          quantity: x.quantity,
+          priceInSet: x.priceInSet,
+          price: x.price,
+          skuId: x.skuId,
+          code: x.code,
+          available: x.available,
+        })),
+        ...(seeCost ? { cost: r.cost } : {}),
+      });
     }
     return tiles;
   }
@@ -427,13 +400,15 @@ export class SalesService {
         fromEstimate: { select: { id: true, number: true } },
       },
     });
-    if (!q) throw new AppError('NOT_FOUND', 'Quotation not found.', HttpStatus.NOT_FOUND);
+    if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
     const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
     const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
     const validUntil = q.validUntil.toISOString().slice(0, 10);
     return {
       id: q.id,
-      label: `Q-${q.number}`,
+      kind: q.kind,
+      label: quoteLabel(q),
+      title: quoteName(q),
       issuedAt: q.issuedAt.toISOString(),
       validUntil,
       expired: q.status === 'EXPIRED' || (validUntil < today && q.status !== 'CONVERTED'),
@@ -475,7 +450,7 @@ export class SalesService {
         customer: true,
         createdBy: { select: { fullName: true } },
         lines: { orderBy: { lineNo: 'asc' } },
-        quotation: { select: { id: true, number: true } },
+        quotation: { select: { id: true, number: true, kind: true } },
         invoice: { select: { id: true, number: true } },
       },
     });
@@ -506,7 +481,7 @@ export class SalesService {
         taxTotal: e.estTaxTotal.toFixed(2),
         total: e.estTotal.toFixed(2),
       },
-      quotation: e.quotation ? { id: e.quotation.id, label: `Q-${e.quotation.number}` } : null,
+      quotation: e.quotation ? { id: e.quotation.id, label: quoteLabel(e.quotation) } : null,
       invoice: e.invoice ? { id: e.invoice.id, label: `#${e.invoice.number}` } : null,
       /** The cart to open the sale screen with (estimates made on the sale screen). */
       cart: (e.cart as Omit<Cart, 'customerId'> | null) ?? null,
@@ -516,12 +491,13 @@ export class SalesService {
   // ── Quotations ───────────────────────────────────────────────────────────
 
   async saveQuotation(input: z.output<typeof QuotationSchema>, by: AuthContext) {
-    // A quotation keeps only whole pieces taken or removed (QuotationLine.removedPieceIds).
-    if (input.lines.some((l) => l.kind === 'SET' && l.pieceQuantities.length > 0))
+    // An estimate keeps only whole pieces taken or removed (QuotationLine.removedItemIds).
+    if (input.lines.some((l) => l.kind === 'SET' && l.setItemQuantities.length > 0))
       throw refuse(
         'PARTIAL_PIECES_NOT_QUOTED',
-        'A quotation cannot hold part of a piece (e.g. 3 of 4 chairs). Add those pieces on their own instead (search the piece name).',
+        'An estimate cannot hold part of a piece (e.g. 3 of 4 chairs). Add those pieces on their own instead (search the item name).',
       );
+    await requireSaleCustomer(this.prisma, input.customerId);
     const priced = await priceCart(this.prisma, input, by, this.clock.now());
     // Stock is not reserved by a quotation, so only the price problems count here.
     priced.problems = priced.problems.filter((p) => !/ available, /.test(p));
@@ -533,10 +509,45 @@ export class SalesService {
       const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
       const validUntil = input.validUntil ?? addDays(today, QUOTE_VALID_DAYS);
       if (validUntil < today) throw refuse('BAD_DATE', 'The valid-until date is in the past.');
-      const num = await nextNumber(tx, 'QUOTATION');
+      // Client 2026-12-11: the one customer document is the Estimate (E-…).
+      const num = await nextNumber(tx, 'ESTIMATE');
       const t = priced.totals;
+      const setSnapshots = new Map<string, SetSnapshotItem[]>();
+      for (const pricedLine of priced.lines) {
+        if (pricedLine.kind !== 'SET') continue;
+        const variant = await tx.variant.findUnique({
+          where: { id: pricedLine.variantId },
+          include: {
+            product: {
+              include: {
+                setItems: {
+                  orderBy: { sortOrder: 'asc' },
+                  include: { item: true, skus: true },
+                },
+              },
+            },
+          },
+        });
+        if (!variant || variant.product.sellAs !== 'SET') continue;
+        const snapshot: SetSnapshotItem[] = variant.product.setItems.flatMap((setItem) => {
+          const link = setItem.skus.find((x) => x.variantId === variant.id);
+          return link
+            ? [
+                {
+                  setItemId: setItem.id,
+                  skuId: link.skuId,
+                  pieceName: setItem.item.name,
+                  quantity: setItem.quantity,
+                  priceInSet: link.priceInSet.toFixed(2),
+                },
+              ]
+            : [];
+        });
+        setSnapshots.set(pricedLine.variantId, snapshot);
+      }
       const quotation = await tx.quotation.create({
         data: {
+          kind: 'ESTIMATE',
           number: num.number,
           customerId: customer.id,
           validUntil: new Date(`${validUntil}T00:00:00Z`),
@@ -551,14 +562,18 @@ export class SalesService {
           lines: {
             create: priced.lines.map((l) => {
               const line = input.lines[l.index]!;
+              const setSnapshot =
+                line.kind === 'SET' ? (setSnapshots.get(line.variantId) ?? null) : null;
               return {
                 lineNo: l.index + 1,
                 lineType: l.kind,
                 description: `${l.description} — ${l.detail}`,
                 skuId: line.kind === 'ITEM' ? line.skuId : null,
-                setSizeId: line.kind === 'SET' ? line.setSizeId : null,
                 variantId: line.kind === 'SET' ? line.variantId : null,
-                removedPieceIds: line.kind === 'SET' ? line.removedPieceIds : [],
+                removedItemIds: line.kind === 'SET' ? line.removedSetItemIds : [],
+                setSnapshot: setSnapshot
+                  ? (setSnapshot as unknown as Prisma.InputJsonValue)
+                  : Prisma.DbNull,
                 quantity: l.quantity,
                 unitPrice: l.unitPrice,
                 discountType: l.discount?.type ?? null,
@@ -580,13 +595,13 @@ export class SalesService {
       }
       await this.activity.log(
         {
-          action: 'QUOTATION_CREATED',
+          action: 'ESTIMATE_CREATED',
           userId: by.userId,
           workstationId: by.workstationId,
           entityType: 'Quotation',
           entityId: quotation.id,
           details: {
-            quotation: num.label,
+            estimate: num.label,
             customer: customerName(customer),
             total: t.total,
             validUntil,
@@ -607,16 +622,17 @@ export class SalesService {
       where: { id: quotationId },
       include: { lines: { orderBy: { lineNo: 'asc' } } },
     });
-    if (!q) throw new AppError('NOT_FOUND', 'Quotation not found.', HttpStatus.NOT_FOUND);
+    if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
     const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
     const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
+    const label = quoteLabel(q);
     if (q.status === 'CONVERTED')
-      throw refuse('ALREADY_CONVERTED', `Q-${q.number} is already an invoice.`);
-    if (q.status === 'REJECTED') throw refuse('REJECTED', `Q-${q.number} was rejected.`);
+      throw refuse('ALREADY_CONVERTED', `${label} is already an invoice.`);
+    if (q.status === 'REJECTED') throw refuse('REJECTED', `${label} was rejected.`);
     if (q.status === 'EXPIRED' || q.validUntil.toISOString().slice(0, 10) < today)
       throw refuse(
         'QUOTATION_EXPIRED',
-        `Q-${q.number} was valid until ${q.validUntil.toISOString().slice(0, 10)}. Make a new quotation.`,
+        `${label} was valid until ${q.validUntil.toISOString().slice(0, 10)}. Make a new estimate.`,
       );
     const fixed: FixedPrice[] = [];
     let billShares = round2('0');
@@ -630,14 +646,18 @@ export class SalesService {
         discount,
       });
       billShares = billShares.plus(money(l.discountAmount.toString()).minus(own.discountAmount));
-      fixed.push({ unitPrice: l.unitPrice.toFixed(2), discount });
+      const snapshotValue = (l as typeof l & { setSnapshot?: unknown }).setSnapshot;
+      const setSnapshot =
+        l.lineType === 'SET' && Array.isArray(snapshotValue)
+          ? (snapshotValue as unknown as SetSnapshotItem[])
+          : null;
+      fixed.push({ unitPrice: l.unitPrice.toFixed(2), discount, setSnapshot });
       return l.lineType === 'SET'
         ? {
             kind: 'SET' as const,
-            setSizeId: l.setSizeId!,
             variantId: l.variantId!,
-            removedPieceIds: l.removedPieceIds,
-            pieceQuantities: [],
+            removedSetItemIds: l.removedItemIds ?? [],
+            setItemQuantities: [],
             quantity: l.quantity,
             discount,
             fulfilment: 'PICKUP' as const,
@@ -676,6 +696,7 @@ export class SalesService {
     by: AuthContext,
   ) {
     const { q, fixed, billDiscountAmount, lines } = await this.quotationAsSale(quotationId);
+    await requireSaleCustomer(this.prisma, q.customerId);
     const cart: ConfirmInput = {
       customerId: q.customerId,
       lines: lines.map((l, i) => ({ ...l, fulfilment: input.fulfilment[i] ?? 'PICKUP' })),
@@ -701,12 +722,15 @@ export class SalesService {
       await tx.quotation.update({ where: { id: q.id }, data: { status: 'CONVERTED' } });
       await this.activity.log(
         {
-          action: 'QUOTATION_CONVERTED',
+          action: q.kind === 'ESTIMATE' ? 'ESTIMATE_CONVERTED' : 'QUOTATION_CONVERTED',
           userId: by.userId,
           workstationId: by.workstationId,
           entityType: 'Quotation',
           entityId: q.id,
-          details: { quotation: `Q-${q.number}`, invoice: result.number },
+          details: {
+            [q.kind === 'ESTIMATE' ? 'estimate' : 'quotation']: quoteLabel(q),
+            invoice: result.number,
+          },
         },
         tx,
       );
@@ -716,17 +740,17 @@ export class SalesService {
 
   async setQuotationStatus(id: string, status: 'SENT' | 'ACCEPTED' | 'REJECTED', by: AuthContext) {
     const q = await this.prisma.quotation.findUnique({ where: { id } });
-    if (!q) throw new AppError('NOT_FOUND', 'Quotation not found.', HttpStatus.NOT_FOUND);
+    if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
     if (['CONVERTED', 'EXPIRED'].includes(q.status))
-      throw refuse('CLOSED', `Q-${q.number} is ${q.status.toLowerCase()}.`);
+      throw refuse('CLOSED', `${quoteLabel(q)} is ${q.status.toLowerCase()}.`);
     await this.prisma.quotation.update({ where: { id }, data: { status } });
     await this.activity.log({
-      action: 'QUOTATION_STATUS',
+      action: q.kind === 'ESTIMATE' ? 'ESTIMATE_STATUS' : 'QUOTATION_STATUS',
       userId: by.userId,
       workstationId: by.workstationId,
       entityType: 'Quotation',
       entityId: id,
-      details: { quotation: `Q-${q.number}`, status },
+      details: { [q.kind === 'ESTIMATE' ? 'estimate' : 'quotation']: quoteLabel(q), status },
     });
     return { ok: true };
   }
@@ -748,103 +772,6 @@ export class SalesService {
         details: { count: r.count, date: today },
       });
     return r.count;
-  }
-
-  // ── Estimates ────────────────────────────────────────────────────────────
-
-  async saveEstimate(input: z.output<typeof EstimateSchema>, by: AuthContext) {
-    let lines: {
-      description: string;
-      productId: string | null;
-      quantity: number;
-      estUnitPrice: string;
-      estAmount: string;
-    }[];
-    if (input.cart) {
-      const priced = await priceCart(
-        this.prisma,
-        { ...input.cart, customerId: input.customerId ?? null },
-        by,
-        this.clock.now(),
-      );
-      lines = priced.lines.map((l) => ({
-        description: `${l.description} — ${l.detail}`,
-        productId: l.productId,
-        quantity: l.quantity,
-        estUnitPrice: round2(money(l.lineTotal).dividedBy(l.quantity)).toFixed(2),
-        estAmount: l.lineTotal,
-      }));
-      if (money(priced.totals.deliveryCharge).greaterThan(0))
-        lines.push({
-          description: 'Delivery',
-          productId: null,
-          quantity: 1,
-          estUnitPrice: priced.totals.deliveryCharge,
-          estAmount: priced.totals.deliveryCharge,
-        });
-    } else {
-      lines = input.lines.map((l) => ({
-        description: l.description,
-        productId: null,
-        quantity: l.quantity,
-        estUnitPrice: round2(l.estUnitPrice).toFixed(2),
-        estAmount: round2(money(l.estUnitPrice).times(l.quantity)).toFixed(2),
-      }));
-    }
-    if (lines.length === 0) throw refuse('NO_LINES', 'Add at least one line to the estimate.');
-    return runInTransaction(this.prisma, async (tx) => {
-      const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-      const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
-      const rates = await tx.taxRate.findMany({ where: { code: 'GST' } });
-      const rate = taxRateOn(
-        rates.map((r) => ({
-          ratePct: r.ratePct.toString(),
-          effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
-          effectiveTo: r.effectiveTo?.toISOString().slice(0, 10) ?? null,
-        })),
-        today,
-      );
-      // calculations §3 (vector 3.3): GST once on the estimated subtotal.
-      const totals = documentTotals({
-        lines: lines.map((l) => ({ lineGross: l.estAmount, discountAmount: '0' })),
-        taxRatePct: rate,
-      });
-      const customer = input.customerId
-        ? await tx.customer.findUnique({ where: { id: input.customerId } })
-        : null;
-      const num = await nextNumber(tx, 'ESTIMATE');
-      const estimate = await tx.estimate.create({
-        data: {
-          number: num.number,
-          customerId: customer?.id ?? null,
-          notes: input.notes,
-          ...(input.cart ? { cart: input.cart } : {}),
-          estSubtotal: totals.subtotal.toFixed(2),
-          estTaxTotal: totals.taxTotal.toFixed(2),
-          estTotal: totals.total.toFixed(2),
-          createdById: by.userId,
-          lines: {
-            create: lines.map((l, i) => ({ ...l, lineNo: i + 1 })),
-          },
-        },
-      });
-      await this.activity.log(
-        {
-          action: 'ESTIMATE_CREATED',
-          userId: by.userId,
-          workstationId: by.workstationId,
-          entityType: 'Estimate',
-          entityId: estimate.id,
-          details: {
-            estimate: num.label,
-            customer: customer ? customerName(customer) : null,
-            total: totals.total.toFixed(2),
-          },
-        },
-        tx,
-      );
-      return { id: estimate.id, number: num.number, label: num.label };
-    });
   }
 }
 

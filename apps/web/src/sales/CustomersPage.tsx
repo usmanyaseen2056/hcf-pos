@@ -246,7 +246,8 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
               onChange={(e) => setF({ ...f, type: e.target.value as typeof f.type })}
             >
               <option value="REGULAR">Regular</option>
-              <option value="WALK_IN">Walk-in</option>
+              {/* Walk-in is kept only on old records (client 2026-12-11). */}
+              {f.type === 'WALK_IN' && <option value="WALK_IN">Walk-in (old)</option>}
               <option value="CREDIT">Credit</option>
             </select>
           </div>

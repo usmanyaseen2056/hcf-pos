@@ -6,13 +6,13 @@ import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { createPrismaClient } from '../src/prisma/create-prisma-client.js';
 import { PERMISSIONS, ROLE_TEMPLATES, seedBase, seedBaseInTx } from '../src/seed/base.js';
 import { DemoSeedRefusedError, seedDemo } from '../src/seed/demo.js';
-import { DEMO_COUNTER_STARTS, DEMO_PRODUCTS } from '../src/seed/demo-data.js';
+import { DEMO_COUNTER_STARTS, DEMO_PRODUCTS, DEMO_SETS } from '../src/seed/demo-data.js';
 import { testDatabaseUrl } from './support/test-database.js';
 
 let prisma: PrismaClient;
 
 /** Only the demo products: other test files commit their own fixture rows to the same test database. */
-const demoProduct = { name: { in: DEMO_PRODUCTS.map((p) => p.name) } };
+const demoProduct = { name: { in: [...DEMO_PRODUCTS, ...DEMO_SETS].map((p) => p.name) } };
 
 async function counts() {
   const [products, skus, movements, levels, customers, users, permissions, counters] =
@@ -41,22 +41,20 @@ async function counts() {
   };
 }
 
-/** Sets available for a set size in one colour, from the seeded piece stock (calculations.md §11). */
-async function setsAvailable(product: string, setSize: string, variant: string): Promise<number> {
-  const size = await prisma.setSize.findFirstOrThrow({
-    where: { name: setSize, product: { name: product } },
-    include: { components: true },
+/** Sets available for a set in one colour version, from its items' stock (calculations.md §11, §18). */
+async function setsAvailable(product: string, variant: string): Promise<number> {
+  const set = await prisma.variant.findFirstOrThrow({
+    where: { name: variant, product: { name: product, sellAs: 'SET' } },
+    include: {
+      setItemSkus: { include: { setItem: true, sku: { include: { stockLevels: true } } } },
+    },
   });
-  const pieces = [];
-  for (const component of size.components) {
-    const sku = await prisma.sku.findFirstOrThrow({
-      where: { pieceId: component.pieceId, variant: { name: variant } },
-      include: { stockLevels: true },
-    });
-    const available = sku.stockLevels.reduce((total, level) => total + level.onHand, 0);
-    pieces.push({ available, quantity: component.quantity });
-  }
-  return setAvailableQuantity(pieces);
+  return setAvailableQuantity(
+    set.setItemSkus.map((x) => ({
+      available: x.sku.stockLevels.reduce((total, level) => total + level.onHand, 0),
+      quantity: x.setItem.quantity,
+    })),
+  );
 }
 
 beforeAll(() => {
@@ -105,13 +103,16 @@ describe('seed', () => {
 
     // Gold Pedestal Side Table is added by the owner in Phase 04 step 1; the Accent Cushion Set
     // (80 mm receipt mock-up) was added for the Phase 05 cash-sale test.
-    expect(first.products).toBe(8);
-    expect(first.skus).toBe(22);
+    // 2026-12-07: sets are built from single items (calculations §18). 13 single items (the set
+    // pieces are items now, plus the Test Bistro Chair and Small Table) and 4 sets.
+    expect(first.products).toBe(17);
+    expect(first.skus).toBe(24);
     expect(first.permissions).toBe(Object.keys(PERMISSIONS).length);
     // 82 units in the mock-ups, less the 3 Beige sofa chairs that are sold out for the Re-stock list;
     // 2 of the rest are damaged (Aria, Luna): kept apart from the units for sale. Phase 05 added
     // 1 Aria chair in the Warehouse (sale screen: "2 available") and 12 cushion sets.
-    expect(first.levels).toEqual({ onHand: 90, damaged: 2 });
+    // 2026-12-07: + 4 Test Bistro Chairs and 1 Small Table in the Showroom.
+    expect(first.levels).toEqual({ onHand: 95, damaged: 2 });
   });
 
   it('document counters start at the demo numbers and are never reset', async () => {
@@ -137,12 +138,19 @@ describe('seed', () => {
   });
 
   it('sets available match the mock-ups and vectors 11.3 / 11.4', async () => {
-    expect(await setsAvailable('Modern Sofa Set', 'Full set', 'Grey')).toBe(5);
-    expect(await setsAvailable('Modern Sofa Set', 'Full set', 'Black')).toBe(2);
-    // The Beige chair is sold out (Re-stock list: "Set blocked: Chair (Beige) out of stock").
-    expect(await setsAvailable('Modern Sofa Set', 'Full set', 'Beige')).toBe(0);
-    expect(await setsAvailable('Ria Dining Collection', '4-chair set', 'Beige')).toBe(3);
-    expect(await setsAvailable('Ria Dining Collection', '6-chair set', 'Beige')).toBe(2);
+    expect(await setsAvailable('Modern Sofa Set', 'Grey')).toBe(5);
+    expect(await setsAvailable('Modern Sofa Set', 'Black')).toBe(2);
+    // The Beige chair is sold out (Re-stock list: "Set blocked: Modern Sofa Set (Beige)").
+    expect(await setsAvailable('Modern Sofa Set', 'Beige')).toBe(0);
+    expect(await setsAvailable('Ria Dining Collection', 'Beige')).toBe(3);
+    expect(await setsAvailable('Ria Dining Collection — 6 chairs', 'Beige')).toBe(2);
+    // Set prices fixed when the sets were saved (calculations §18.7, §18.8).
+    const price = async (name: string, v: string) =>
+      (
+        await prisma.variant.findFirstOrThrow({ where: { name: v, product: { name } } })
+      ).setPrice?.toFixed(2);
+    expect(await price('Modern Sofa Set', 'Grey')).toBe('3599.99');
+    expect(await price('Test Bistro Set', 'Walnut')).toBe('799.00');
   });
 
   it('test users can sign in with the README passwords; roles follow SRS 2.2', async () => {

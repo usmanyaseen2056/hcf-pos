@@ -1,5 +1,5 @@
 import { formatMoney } from '@hcf/core';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, NavLink } from 'react-router';
 import type { Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
@@ -212,8 +212,8 @@ export function InventoryPage({ me }: { me: Me }) {
         <p className="muted small">
           Showroom and Warehouse count every unit there, damaged ones too. Available = Showroom +
           Warehouse − Damaged − Reserved: damaged units are never for sale. A set is counted from
-          its pieces wherever they are (open “pieces” to see each location); several set sizes are
-          alternatives (“or”), in the order named under the product.
+          its items wherever they are (open “pieces” to see each location); the items are sold on
+          their own too, from the same stock.
           {seeCost ? ' Purchase cost is visible to the Owner only.' : ''}
         </p>
       </section>
@@ -237,16 +237,9 @@ function ProductRows({
   const isSet = row.sellAs === 'SET';
   const single = row.skus[0];
   const sets = (n: number) => `${n} set${n === 1 ? '' : 's'}`;
-  const manySizes = isSet && row.setSizes.length > 1;
-  /** Several set sizes: one value per size, in the same order everywhere, joined by "or". */
-  const perSize = (value: (size: InventoryRow['setSizes'][number]) => ReactNode) =>
-    row.setSizes.map((size, i) => (
-      <Fragment key={size.id}>
-        {i > 0 && <span className="muted"> or </span>}
-        {value(size)}
-      </Fragment>
-    ));
-  const sizeNames = row.setSizes.map((s) => s.name).join(' / ');
+  const editTo = isSet
+    ? `/inventory/sets/${row.productId}`
+    : `/inventory/products/${row.productId}`;
   return (
     <Fragment>
       <tr className={row.active ? undefined : 'muted'}>
@@ -257,19 +250,14 @@ function ProductRows({
           <span className="strong">{row.product}</span>
           <span className="cell-sub">
             {row.variant}
-            {/* Several set sizes: their names here, in the order of the "or" values on the right. */}
-            {manySizes
-              ? ` · ${row.setSizes.map((s) => s.name).join(' or ')}`
-              : row.contents
-                ? ` · ${row.contents}`
-                : ''}
+            {row.contents ? ` · ${row.contents}` : ''}
             {row.active ? '' : ' · inactive'}
           </span>
         </td>
         <td>
           {isSet ? (
             <button type="button" className="toggle-button" aria-expanded={open} onClick={onToggle}>
-              {open ? 'Hide pieces' : `${row.skus.length} pieces`}
+              {open ? 'Hide pieces' : `${row.pieces.length} pieces`}
             </button>
           ) : (
             single?.code
@@ -277,22 +265,21 @@ function ProductRows({
         </td>
         {seeCost && (
           <td
-            className={`num${manySizes ? ' per-size' : ''}`}
-            title={manySizes ? sizeNames : undefined}
+            className="num"
             data-testid={!isSet && single ? `inventory-cost-${single.code}` : undefined}
           >
-            {manySizes
-              ? perSize((size) => (size.cost ? formatMoney(size.cost) : ''))
-              : row.cost
-                ? formatMoney(row.cost)
-                : ''}
+            {row.cost ? formatMoney(row.cost) : ''}
           </td>
         )}
-        <td
-          className={`num${manySizes ? ' per-size' : ''}`}
-          title={manySizes ? sizeNames : undefined}
-        >
-          {manySizes ? perSize((size) => formatMoney(size.price)) : formatMoney(row.price)}
+        <td className="num">
+          {formatMoney(row.price)}
+          {row.piecesNow && (
+            // The items' prices changed after the set was saved: the set price did not.
+            <span className="cell-sub" data-testid="pieces-now">
+              Pieces now add up to {formatMoney(row.piecesNow)}; set price is still{' '}
+              {formatMoney(row.price)}
+            </span>
+          )}
         </td>
         {/* Units there, damaged ones included. A set's pieces may be in different places, so
             sets are counted only in Available; the pieces per location are under "pieces". */}
@@ -309,16 +296,7 @@ function ProductRows({
           {isSet ? '—' : single ? single.warehouse + single.warehouseDamaged : ''}
         </td>
         <td className="num col-narrow">{dash(row.reserved)}</td>
-        <td
-          className={`num${manySizes ? ' per-size' : ''}`}
-          title={manySizes ? sizeNames : undefined}
-        >
-          {manySizes
-            ? perSize((size) => <span title={size.name}>{size.available}</span>)
-            : isSet
-              ? sets(row.available)
-              : row.available}
-        </td>
+        <td className="num">{isSet ? sets(row.available) : row.available}</td>
         <td className="col-narrow">
           <span className="pills">
             <StatePill state={row.state} />
@@ -327,32 +305,28 @@ function ProductRows({
         </td>
         {canEdit && (
           <td className="col-narrow">
-            <Link className="btn btn--small" to={`/inventory/products/${row.productId}`}>
+            <Link className="btn btn--small" to={editTo}>
               Edit
             </Link>
           </td>
         )}
       </tr>
       {open &&
-        row.skus.map((s) => (
-          <tr key={s.skuId} className="small">
+        row.pieces.map((s) => (
+          <tr key={s.setItemId} className="small">
             <td className="col-thumb" />
             <td className="col-product" style={{ paddingLeft: 24 }}>
-              {s.piece}
+              {s.quantity > 1 ? `${s.quantity} × ` : ''}
+              {s.name} · {s.variant}
             </td>
             <td>{s.code}</td>
             {seeCost && <td className="num">{s.cost ? formatMoney(s.cost) : ''}</td>}
-            <td className="num">{formatMoney(s.price)}</td>
-            <td className="num">{s.showroom + s.showroomDamaged}</td>
-            <td className="num">{s.warehouse + s.warehouseDamaged}</td>
+            <td className="num">{formatMoney(s.priceInSet)}</td>
+            <td className="num">{s.showroom}</td>
+            <td className="num">{s.warehouse}</td>
             <td className="num col-narrow">{dash(s.reserved)}</td>
             <td className="num">{s.available}</td>
-            <td className="col-narrow">
-              <span className="pills">
-                <StatePill state={s.state} />
-                {s.damaged > 0 && <span className="pill pill--muted">{s.damaged} damaged</span>}
-              </span>
-            </td>
+            <td className="col-narrow" />
             {canEdit && <td className="col-narrow" />}
           </tr>
         ))}

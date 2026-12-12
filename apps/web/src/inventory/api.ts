@@ -15,6 +15,8 @@ export interface SkuStock {
   lowStockLevel: number;
   restockLevel: number;
   setNeed: number;
+  /** The active sets this SKU is a piece of. */
+  inSets: { setId: string; set: string; variant: string; quantity: number }[];
   isActive: boolean;
   /** For sale at each location. */
   showroom: number;
@@ -46,16 +48,36 @@ export interface InventoryRow {
   available: number;
   damaged: number;
   state: StockState;
-  setSizes: {
-    id: string;
-    name: string;
-    price: string;
-    available: number;
-    cost?: string;
-  }[];
+  /** Sets only: the pieces (items) of this colour version and their stock. */
+  pieces: SetPieceStock[];
+  /** Single: the item's price. Set: the set price, fixed when the set was saved. */
   price: string;
-  priceFrom: boolean;
+  /** Sets: what the pieces add up to now, when an item's price changed since the set was saved. */
+  piecesNow: string | null;
+  /** Only with SEE_COST_PROFIT. */
   cost?: string;
+  allowPieceRemoval: boolean;
+  pieceRemovalRule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES';
+}
+
+export interface SetPieceStock {
+  setItemId: string;
+  itemId: string;
+  name: string;
+  skuId: string;
+  code: string;
+  variant: string;
+  quantity: number;
+  priceInSet: string;
+  price: string;
+  /** Only with SEE_COST_PROFIT. */
+  cost?: string;
+  lowStockLevel: number;
+  isActive: boolean;
+  showroom: number;
+  warehouse: number;
+  reserved: number;
+  available: number;
 }
 
 export interface InventoryList {

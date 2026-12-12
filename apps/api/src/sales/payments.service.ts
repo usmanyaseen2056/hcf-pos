@@ -1,11 +1,21 @@
 /**
  * Payments (SRS 6): Card, e-Transfer (may wait as "pending" until someone confirms it arrived),
- * Cash (rounded to 5¢ only when cash settles the balance, calculations §4) and Store credit.
+ * Cash (rounded to 5¢ only when cash settles the balance, calculations §4), Store credit and
+ * Finance (client 2026-12-11: a finance company pays the shop later; the invoice counts as paid).
  * Each payment gets a receipt number (R-…). Money above what is owed (card / e-Transfer) becomes
- * the customer's store credit; cash above it is change.
+ * the customer's store credit; cash above it is change. A split payment (calculations §19) saves
+ * several methods in one transaction, printed on one receipt.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { formatMoney, money, round2, roundToNickel, takePayment } from '@hcf/core';
+import {
+  CalculationError,
+  formatMoney,
+  money,
+  round2,
+  roundToNickel,
+  splitPayment,
+  takePayment,
+} from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
@@ -20,8 +30,16 @@ const moneyText = z
   .trim()
   .regex(/^\d{1,8}(\.\d{1,2})?$/, 'Use an amount like 500 or 500.00');
 
+const METHOD = z.enum(['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT', 'FINANCE']);
+const reference = z
+  .string()
+  .trim()
+  .max(60)
+  .nullish()
+  .transform((v) => v || null);
+
 export const PaymentSchema = z.object({
-  method: z.enum(['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT']),
+  method: METHOD,
   /** What the customer pays towards the invoice now (full balance, an advance, or any amount). */
   amount: moneyText,
   /** Cash only: the money handed over (change = tendered − cash due). */
@@ -34,8 +52,27 @@ export const PaymentSchema = z.object({
     .transform((v) => v || null),
   /** e-Transfer only: not in the bank yet — counted once someone confirms it. */
   pending: z.boolean().default(false),
+  /** FINANCE only: the finance company (Settings → Finance companies). */
+  financeCompanyId: z.uuid().nullish(),
 });
 export type PaymentInput = z.output<typeof PaymentSchema>;
+
+/** Split payment (calculations §19): 1–6 rows, one confirm, one transaction, one receipt. */
+export const SplitSchema = z.object({
+  rows: z
+    .array(
+      z.object({
+        method: METHOD,
+        /** For cash: the cash handed over (change is worked out). */
+        amount: moneyText,
+        reference,
+        financeCompanyId: z.uuid().nullish(),
+      }),
+    )
+    .min(1, 'Add at least one payment.')
+    .max(6),
+});
+export type SplitInput = z.output<typeof SplitSchema>;
 
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
 
@@ -43,6 +80,8 @@ export interface PaymentResult {
   id: string;
   number: number;
   receipt: string;
+  /** Split payment: every payment of the confirm (the receipt lists them all). */
+  parts?: { receipt: string; method: string; amount: string }[];
   amount: string;
   cashRounding: string;
   change: string;
@@ -69,7 +108,6 @@ export class PaymentsService {
     invoiceId: string,
     input: PaymentInput,
     by: AuthContext,
-    options: { exchangeCredit?: boolean } = {},
   ): Promise<PaymentResult> {
     // Lock the invoice: two PCs taking a payment at the same time wait for each other.
     await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId}::uuid FOR UPDATE`;
@@ -87,6 +125,7 @@ export class PaymentsService {
     if (!amount.greaterThan(0)) throw refuse('AMOUNT_ZERO', 'Write the amount received.');
     if (input.pending && input.method !== 'ETRANSFER')
       throw refuse('PENDING_ETRANSFER_ONLY', 'Only an e-Transfer can wait for confirmation.');
+    const financeCompany = await this.financeCompanyFor(tx, input);
 
     // Work out what is applied, change, rounding and overpayment (packages/core).
     let applied: ReturnType<typeof round2>;
@@ -132,6 +171,11 @@ export class PaymentsService {
       });
       applied = r.amount;
       overpayment = r.overpayment;
+      if (input.method === 'FINANCE' && overpayment.greaterThan(0))
+        throw refuse(
+          'FINANCE_TOO_MUCH',
+          `Finance can pay at most what is owed: ${formatMoney(balance)}.`,
+        );
       if (input.method === 'STORE_CREDIT') {
         if (overpayment.greaterThan(0))
           throw refuse(
@@ -146,16 +190,6 @@ export class PaymentsService {
           );
       }
     }
-    // A walk-in leaves nothing owing: they may split it (card + cash, owner testing A3), the
-    // screen stays on Take payment until the balance is 0, but an e-Transfer that is not in the
-    // bank yet cannot stand for a walk-in's payment (it would leave the invoice owing).
-    if (invoice.customer.type === 'WALK_IN' && input.pending && !options.exchangeCredit) {
-      throw refuse(
-        'WALK_IN_PAYS_IN_FULL',
-        'A walk-in customer pays now: an e-Transfer must be in the bank. Choose a named customer to wait for it.',
-      );
-    }
-
     const num = await nextNumber(tx, 'RECEIPT');
     const payment = await tx.payment.create({
       data: {
@@ -172,6 +206,7 @@ export class PaymentsService {
         status: input.pending ? 'PENDING_VERIFICATION' : 'CONFIRMED',
         receivedById: by.userId,
         workstationId: by.workstationId,
+        financeCompanyId: financeCompany?.id ?? null,
       },
     });
     let creditAdded = round2('0');
@@ -208,6 +243,7 @@ export class PaymentsService {
           invoice: invoice.number,
           method: methodLabel(input.method),
           amount: payment.amount.toFixed(2),
+          ...(financeCompany ? { financeCompany: financeCompany.name } : {}),
           ...(input.pending ? { pending: true } : {}),
           ...(cashRounding.isZero() ? {} : { cashRounding: cashRounding.toFixed(2) }),
           ...(creditAdded.isZero() ? {} : { storeCredit: creditAdded.toFixed(2) }),
@@ -225,6 +261,143 @@ export class PaymentsService {
       change: change.toFixed(2),
       storeCreditAdded: creditAdded.toFixed(2),
       pending: input.pending,
+      balanceAfter: invoiceOwing(after).toFixed(2),
+    };
+  }
+
+  /** FINANCE needs an active finance company; other methods never have one. */
+  private async financeCompanyFor(
+    tx: Tx,
+    input: { method: string; financeCompanyId?: string | null },
+  ) {
+    if (input.method !== 'FINANCE') return null;
+    const company = input.financeCompanyId
+      ? await tx.financeCompany.findUnique({ where: { id: input.financeCompanyId } })
+      : null;
+    if (!company?.isActive)
+      throw refuse('FINANCE_COMPANY', 'Choose the finance company (Settings → Finance companies).');
+    return company;
+  }
+
+  /**
+   * Split payment (calculations §19, owner 2026-12-11): all rows in this one transaction. Cash
+   * counts last and is rounded only when it pays everything left; no row above what is owed.
+   * Every payment keeps its own R-number; the printed receipt is the first one's and lists all.
+   */
+  async splitInTx(
+    tx: Tx,
+    invoiceId: string,
+    input: SplitInput,
+    by: AuthContext,
+  ): Promise<PaymentResult> {
+    await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId}::uuid FOR UPDATE`;
+    const invoice = await tx.invoice.findUnique({ where: { id: invoiceId } });
+    if (!invoice) throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
+    if (invoice.status === 'CANCELLED')
+      throw refuse('INVOICE_CANCELLED', 'This invoice is cancelled.');
+    const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const balance = invoiceOwing(invoice);
+    if (!balance.greaterThan(0)) throw refuse('NOTHING_TO_PAY', 'Nothing is owed on this invoice.');
+    let plan: ReturnType<typeof splitPayment>;
+    try {
+      plan = splitPayment({
+        balance: balance.toFixed(2),
+        rows: input.rows.map((r) => ({ method: r.method, amount: r.amount })),
+        cashRoundingEnabled: settings.cashRoundingEnabled,
+      });
+    } catch (e) {
+      if (e instanceof CalculationError)
+        throw refuse('SPLIT_REFUSED', e.message.replace(/is (\d)/, 'is $$$1'));
+      throw e;
+    }
+    const credit = plan.rows
+      .filter((r) => r.method === 'STORE_CREDIT')
+      .reduce((t, r) => t.plus(r.amount), round2('0'));
+    if (credit.greaterThan(0)) {
+      const available = await this.customers.storeCredit(tx, invoice.customerId);
+      if (credit.greaterThan(available))
+        throw refuse(
+          'NOT_ENOUGH_STORE_CREDIT',
+          `The customer has ${formatMoney(available)} of store credit.`,
+        );
+    }
+    const companies = await Promise.all(input.rows.map((r) => this.financeCompanyFor(tx, r)));
+    let splitId: string | null = null;
+    let first: { id: string; number: number; label: string } | null = null;
+    const parts: { receipt: string; method: string; amount: string }[] = [];
+    let rounding = round2('0');
+    let change = round2('0');
+    for (const [i, row] of plan.rows.entries()) {
+      const given = input.rows[i]!;
+      const num = await nextNumber(tx, 'RECEIPT');
+      const payment: { id: string } = await tx.payment.create({
+        data: {
+          number: num.number,
+          customerId: invoice.customerId,
+          method: row.method,
+          amount: row.amount.toFixed(2),
+          cashRounding: row.cashRounding.toFixed(2),
+          tendered: row.tendered?.toFixed(2) ?? null,
+          changeGiven: row.method === 'CASH' ? row.change.toFixed(2) : null,
+          reference: given.reference,
+          forInvoiceId: invoice.id,
+          status: 'CONFIRMED',
+          receivedById: by.userId,
+          workstationId: by.workstationId,
+          financeCompanyId: companies[i]?.id ?? null,
+          splitId,
+        },
+      });
+      if (!splitId) {
+        splitId = payment.id;
+        first = { id: payment.id, number: num.number, label: num.label };
+        await tx.payment.update({ where: { id: payment.id }, data: { splitId } });
+      }
+      await this.apply(tx, payment.id, invoice.id, invoice.customerId, row.amount, round2('0'));
+      if (row.method === 'STORE_CREDIT')
+        await tx.storeCreditTransaction.create({
+          data: {
+            customerId: invoice.customerId,
+            amount: row.amount.negated().toFixed(2),
+            source: 'USED_IN_PAYMENT',
+            sourceId: payment.id,
+            note: `Used on invoice #${invoice.number}`,
+          },
+        });
+      rounding = rounding.plus(row.cashRounding);
+      change = change.plus(row.change);
+      parts.push({ receipt: num.label, method: row.method, amount: row.amount.toFixed(2) });
+      await this.activity.log(
+        {
+          action: 'PAYMENT_RECEIVED',
+          userId: by.userId,
+          workstationId: by.workstationId,
+          entityType: 'Payment',
+          entityId: payment.id,
+          details: {
+            receipt: num.label,
+            invoice: invoice.number,
+            method: methodLabel(row.method),
+            amount: row.amount.toFixed(2),
+            split: first!.label,
+            ...(companies[i] ? { financeCompany: companies[i].name } : {}),
+            ...(row.cashRounding.isZero() ? {} : { cashRounding: row.cashRounding.toFixed(2) }),
+          },
+        },
+        tx,
+      );
+    }
+    const after = await tx.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
+    return {
+      id: first!.id,
+      number: first!.number,
+      receipt: first!.label,
+      parts,
+      amount: plan.rows.reduce((t, r) => t.plus(r.amount), round2('0')).toFixed(2),
+      cashRounding: rounding.toFixed(2),
+      change: change.toFixed(2),
+      storeCreditAdded: '0.00',
+      pending: false,
       balanceAfter: invoiceOwing(after).toFixed(2),
     };
   }

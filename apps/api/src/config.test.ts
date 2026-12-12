@@ -12,9 +12,13 @@ describe('loadConfig', () => {
   it('cookies are not forced to Secure, also in production (plain HTTP on the shop LAN)', () => {
     const url = 'postgresql://u:p@localhost:5433/db';
     expect(loadConfig({ DATABASE_URL: url }).COOKIE_SECURE).toBe('https-only');
-    expect(loadConfig({ DATABASE_URL: url, NODE_ENV: 'production' }).COOKIE_SECURE).toBe(
-      'https-only',
-    );
+    expect(
+      loadConfig({
+        DATABASE_URL: url,
+        NODE_ENV: 'production',
+        SHOP_LAN_CIDRS: '192.168.1.0/24',
+      }).COOKIE_SECURE,
+    ).toBe('https-only');
     expect(loadConfig({ DATABASE_URL: url, COOKIE_SECURE: 'always' }).COOKIE_SECURE).toBe('always');
   });
 

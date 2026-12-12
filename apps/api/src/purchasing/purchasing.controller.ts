@@ -1,12 +1,32 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { RequirePermission } from '../auth/access.js';
 import { Auth, type AuthContext } from '../auth/auth-context.js';
+import { AppError } from '../common/app-error.js';
 import { zodDto } from '../common/zod-validation.pipe.js';
 import { DocumentsService } from '../sales/documents/documents.service.js';
 import { EmailService } from '../sales/email.service.js';
 import { FromRestockSchema, OrderSchema, OrdersService, ReceiveSchema } from './orders.service.js';
+import {
+  MAX_SUPPLIER_FILE_BYTES,
+  SupplierFilesService,
+  opensInBrowser,
+} from './supplier-files.service.js';
 import {
   BillSchema,
   SupplierPaymentSchema,
@@ -26,6 +46,7 @@ class StatusDto extends zodDto(z.object({ action: z.enum(['send', 'cancel', 'clo
 class VoidDto extends zodDto(
   z.object({ reason: z.string().trim().min(3, 'Write why the bill is void.').max(300) }),
 ) {}
+class FileActiveDto extends zodDto(z.object({ isActive: z.boolean() })) {}
 class EmailToDto extends zodDto(
   z.object({ to: z.email('Write a valid email address').max(120) }),
 ) {}
@@ -44,6 +65,7 @@ export class PurchasingController {
     private readonly suppliers: SuppliersService,
     private readonly documents: DocumentsService,
     private readonly email: EmailService,
+    private readonly files: SupplierFilesService,
   ) {}
 
   // ── Purchase orders ──────────────────────────────────────────────────────
@@ -166,6 +188,65 @@ export class PurchasingController {
   @Get('suppliers/:id/receipts-to-bill')
   receiptsToBill(@Param('id', ParseUUIDPipe) id: string) {
     return this.suppliers.receiptsToBill(id);
+  }
+
+  @Get('suppliers/:id/payments')
+  supplierPayments(@Param('id', ParseUUIDPipe) id: string) {
+    return this.suppliers.supplierPayments(id);
+  }
+
+  // ── Supplier files (client request 6) ───────────────────────────────────
+  @Get('suppliers/:id/files')
+  supplierFiles(@Param('id', ParseUUIDPipe) id: string) {
+    return this.files.list(id);
+  }
+
+  @Post('suppliers/:id/files')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: MAX_SUPPLIER_FILE_BYTES + 1, files: 1 } }),
+  )
+  addSupplierFile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile() file: { buffer: Buffer; originalname: string } | undefined,
+    @Body() body: { note?: unknown },
+    @Auth() auth: AuthContext,
+  ) {
+    if (!file) throw new AppError('FILE_MISSING', 'Choose the file.', HttpStatus.BAD_REQUEST);
+    const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 300) || null : null;
+    return this.files.add(id, { bytes: file.buffer, originalName: file.originalname }, note, auth);
+  }
+
+  @Get('supplier-files/:fileId')
+  async supplierFile(
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+    @Query('download') download: string | undefined,
+    @Res() res: Response,
+  ) {
+    const f = await this.files.read(fileId);
+    const inline = download !== '1' && opensInBrowser(f.mimeType);
+    const ascii = f.fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '');
+    res.setHeader('Content-Type', f.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-cache');
+    if (f.mimeType.startsWith('image/'))
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'",
+      );
+    res.setHeader(
+      'Content-Disposition',
+      `${inline ? 'inline' : 'attachment'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.fileName)}`,
+    );
+    res.send(f.bytes);
+  }
+
+  @Post('supplier-files/:fileId/active')
+  setSupplierFileActive(
+    @Param('fileId', ParseUUIDPipe) fileId: string,
+    @Body() body: FileActiveDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.files.setActive(fileId, body.isActive, auth);
   }
 
   @Get('suppliers/:id/returnable')

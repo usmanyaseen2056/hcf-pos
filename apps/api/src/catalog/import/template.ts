@@ -15,9 +15,10 @@ export interface Column {
 }
 
 export const PRODUCT_SHEET = 'Products';
-export const SET_SIZE_SHEET = 'Set sizes';
+export const SET_SHEET = 'Sets';
 export const INSTRUCTIONS_SHEET = 'Instructions';
 
+/** Single items: one row per colour / finish. Sets are built from these on the "Sets" sheet. */
 export const PRODUCT_COLUMNS = [
   {
     key: 'product',
@@ -26,14 +27,6 @@ export const PRODUCT_COLUMNS = [
     width: 28,
     help: 'The name staff will search for. Every row of the same product has the same name.',
     example: 'Gold Pedestal Side Table',
-  },
-  {
-    key: 'sellAs',
-    header: 'Sell as',
-    required: true,
-    width: 10,
-    help: '"Single" for one item, "Set" for a set made of pieces.',
-    example: 'Single',
   },
   {
     key: 'category',
@@ -64,24 +57,8 @@ export const PRODUCT_COLUMNS = [
     header: 'Colour / finish',
     required: true,
     width: 20,
-    help: 'One colour or finish per row. A product in 2 colours has 2 rows (sets: 2 × its pieces).',
+    help: 'One colour or finish per row. A product in 2 colours has 2 rows.',
     example: 'White Marble / Gold',
-  },
-  {
-    key: 'piece',
-    header: 'Piece',
-    required: false,
-    width: 14,
-    help: 'Sets only: Sofa, Loveseat, Chair, Dining table … Leave empty for single items.',
-    example: 'Sofa',
-  },
-  {
-    key: 'qtyInSet',
-    header: 'Qty in set',
-    required: false,
-    width: 10,
-    help: 'Sets only: how many of this piece are in the set (e.g. 4 chairs). Empty = 1.',
-    example: '1',
   },
   {
     key: 'dimensions',
@@ -89,22 +66,14 @@ export const PRODUCT_COLUMNS = [
     required: false,
     width: 18,
     help: 'Optional: width × depth × height in inches, e.g. 88 × 35 × 31 (or 88x35x31). Beds: the size instead (Single, Double, Queen, King/Master).',
-    example: '88 × 35 × 31',
-  },
-  {
-    key: 'sellSeparately',
-    header: 'Sell piece separately',
-    required: false,
-    width: 12,
-    help: 'Sets only: "Yes" if this piece can also be sold on its own (empty = Yes).',
-    example: 'Yes',
+    example: '18 × 18 × 22',
   },
   {
     key: 'sku',
     header: 'SKU',
     required: false,
     width: 16,
-    help: 'Your code for this colour/piece. Leave empty and the app makes one (e.g. MOD-SOF-GRY).',
+    help: 'Your code for this colour. Leave empty and the app makes one. A set on the "Sets" sheet needs the SKU of each of its pieces, so type one for items that go into a set.',
     example: 'SIDE-WHT-GLD',
   },
   {
@@ -120,16 +89,8 @@ export const PRODUCT_COLUMNS = [
     header: 'Selling price',
     required: true,
     width: 12,
-    help: 'Price per unit before GST. For a set piece: its price when sold on its own.',
+    help: 'Price per unit before GST.',
     example: '249.00',
-  },
-  {
-    key: 'setPrice',
-    header: 'Set price',
-    required: false,
-    width: 11,
-    help: 'Sets only: the price of the complete set, before GST (same on every row of the set).',
-    example: '3599.99',
   },
   {
     key: 'stockShowroom',
@@ -173,151 +134,181 @@ export const PRODUCT_COLUMNS = [
   },
 ] as const satisfies readonly Column[];
 
-export const SET_SIZE_COLUMNS = [
+/**
+ * Sets built from products (calculations.md §18): one SET ROW per set (SKU empty: category, set
+ * discount …) and one PIECE ROW per piece (SKU, how many, piece discount). A set in two colours
+ * repeats its piece rows with another "Colour version".
+ */
+export const SET_COLUMNS = [
   {
-    key: 'product',
-    header: 'Product name',
+    key: 'set',
+    header: 'Set name',
     required: true,
-    width: 28,
-    help: 'A set from the Products sheet.',
-    example: 'Ria Dining Collection',
+    width: 26,
+    help: 'The same on the set row and on every piece row of the set.',
+    example: 'Modern Sofa Set',
   },
   {
-    key: 'size',
-    header: 'Set size',
-    required: true,
-    width: 20,
-    help: 'A name for this size.',
-    example: 'Table + 4 chairs',
+    key: 'category',
+    header: 'Category',
+    required: false,
+    width: 14,
+    help: 'Set row only (the row with an empty SKU).',
+    example: 'Sofas',
   },
   {
-    key: 'setPrice',
-    header: 'Set price',
-    required: true,
-    width: 11,
-    help: 'Price of this set size, before GST.',
-    example: '1299.00',
+    key: 'setDiscount',
+    header: 'Set discount',
+    required: false,
+    width: 12,
+    help: "Set row only: off the pieces' total, as an amount (199.98) or a percentage (5%). Empty = none.",
+    example: '199.98',
   },
   {
-    key: 'pieces',
-    header: 'Pieces',
-    required: true,
-    width: 40,
-    help: 'Pieces and how many, separated by commas.',
-    example: 'Dining table × 1, Dining chair × 4',
+    key: 'piecesLeftOut',
+    header: 'Pieces may be left out',
+    required: false,
+    width: 12,
+    help: 'Set row only: "Yes" (default) if a customer may buy the set without some pieces; "No" = sold complete only.',
+    example: 'Yes',
+  },
+  {
+    key: 'description',
+    header: 'Description',
+    required: false,
+    width: 26,
+    help: 'Set row only. Optional.',
+    example: 'Three-piece sofa set.',
+  },
+  {
+    key: 'colourVersion',
+    header: 'Colour version',
+    required: false,
+    width: 14,
+    help: 'Piece rows: the name of this colour of the set, e.g. Grey. Empty = the colour of the SKU.',
+    example: 'Grey',
+  },
+  {
+    key: 'sku',
+    header: 'SKU',
+    required: false,
+    width: 16,
+    help: 'Piece rows: the SKU of a product already in the app or on the "Products" sheet. Empty on the set row.',
+    example: 'MOD-SOF-GRY',
+  },
+  {
+    key: 'quantity',
+    header: 'Qty in set',
+    required: false,
+    width: 10,
+    help: 'Piece rows: how many of this piece are in the set (e.g. 4 chairs). Empty = 1.',
+    example: '1',
+  },
+  {
+    key: 'pieceDiscount',
+    header: 'Piece discount',
+    required: false,
+    width: 12,
+    help: 'Piece rows: off EACH unit of this piece, as an amount (20.00) or a percentage (10%). Empty = none.',
+    example: '',
+  },
+  {
+    key: 'details',
+    header: 'Details',
+    required: false,
+    width: 30,
+    help: 'Set row only: the category\'s details as "Name: value", separated by ";".',
+    example: 'Seats: 3; Fabric: Linen',
   },
 ] as const satisfies readonly Column[];
 
 export type ProductColumnKey = (typeof PRODUCT_COLUMNS)[number]['key'];
-export type SetSizeColumnKey = (typeof SET_SIZE_COLUMNS)[number]['key'];
+export type SetColumnKey = (typeof SET_COLUMNS)[number]['key'];
 
-/** The two examples (one single item in 2 finishes, one set with its 3 pieces in one colour). */
+const productRow = (
+  values: Partial<Record<ProductColumnKey, string>>,
+): Record<ProductColumnKey, string> => ({
+  ...(Object.fromEntries(PRODUCT_COLUMNS.map((c) => [c.key, ''])) as Record<
+    ProductColumnKey,
+    string
+  >),
+  ...values,
+});
+export const setRow = (
+  values: Partial<Record<SetColumnKey, string>>,
+): Record<SetColumnKey, string> => ({
+  ...(Object.fromEntries(SET_COLUMNS.map((c) => [c.key, ''])) as Record<SetColumnKey, string>),
+  ...values,
+});
+export { productRow };
+
+/** The examples: a side table in 2 finishes, and the 3 pieces of a sofa set with the set. */
 export const EXAMPLE_ROWS: Record<ProductColumnKey, string>[] = [
-  {
+  productRow({
     product: 'Gold Pedestal Side Table',
-    sellAs: 'Single',
     category: 'Side Tables',
     supplier: 'ABC Furniture Supply',
     description: 'White marble top with gold pedestal base.',
     colour: 'White Marble / Gold',
-    piece: '',
-    qtyInSet: '',
     dimensions: '18 × 18 × 22',
-    sellSeparately: '',
     sku: 'SIDE-WHT-GLD',
     cost: '95.00',
     price: '249.00',
-    setPrice: '',
     stockShowroom: '1',
     stockWarehouse: '3',
     lowStock: '1',
     restockTo: '4',
     details: 'Shape: Round; Tabletop material: Marble; Base finish: Gold; Diameter (in): 18',
-  },
-  {
+  }),
+  productRow({
     product: 'Gold Pedestal Side Table',
-    sellAs: 'Single',
     category: 'Side Tables',
     supplier: 'ABC Furniture Supply',
-    description: '',
     colour: 'Black Marble / Gold',
-    piece: '',
-    qtyInSet: '',
     dimensions: '18 × 18 × 22',
-    sellSeparately: '',
-    sku: '',
     cost: '95.00',
     price: '249.00',
-    setPrice: '',
     stockShowroom: '0',
     stockWarehouse: '2',
     lowStock: '1',
     restockTo: '4',
-    details: '',
-  },
-  {
-    product: 'Modern Sofa Set',
-    sellAs: 'Set',
+  }),
+  ...(
+    [
+      ['Modern Sofa', 'MOD-SOF-GRY', '88 × 35 × 31', '900.00', '1699.99'],
+      ['Modern Loveseat', 'MOD-LOV-GRY', '72 × 35 × 31', '650.00', '1299.99'],
+      ['Modern Chair', 'MOD-CHR-GRY', '36 × 35 × 31', '350.00', '799.99'],
+    ] as const
+  ).map(([product, sku, dimensions, cost, price]) =>
+    productRow({
+      product,
+      category: 'Sofas',
+      supplier: 'XYZ Sofa Imports',
+      colour: 'Grey',
+      dimensions,
+      sku,
+      cost,
+      price,
+      stockShowroom: '1',
+      stockWarehouse: '4',
+      lowStock: '1',
+      restockTo: '4',
+    }),
+  ),
+];
+
+export const EXAMPLE_SET_ROWS: Record<SetColumnKey, string>[] = [
+  setRow({
+    set: 'Modern Sofa Set',
     category: 'Sofas',
-    supplier: 'XYZ Sofa Imports',
+    setDiscount: '199.98',
+    piecesLeftOut: 'Yes',
     description: 'Three-piece sofa set.',
-    colour: 'Grey',
-    piece: 'Sofa',
-    qtyInSet: '1',
-    dimensions: '88 × 35 × 31',
-    sellSeparately: 'Yes',
-    sku: 'MOD-SOF-GRY',
-    cost: '900.00',
-    price: '1699.99',
-    setPrice: '3599.99',
-    stockShowroom: '1',
-    stockWarehouse: '4',
-    lowStock: '1',
-    restockTo: '4',
     details: 'Seats: 3; Fabric: Linen',
-  },
-  {
-    product: 'Modern Sofa Set',
-    sellAs: 'Set',
-    category: 'Sofas',
-    supplier: 'XYZ Sofa Imports',
-    description: '',
-    colour: 'Grey',
-    piece: 'Loveseat',
-    qtyInSet: '1',
-    dimensions: '72 × 35 × 31',
-    sellSeparately: 'Yes',
-    sku: 'MOD-LOV-GRY',
-    cost: '650.00',
-    price: '1299.99',
-    setPrice: '3599.99',
-    stockShowroom: '1',
-    stockWarehouse: '4',
-    lowStock: '1',
-    restockTo: '4',
-    details: '',
-  },
-  {
-    product: 'Modern Sofa Set',
-    sellAs: 'Set',
-    category: 'Sofas',
-    supplier: 'XYZ Sofa Imports',
-    description: '',
-    colour: 'Grey',
-    piece: 'Chair',
-    qtyInSet: '1',
-    dimensions: '36 × 35 × 31',
-    sellSeparately: 'Yes',
-    sku: 'MOD-CHR-GRY',
-    cost: '350.00',
-    price: '799.99',
-    setPrice: '3599.99',
-    stockShowroom: '1',
-    stockWarehouse: '4',
-    lowStock: '1',
-    restockTo: '4',
-    details: '',
-  },
+  }),
+  setRow({ set: 'Modern Sofa Set', colourVersion: 'Grey', sku: 'MOD-SOF-GRY', quantity: '1' }),
+  setRow({ set: 'Modern Sofa Set', colourVersion: 'Grey', sku: 'MOD-LOV-GRY', quantity: '1' }),
+  setRow({ set: 'Modern Sofa Set', colourVersion: 'Grey', sku: 'MOD-CHR-GRY', quantity: '1' }),
 ];
 
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -349,6 +340,7 @@ function headerRow(sheet: ExcelJS.Worksheet, columns: readonly Column[]) {
 export async function buildTemplate(
   categories: readonly string[],
   rows: readonly Record<ProductColumnKey, string>[] = EXAMPLE_ROWS,
+  setRows: readonly Record<SetColumnKey, string>[] = EXAMPLE_SET_ROWS,
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Home Comfort POS';
@@ -372,24 +364,24 @@ export async function buildTemplate(
   line('');
   line('How to fill it in', true, 13);
   line(
-    '1. One row for every colour/finish of every item. A side table in 2 finishes = 2 rows. A 3-piece sofa set in 2 colours = 6 rows (Sofa, Loveseat, Chair for each colour).',
+    '1. "Products": one row for every colour/finish of every single item. A side table in 2 finishes = 2 rows.',
   );
-  line('2. All rows of the same product have the same Product name, Sell as and Category.');
+  line('2. All rows of the same product have the same Product name and Category.');
   line(
-    '3. Columns with a gold heading are required: Product name, Sell as, Category, Colour / finish, Selling price. Point at a heading to see a short help note.',
+    '3. Columns with a gold heading are required: Product name, Category, Colour / finish, Selling price. Point at a heading to see a short help note.',
   );
   line('4. Prices are before GST. Write numbers only (249 or 249.00); no "$" is needed.');
   line(
-    '5. Sets: give each piece its own price (its price when sold alone) and put the price of the complete set in "Set price".',
+    '5. "Sets": a set is made of products that are on the "Products" sheet or already in the app. Write ONE set row (Set name, Category, Set discount; SKU empty), then ONE row per piece: Set name, Colour version, the piece\'s SKU, how many, and a piece discount if any.',
   );
   line(
-    '6. A set sold in several sizes (e.g. table + 4 chairs, table + 6 chairs): leave "Set price" empty and list the sizes on the "Set sizes" sheet, e.g. "Ria Dining Collection | Table + 4 chairs | 1299.00 | Dining table × 1, Dining chair × 4".',
+    '6. A set in 2 colours: repeat its piece rows with the other Colour version and the SKUs of that colour. Set price = the pieces after their own discounts − the set discount.',
   );
   line(
-    '7. Leave SKU empty and the app makes one. If you use your own codes, each must be different.',
+    '7. Leave SKU empty on "Products" and the app makes one — but a piece used on "Sets" needs its SKU typed. Each SKU must be different.',
   );
   line(
-    '8. Replace the two examples (Gold Pedestal Side Table, Modern Sofa Set) with your own products, or delete them.',
+    '8. Replace the examples (Gold Pedestal Side Table, the Modern pieces and the Modern Sofa Set) with your own products, or delete them.',
   );
   line(
     `9. At most ${MAX_IMPORT_ROWS.toLocaleString('en-CA')} rows and 5 MB per file. Keep the sheet names and the first row as they are.`,
@@ -400,7 +392,7 @@ export async function buildTemplate(
     '• Before importing, it checks every row and lists each problem with its row number. Nothing is imported until the file is clean — or until the Owner chooses "Import the good rows only".',
   );
   line(
-    '• An item that already exists in the app (same product, colour and piece) is skipped: "already exists – price and stock NOT changed". Change prices and stock in the app instead.',
+    '• An item that already exists in the app (same product and colour), or a set that already exists, is skipped: "already exists – price and stock NOT changed". Change prices and stock in the app instead.',
   );
   line('• The import is written in the Activity log (who, when, how many rows).');
   line('');
@@ -411,6 +403,12 @@ export async function buildTemplate(
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BLACK } };
   });
   for (const c of PRODUCT_COLUMNS) {
+    const row = info.addRow([c.header, c.required ? 'Yes' : '', c.help, c.example]);
+    row.eachCell((cell) => (cell.alignment = { wrapText: true, vertical: 'top' }));
+  }
+  line('');
+  line('Columns of the "Sets" sheet', true, 13);
+  for (const c of SET_COLUMNS) {
     const row = info.addRow([c.header, c.required ? 'Yes' : '', c.help, c.example]);
     row.eachCell((cell) => (cell.alignment = { wrapText: true, vertical: 'top' }));
   }
@@ -439,8 +437,6 @@ export async function buildTemplate(
       };
     }
   };
-  list('sellAs', '"Single,Set"', true);
-  list('sellSeparately', '"Yes,No"', true);
   if (categories.length) {
     // The list lives on a hidden sheet so long category lists are fine.
     const lists = wb.addWorksheet('Lists', { state: 'hidden' });
@@ -448,9 +444,26 @@ export async function buildTemplate(
     list('category', `Lists!$A$1:$A$${categories.length}`, false);
   }
 
-  // ── Set sizes ────────────────────────────────────────────────────────
-  const sizes = wb.addWorksheet(SET_SIZE_SHEET);
-  headerRow(sizes, SET_SIZE_COLUMNS);
+  // ── Sets ─────────────────────────────────────────────────────────────
+  const sets = wb.addWorksheet(SET_SHEET);
+  headerRow(sets, SET_COLUMNS);
+  for (const example of setRows) {
+    const row = sets.addRow(SET_COLUMNS.map((c) => example[c.key]));
+    row.eachCell({ includeEmpty: true }, (cell) => {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CREAM } };
+    });
+    if (!example.sku) row.font = { bold: true };
+  }
+  const setCol = SET_COLUMNS.findIndex((c) => c.key === 'piecesLeftOut') + 1;
+  for (let r = 2; r <= MAX_IMPORT_ROWS + 1; r += 1) {
+    sets.getCell(r, setCol).dataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: ['"Yes,No"'],
+      showErrorMessage: true,
+      errorStyle: 'stop',
+    };
+  }
 
   return Buffer.from(await wb.xlsx.writeBuffer());
 }

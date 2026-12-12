@@ -21,6 +21,7 @@ import {
   useSupplierPayments,
   useSupplierReturns,
   useSuppliers,
+  supplierLabel,
   type OrderDetail,
   type OrderItem,
   type SpecialOrderChoice,
@@ -370,7 +371,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
               <option value="">Choose…</option>
               {activeSuppliers.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {supplierLabel(s)}
                 </option>
               ))}
             </select>

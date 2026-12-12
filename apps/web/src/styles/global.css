@@ -1144,6 +1144,57 @@ input[type='radio'] {
   width: 100%;
   height: 90px;
 }
+/* Sale screen tiles: photos about twice as big for a 22-inch screen (client request 10). */
+.tiles--products {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+.tile--product {
+  cursor: default;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  align-items: stretch;
+  text-align: left;
+}
+.tile--product:hover {
+  border-color: var(--accent);
+}
+.tile--product .thumb {
+  height: 180px;
+  border-radius: 0;
+}
+.tile--product .thumb--empty svg {
+  width: 40px;
+  height: 40px;
+}
+.tile__photo {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.tile__add {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  padding: 10px;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.photo-full {
+  display: block;
+  max-width: 100%;
+  max-height: 75vh;
+  margin: 0 auto;
+  object-fit: contain;
+}
 .tile__price {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -1154,6 +1205,108 @@ input[type='radio'] {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.cart__head,
+.cart__body,
+.cart__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* Wide screens: the sale screen fills the window; products and cart lines scroll separately while
+   the customer, the totals and the buttons stay in view (owner request B, 2026-12-08). */
+.pos--fill {
+  align-items: stretch;
+  overflow: hidden;
+}
+.pos--fill .pos__products {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pos--fill .pos__products > *,
+.pos--fill .cart__body > * {
+  flex-shrink: 0;
+}
+.pos--fill .tiles--products {
+  flex: 1 1 auto;
+  flex-shrink: 1;
+  grid-auto-rows: max-content;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  padding: 2px 6px 2px 2px;
+}
+.pos--fill .cart {
+  position: static;
+  min-height: 0;
+  overflow: hidden;
+}
+.pos--fill .cart__body {
+  flex: 1 1 auto;
+  min-height: 60px;
+  overflow-y: auto;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+.pos--fill .cart__foot {
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+/* 1366 × 768: tighter spacing leaves more room for the cart lines. */
+@media (max-height: 820px) {
+  .pos--fill .cart {
+    padding: 14px 16px;
+    gap: 8px;
+  }
+  .pos--fill .cart__head,
+  .pos--fill .cart__body,
+  .pos--fill .cart__foot {
+    gap: 8px;
+  }
+}
+/* Delivery time: two labelled boxes, "From (earliest)" and "To (latest)". */
+/* Delivery date | Time window in one compact row (owner, 2026-12-09). Inputs keep the 44px height:
+   the `.row .input` stretch rule must never reach them. */
+.delivery-when {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  align-items: start;
+}
+.delivery-when .input {
+  flex: none;
+  height: var(--control-height);
+}
+.delivery-when__custom {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+}
+.delivery-when__error {
+  grid-column: 1 / -1;
+}
+/* "Delivered by" card on the sale screen (docs/screens/DeliveredBy.dc.html). */
+.delivered-by {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--gold);
+  border-radius: 10px;
+  background: #fffdf8;
+}
+.delivered-by__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.delivered-by__add {
+  align-self: flex-start;
 }
 .cart-line {
   border-bottom: 1px solid var(--line);

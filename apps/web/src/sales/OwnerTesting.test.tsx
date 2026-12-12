@@ -8,7 +8,7 @@ import { hasPickupToHandOver, methodHelp, overpaymentNote } from './PaymentPage'
 import { lineCheckNote } from './PosPage';
 
 describe('4. overpayment goes to store credit — said before confirming', () => {
-  const base = { balance: '397.95', customerName: 'Sarah Thompson', walkIn: false };
+  const base = { balance: '397.95', customerName: 'Sarah Thompson' };
   it('names the customer and formats the money', () => {
     expect(overpaymentNote({ ...base, method: 'CARD', paying: '500.00' })).toBe(
       "Extra $102.05 goes to Sarah Thompson's store credit.",
@@ -22,9 +22,9 @@ describe('4. overpayment goes to store credit — said before confirming', () =>
     expect(overpaymentNote({ ...base, method: 'CASH', paying: '500' })).toBeNull();
     expect(overpaymentNote({ ...base, method: 'CARD', paying: null })).toBeNull();
   });
-  it('a walk-in cannot keep store credit', () => {
-    expect(overpaymentNote({ ...base, walkIn: true, method: 'CARD', paying: '400.00' })).toMatch(
-      /walk-in customer cannot keep store credit: take \$397\.95/,
+  it('Finance can pay at most the balance (client 2026-12-11)', () => {
+    expect(overpaymentNote({ ...base, method: 'FINANCE', paying: '400.00' })).toBe(
+      'Finance can pay at most the balance: $397.95.',
     );
   });
 });

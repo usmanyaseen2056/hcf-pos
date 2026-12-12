@@ -1,0 +1,163 @@
+<# 
+Home Comfort POS - main-PC installer (Phase 11).
+Run once as administrator. This script does not change Windows user accounts or power settings.
+#>
+param(
+  [Parameter(Mandatory = $true)][string]$PackageDir,
+  [Parameter(Mandatory = $true)][string]$PostgreSQLInstaller,
+  [string]$AppDir = 'C:\HCF-POS',
+  [string]$PgDataDir = 'C:\HCF-POS\PostgreSQL',
+  [ValidateRange(1, 999999999)][int]$StartingInvoiceNumber = 1,
+  [string]$NodeInstaller = '',
+  [Parameter(Mandatory = $true)][string]$ShopLanCidrs
+)
+
+$ErrorActionPreference = 'Stop'
+$lanCidrs = $ShopLanCidrs.Split(',') | ForEach-Object { $_.Trim() }
+foreach ($cidr in $lanCidrs) {
+  if ($cidr -notmatch '^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)/(?:[0-9]|[12]\d|3[0-2])$') {
+    throw "Invalid shop LAN CIDR '$cidr'. Use an exact subnet such as 192.168.1.0/24, never guest Wi-Fi."
+  }
+}
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+  [Security.Principal.WindowsBuiltInRole]::Administrator)) {
+  throw 'Right-click PowerShell and choose Run as administrator.'
+}
+if ([Environment]::OSVersion.Version.Major -lt 10) { throw 'Windows 10 or 11 is required.' }
+if (-not (Test-Path -LiteralPath $PackageDir)) { throw "Package folder not found: $PackageDir" }
+if (-not (Test-Path -LiteralPath $PostgreSQLInstaller)) { throw "PostgreSQL installer not found: $PostgreSQLInstaller" }
+
+function New-RandomPassword([int]$bytes = 32) {
+  $b = New-Object byte[] $bytes
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  [Convert]::ToHexString($b).ToLowerInvariant()
+}
+
+Write-Host 'Installing Home Comfort POS...' -ForegroundColor Cyan
+New-Item -ItemType Directory -Force -Path $AppDir, $PgDataDir, (Join-Path $AppDir 'backups'), (Join-Path $AppDir 'usb') | Out-Null
+& icacls.exe $AppDir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)(F)' 'BUILTIN\Administrators:(OI)(CI)(F)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not restrict the application folder during installation.' }
+
+if ($NodeInstaller -and -not (Get-Command node.exe -ErrorAction SilentlyContinue)) {
+  Start-Process msiexec.exe -ArgumentList "/i `"$NodeInstaller`" /qn /norestart" -Wait
+}
+$node = (Get-Command node.exe -ErrorAction SilentlyContinue)
+if (-not $node) { throw 'Node.js 22 is required. Pass -NodeInstaller C:\path\to\node.msi.' }
+
+Write-Host 'Installing PostgreSQL 16...' -ForegroundColor Cyan
+$dbPassword = New-RandomPassword 32
+if ([IO.Path]::GetExtension($PostgreSQLInstaller) -ine '.exe') {
+  throw 'Use the official PostgreSQL 16 Windows .exe installer.'
+}
+$pgInstallerExit = (Start-Process -FilePath $PostgreSQLInstaller -ArgumentList @('--mode', 'unattended',
+  '--unattendedmodeui', 'none', "--superpassword=$dbPassword", '--serverport=5432',
+  '--prefix="C:\Program Files\PostgreSQL\16"', "--datadir=`"$PgDataDir`"") -Wait -PassThru).ExitCode
+if ($pgInstallerExit -ne 0) { throw "PostgreSQL installer exited with code $pgInstallerExit." }
+
+$pgBin = 'C:\Program Files\PostgreSQL\16\bin'
+if (-not (Test-Path (Join-Path $pgBin 'psql.exe'))) { throw "PostgreSQL 16 was not installed at $pgBin." }
+$pgService = Get-CimInstance Win32_Service | Where-Object { $_.Name -like 'postgresql-x64-16*' } | Select-Object -First 1
+if (-not $pgService) { throw 'The PostgreSQL 16 Windows service was not found.' }
+$null = & sc.exe config $pgService.Name start= auto
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure PostgreSQL to start at boot.' }
+$null = & sc.exe failure $pgService.Name reset= 86400 actions= restart/5000/restart/10000/restart/30000
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure PostgreSQL restart-on-failure.' }
+& icacls.exe $PgDataDir /inheritance:r /grant:r "$($pgService.StartName):(OI)(CI)(F)" `
+  'SYSTEM:(OI)(CI)(F)' 'BUILTIN\Administrators:(OI)(CI)(F)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not protect the PostgreSQL data folder.' }
+Start-Service -Name $pgService.Name
+(Get-Service -Name $pgService.Name).WaitForStatus(
+  [System.ServiceProcess.ServiceControllerStatus]::Running,
+  [TimeSpan]::FromSeconds(60)
+)
+
+Copy-Item -Recurse -Force (Join-Path $PackageDir '*') $AppDir
+New-Item -ItemType Directory -Force -Path (Join-Path $AppDir 'data'), (Join-Path $AppDir 'secrets') | Out-Null
+
+$envFile = @"
+NODE_ENV=production
+DATABASE_URL=postgresql://postgres:$dbPassword@127.0.0.1:5432/hcf_pos?schema=public
+API_PORT=3000
+LOG_LEVEL=info
+COOKIE_SECURE=https-only
+SHOP_LAN_CIDRS=$ShopLanCidrs
+DATA_DIR=$AppDir\data
+BACKUP_DIR=$AppDir\backups
+SECRETS_DIR=$AppDir\secrets
+PG_BIN_DIR=$pgBin
+PG_DOCKER_CONTAINER=
+PLAYWRIGHT_BROWSERS_PATH=$AppDir\browsers
+JOBS_ENABLED=true
+ADDRESS_SUGGEST_URL=https://photon.komoot.io
+"@
+Set-Content -LiteralPath (Join-Path $AppDir '.env') -Value $envFile -Encoding utf8
+$envPath = Join-Path $AppDir '.env'
+& icacls.exe $envPath /inheritance:r /grant:r 'SYSTEM:(F)' 'BUILTIN\Administrators:(F)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not protect the database password file.' }
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $AppDir 'browsers'
+$playwrightCli = Join-Path $AppDir 'apps\api\node_modules\playwright-core\cli.js'
+& $node.Source $playwrightCli install chromium
+if ($LASTEXITCODE -ne 0) { throw 'Installing Chromium for PDF printing failed.' }
+
+$serviceName = 'HCF-POS'
+if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
+  throw "The $serviceName service already exists. Use the upgrade script instead of reinstalling."
+}
+& $node.Source (Join-Path $PSScriptRoot 'register-service.mjs') $AppDir
+if ($LASTEXITCODE -ne 0) { throw 'Registering the HCF-POS service failed.' }
+$null = & sc.exe config $serviceName obj= 'NT SERVICE\HCF-POS' password= '' start= auto
+if ($LASTEXITCODE -ne 0) { throw 'Could not set the HCF-POS virtual service account.' }
+$null = & sc.exe config $serviceName depend= $pgService.Name
+if ($LASTEXITCODE -ne 0) { throw 'Could not order the API service after PostgreSQL.' }
+$null = & sc.exe sidtype $serviceName unrestricted
+if ($LASTEXITCODE -ne 0) { throw 'Could not enable the HCF-POS service security identity.' }
+$null = & sc.exe failure $serviceName reset= 86400 actions= restart/5000/restart/10000/restart/30000
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure HCF-POS restart-on-failure.' }
+
+# Database and base seed. The PostgreSQL installer creates the database password above.
+$psql = Join-Path $pgBin 'psql.exe'
+$env:PGPASSWORD = $dbPassword
+& $psql -h 127.0.0.1 -U postgres -d postgres -c 'CREATE DATABASE hcf_pos;' 2>$null
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL database creation failed.' }
+$env:PGPASSWORD = $null
+Push-Location (Join-Path $AppDir 'apps\api')
+& .\node_modules\.bin\prisma.cmd migrate deploy
+if ($LASTEXITCODE -ne 0) { throw 'Database migrations failed.' }
+& $node.Source dist\seed\seed-cli.js --base-only --invoice-start=$StartingInvoiceNumber
+if ($LASTEXITCODE -ne 0) { throw 'Base seed failed.' }
+Pop-Location
+
+# Protect app secrets and uploaded data from normal Windows users.
+$aclTargets = @(
+  (Join-Path $AppDir '.env'),
+  (Join-Path $AppDir 'secrets'),
+  (Join-Path $AppDir 'data'),
+  (Join-Path $AppDir 'backups'),
+  $PgDataDir
+)
+$serviceAccount = 'NT SERVICE\HCF-POS'
+foreach ($target in $aclTargets) {
+  if (Test-Path -LiteralPath $target) {
+    $grant = if ($target -eq $PgDataDir) {
+      @("$($pgService.StartName):(OI)(CI)(F)", 'SYSTEM:(OI)(CI)(F)', 'BUILTIN\Administrators:(OI)(CI)(F)')
+    } else {
+      @("${serviceAccount}:(OI)(CI)(F)", 'SYSTEM:(OI)(CI)(F)', 'BUILTIN\Administrators:(OI)(CI)(F)')
+    }
+    & icacls.exe $target /inheritance:r /grant:r $grant | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not apply protected permissions to $target." }
+  }
+}
+& icacls.exe $AppDir /inheritance:r /grant:r 'SYSTEM:(OI)(CI)(F)' "${serviceAccount}:(OI)(CI)(RX)" 'BUILTIN\Administrators:(OI)(CI)(F)' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not protect the application folder.' }
+
+$ruleName = 'HCF-POS Shop LAN'
+Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow -Protocol TCP `
+  -LocalPort 3000 -RemoteAddress $lanCidrs | Out-Null
+
+Start-Service -Name $serviceName
+
+Write-Host ''
+Write-Host 'Installation finished.' -ForegroundColor Green
+Write-Host "Open http://$(hostname):3000 and finish the first-run setup."
+Write-Host 'Invoice sequence will start at:' $StartingInvoiceNumber

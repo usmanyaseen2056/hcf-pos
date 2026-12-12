@@ -53,7 +53,9 @@ export async function insertFixtures(db: Queryable) {
     variant: randomUUID(),
     piece: randomUUID(),
     sku: randomUUID(),
-    setSize: randomUUID(),
+    setProduct: randomUUID(),
+    setVariant: randomUUID(),
+    setItem: randomUUID(),
     invoice: '',
     line: randomUUID(),
     component: randomUUID(),
@@ -105,9 +107,23 @@ export async function insertFixtures(db: Queryable) {
     `INSERT INTO "Sku" (id, code, "productId", "variantId", "pieceId", price, "avgCost") VALUES ($1, $2, $3, $4, $5, 349.00, 190.0000)`,
     [id.sku, `T-${s}`, id.product, id.variant, id.piece],
   );
+  // A set built from the fixture product (calculations.md §18).
   await q(
-    `INSERT INTO "SetSize" (id, "productId", name, price) VALUES ($1, $2, 'Full set', 1000.00)`,
-    [id.setSize, id.product],
+    `INSERT INTO "Product" (id, name, "categoryId", "taxCategoryId", "sellAs", "updatedAt") VALUES ($1, 'Fixture set', $2, $3, 'SET', now())`,
+    [id.setProduct, id.category, id.taxCategory],
+  );
+  await q(
+    `INSERT INTO "Variant" (id, "productId", name, "setPrice") VALUES ($1, $2, 'Walnut', 1000.00)`,
+    [id.setVariant, id.setProduct],
+  );
+  await q(`INSERT INTO "SetItem" (id, "setId", "itemId", quantity) VALUES ($1, $2, $3, 3)`, [
+    id.setItem,
+    id.setProduct,
+    id.product,
+  ]);
+  await q(
+    `INSERT INTO "SetItemSku" ("setItemId", "variantId", "skuId", "priceInSet") VALUES ($1, $2, $3, 349.00)`,
+    [id.setItem, id.setVariant, id.sku],
   );
   await q(
     `INSERT INTO "StockLevel" ("skuId", "locationId", "onHand", "updatedAt") VALUES ($1, $2, 5, now())`,

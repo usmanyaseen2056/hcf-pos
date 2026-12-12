@@ -18,6 +18,8 @@ import {
   type InvoiceDetail,
 } from './api';
 import { amountText } from '../numbers';
+import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
+import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
 
 const ACTION: Record<string, string> = {
   SALE_CREATED: 'Order confirmed & invoice issued',
@@ -351,8 +353,8 @@ export function InvoicePage({ me }: { me: Me }) {
             </div>
             {i.payments.map((p) => (
               <div key={p.id} className="small">
-                {p.receipt} · {formatLogTime(new Date(p.at), timeZone)} · {p.method}{' '}
-                {formatMoney(p.amount)}
+                {p.receipt} · {formatLogTime(new Date(p.at), timeZone)} · {p.method}
+                {p.financeCompany ? ` (${p.financeCompany})` : ''} {formatMoney(p.amount)}
                 {p.reference ? ` · Ref ${p.reference}` : ''}
                 {p.status === 'PENDING_VERIFICATION' && (
                   <>
@@ -588,8 +590,8 @@ function ScheduleDialog({
     i.lines.some((l) => l.fulfilment === 'DELIVERY') ? 'DELIVERY' : 'PICKUP',
   );
   const [date, setDate] = useState('');
-  const [windowStart, setWindowStart] = useState('10:00');
-  const [windowEnd, setWindowEnd] = useState('14:00');
+  const [windowStart, setWindowStart] = useState('');
+  const [windowEnd, setWindowEnd] = useState('');
   const [addressId, setAddressId] = useState(
     i.customer.addresses.find((a) => a.isDefault)?.id ?? '',
   );
@@ -600,16 +602,20 @@ function ScheduleDialog({
     Object.fromEntries(open.map((c) => [c.id, true])),
   );
   const [error, setError] = useState<string | null>(null);
+  // The times count only with a date (owner, 2026-12-09).
+  const withTimes = type === 'DELIVERY' && !!date;
   const save = async () => {
     setError(null);
+    const badTimes = withTimes ? timeWindowProblem(windowStart, windowEnd) : null;
+    if (badTimes) return setError(badTimes);
     try {
       await api(`/invoices/${i.id}/deliveries`, {
         method: 'POST',
         body: {
           type,
           date: date || null,
-          windowStart: type === 'DELIVERY' && windowStart ? windowStart : null,
-          windowEnd: type === 'DELIVERY' && windowEnd ? windowEnd : null,
+          windowStart: withTimes && windowStart ? windowStart : null,
+          windowEnd: withTimes && windowEnd ? windowEnd : null,
           addressId: type === 'DELIVERY' ? addressId || null : null,
           instructions: instructions || null,
           deliveryPersonId: type === 'DELIVERY' ? personId || null : null,
@@ -659,37 +665,21 @@ function ScheduleDialog({
         ))}
       </div>
       <div className="form-grid">
-        <div className="field">
-          <label htmlFor="sch-date">Date</label>
-          <input
-            id="sch-date"
-            className="input"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </div>
+        <DeliveryWhenFields
+          idPrefix="sch"
+          dateLabel="Date"
+          date={date}
+          onDate={setDate}
+          from={windowStart}
+          to={windowEnd}
+          onTimes={(f, t) => {
+            setWindowStart(f);
+            setWindowEnd(t);
+          }}
+          showTimes={type === 'DELIVERY'}
+        />
         {type === 'DELIVERY' && (
           <>
-            <div className="field">
-              <span className="label">Time window</span>
-              <div className="row">
-                <input
-                  aria-label="Window from"
-                  className="input"
-                  type="time"
-                  value={windowStart}
-                  onChange={(e) => setWindowStart(e.target.value)}
-                />
-                <input
-                  aria-label="Window to"
-                  className="input"
-                  type="time"
-                  value={windowEnd}
-                  onChange={(e) => setWindowEnd(e.target.value)}
-                />
-              </div>
-            </div>
             <div className="field form-grid__full">
               <label htmlFor="sch-address">Address</label>
               <select
@@ -720,11 +710,7 @@ function ScheduleDialog({
                 }}
               >
                 <option value="">Not assigned yet</option>
-                {people.data?.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name} ({x.kind === 'IN_HOUSE' ? 'in-house' : 'company'})
-                  </option>
-                ))}
+                <DeliveryPeopleOptions people={people.data ?? []} />
               </select>
             </div>
             <div className="field">
@@ -777,7 +763,10 @@ function CancelDialog({
   onClose: () => void;
   onDone: () => Promise<unknown>;
 }) {
-  const approvers = useApprovers();
+  // A finance sale (client 2026-12-11): only the Owner (PIN) may cancel it, and the advance becomes
+  // store credit only. The server checks the same.
+  const finance = i.payments.some((p) => p.methodCode === 'FINANCE' && p.status === 'CONFIRMED');
+  const approvers = useApprovers(finance);
   const [reason, setReason] = useState('Customer changed mind');
   const [advance, setAdvance] = useState<'STORE_CREDIT' | 'REFUND'>('STORE_CREDIT');
   const [refundMethod, setRefundMethod] = useState<'CARD' | 'ETRANSFER' | 'CASH'>('CARD');
@@ -792,8 +781,8 @@ function CancelDialog({
         method: 'POST',
         body: {
           reason,
-          advance,
-          refundMethod: advance === 'REFUND' ? refundMethod : null,
+          advance: finance ? 'STORE_CREDIT' : advance,
+          refundMethod: !finance && advance === 'REFUND' ? refundMethod : null,
           approverId: approverId || null,
           pin: pin || null,
         },
@@ -826,7 +815,13 @@ function CancelDialog({
           )}
         </select>
       </div>
-      {paid.greaterThan(0) && (
+      {finance && (
+        <p className="alert alert--danger" data-testid="cancel-finance">
+          Finance sale — no refunds. Only the Owner (with PIN) can cancel it, and the money paid
+          goes to the customer&apos;s store credit.
+        </p>
+      )}
+      {paid.greaterThan(0) && !finance && (
         <>
           <span className="label strong">
             What happens to the {formatMoney(i.totals.amountPaid)} advance?
@@ -879,7 +874,9 @@ function CancelDialog({
       )}
       <div className="form-grid">
         <div className="field">
-          <label htmlFor="cancel-approver">Approved by</label>
+          <label htmlFor="cancel-approver">
+            {finance ? 'Approved by (Owner only)' : 'Approved by'}
+          </label>
           <select
             id="cancel-approver"
             className="input"

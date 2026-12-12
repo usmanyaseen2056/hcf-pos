@@ -307,6 +307,9 @@ export class SettingsService {
       name: string;
       phone: string | null;
       kind: 'IN_HOUSE' | 'COMPANY';
+      email?: string | null;
+      address?: string | null;
+      notes?: string | null;
       defaultPay: string | null;
       isActive: boolean;
     },
@@ -315,7 +318,20 @@ export class SettingsService {
     const before = id ? await this.prisma.deliveryPerson.findUnique({ where: { id } }) : null;
     if (id && !before)
       throw new AppError('NOT_FOUND', 'No such delivery person.', HttpStatus.NOT_FOUND);
-    await this.prisma.$transaction(async (tx) => {
+    // The same name twice would be two lines in every driver list (owner request A, 2026-12-08).
+    const twin = await this.prisma.deliveryPerson.findFirst({
+      where: {
+        name: { equals: input.name.trim(), mode: 'insensitive' },
+        ...(id ? { id: { not: id } } : {}),
+      },
+    });
+    if (twin)
+      throw new AppError(
+        'DELIVERY_PERSON_EXISTS',
+        `"${twin.name}" already exists in Delivery people.`,
+        HttpStatus.CONFLICT,
+      );
+    return this.prisma.$transaction(async (tx) => {
       const saved = id
         ? await tx.deliveryPerson.update({ where: { id }, data: input })
         : await tx.deliveryPerson.create({ data: input });
@@ -336,6 +352,7 @@ export class SettingsService {
         },
         tx,
       );
+      return { id: saved.id };
     });
   }
 }

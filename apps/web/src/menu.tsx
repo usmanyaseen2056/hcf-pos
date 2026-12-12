@@ -192,6 +192,7 @@ export function allowed(
 /** Pages that are not in the menu, with who may open them. */
 export const OTHER_PAGES: readonly Pick<MenuItem, 'path' | 'anyOf'>[] = [
   { path: '/owner', anyOf: ['SEE_COST_PROFIT'] },
+  { path: '/sales/finance', anyOf: ['PAYMENT_CONFIRM'] },
   { path: '/inventory/new', anyOf: ['PRODUCTS_MANAGE'] },
   { path: '/inventory/products', anyOf: ['PRODUCTS_MANAGE'] },
   { path: '/inventory/import', anyOf: ['PRODUCTS_MANAGE'] },

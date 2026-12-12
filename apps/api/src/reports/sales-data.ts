@@ -210,7 +210,7 @@ export const returnedItems = (n: CreditRow) =>
 /** Money totals as Decimals. */
 export const total = (values: readonly MoneyInput[]): Decimal => round2(sum(values));
 
-export const METHODS: PaymentMethod[] = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT'];
+export const METHODS: PaymentMethod[] = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT', 'FINANCE'];
 
 /** Payments received (or refunds paid out) per method, after cash rounding. */
 export function byMethod(rows: readonly MoneyRow[]): Record<PaymentMethod, Decimal> {

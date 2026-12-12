@@ -1,5 +1,136 @@
 # Changelog
 
+## Client changes: estimate, no walk-in, split payment, finance (2026-12-11)
+
+Database: migration `20261211100000_finance_split_estimates` (76 tables). Nothing is deleted.
+
+- **Customer search** (`customers.service.ts`): first or last name starting with the text (rank 0),
+  then phone / email (rank 1), then close spellings (rank 2); A→Z inside each rank; at most 100 rows.
+  New indexes on `lower("firstName")` / `lower("lastName")` (`text_pattern_ops`). Tested with 5,000
+  customers (< 500 ms).
+- **Estimate** replaces Quotation: the `Quotation` table now has `kind` (QUOTATION | ESTIMATE);
+  new estimates are `kind = ESTIMATE`, numbered E-… from the ESTIMATE counter, valid 30 days by
+  default (editable). PDF "ESTIMATE — price guaranteed until …" with a signature line. Estimate →
+  invoice directly (stock re-checked). The rough-estimate screen and `POST /estimates` are gone; old
+  quotations and rough estimates stay readable under "Older documents".
+- **No walk-in**: the server refuses a sale, estimate or conversion without an active customer with
+  a phone (`NO_CUSTOMER`, `CUSTOMER_NEEDS_PHONE`); new customers cannot be WALK_IN and need a phone.
+  The walk-in-only rules (pay in full, no delivery) are removed. The old walk-in record stays, hidden.
+- **Split payment** (`POST /invoices/:id/payments/split`, calculations §19, `splitPayment` in core):
+  all rows in one transaction; each payment has its own R-number and shares a `splitId`; the receipt
+  PDF is titled with the first number and lists every method. "Already paid" shows only above $0.00.
+- **Finance**: method FINANCE (`Payment.financeCompanyId`, `financeReceivedAt`, `financeReceivedById`),
+  new table `FinanceCompany` (never deleted). Settings → Finance companies; Sales & Invoices →
+  Finance to collect (`GET /finance/to-collect`, `POST /finance/:id/received`, permission "Confirm
+  e-Transfers"); Owner dashboard card. Invoice PDF prints "Paid by Finance (Company) $… · Ref …".
+- **Finance sales — no returns**: returns, exchanges and cancels are refused (`FINANCE_NO_RETURNS`)
+  unless the Owner approves; then store credit only (`FINANCE_STORE_CREDIT_ONLY` otherwise). Activity
+  `FINANCE_RETURN_ALLOWED`.
+- Docs: CLAUDE.md rule 4, `calculations.md` §19 (vectors 19.1–19.12), `database-rules.md`, `srs.md`
+  1.6. Tests: `packages/core/src/split.test.ts`, `apps/api/test/client-changes-2026-12-11.test.ts`,
+  `apps/web/src/sales/ClientChanges1211.test.tsx`, `e2e/sales7-finance-split.spec.ts`; the
+  walk-in e2e became `e2e/sales5-pay-in-parts.spec.ts` (Mark Lee).
+
+## Address suggestions on by default (2026-12-11)
+
+No money rule and no database change.
+
+- `ADDRESS_SUGGEST_URL=https://photon.komoot.io` is now set in `.env.example` and in the `.env` the
+  Windows installer writes.
+- Canada only (`countrycode=CA`), biased to Calgary; our server then puts Calgary first, the rest of
+  Alberta next, the rest of Canada last, and drops repeated rows (`apps/api/src/sales/address-suggest.ts`).
+- No internet: the lookup answers "offline" with no suggestions within 3 seconds and the address is
+  typed by hand, as before. Unit tests: `apps/api/src/sales/address-suggest.test.ts`.
+- Note: the map data has no "Main Street" in Calgary, so "123 Main" shows nearby Alberta towns
+  (Acme, Redcliff…) first; real Calgary addresses (e.g. "4600 Macleod") come back as Calgary.
+
+## Owner fixes on New sale and tests (2026-12-08, second round)
+
+No money rule changed (`packages/core` untouched); no database change.
+
+- **B. Sale screen scrolls in two parts** (wide screens): the product list and the cart scroll on
+  their own; the customer, the totals and the Confirm / Estimate / Quotation / Clear buttons stay
+  in view. Warnings (stock, PIN) are at the top of the cart. Checked at 1920 × 1080 and 1366 × 768
+  (browser test).
+- **C1. Sign-in limit**: always on in production (10 tries a minute per computer; 5 first-Owner
+  setups an hour). New setting `SIGN_IN_LIMIT=off` is for the browser tests only and is refused in
+  production. Tests prove production still limits (the 11th try → 429).
+- **C2. Set form and its tests** (sets built from single products, calculations §18): fixed Save
+  crashing ("reading 'p6'"); each piece is saved as "Set name — Piece" so two sets can both have a
+  "Sofa"; the size fields per piece (W × D × H, or Beds sizes) are back; the "without the Chair they
+  pay …" examples are worked out from the numbers typed again (they were fixed text); the saving
+  hints are back; set cost and profit only for people who may see cost; full sets count pieces per
+  set (4 chairs a set); editing a single product no longer crashes. Old browser tests updated.
+- **C3. Supplier files**: only PDF, Word, Excel, JPG and PNG (WEBP and CSV removed), 20 MB at most;
+  the real type is read from the file's first bytes (a program renamed to .pdf is refused).
+- **A. "Delivered by" on the sale screen** (mock-up `docs/screens/DeliveredBy.dc.html`, owner OK
+  2026-12-09): with Fulfilment = Delivery a "Delivered by" card shows at once (no date needed):
+  companies first, then our drivers, with the chosen one's phone and address. **+ Add delivery
+  company** (name, phone, email, address, notes) saves it like Settings → Delivery people and
+  chooses it; only with "Settings" permission (SETTINGS_MANAGE, checked by the server), Activity log
+  "Delivery person added". The same name twice is refused. A company chosen without a date makes
+  the delivery with "no date yet" (date set later on the invoice / Deliveries).
+- **Set form** (owner 2026-12-09): the "Can be sold alone" box and the "another size" button are
+  gone — every piece is its own product, sold alone too, and a set has one price (calculations §18).
+- **Delivery date and time in one compact row** (owner 2026-12-09): "Delivery date | Time window"
+  on the sale screen and in "Schedule delivery" on the invoice (same block). Time window is a list:
+  Any time, Morning 9–12, Afternoon 12–4, Evening 4–8, Custom… (From and To side by side, 15-minute
+  steps, empty until chosen). Times only after a date is picked; "To" before "From" shows an error
+  and the server refuses it too. Every box is 44px high (the old From/To boxes had stretched to about
+  230px). Stored as before (windowStart / windowEnd "HH:mm"); printed invoice and delivery note
+  unchanged. "Schedule delivery" now starts at "Any time" (it used to fill in 10:00–14:00).
+- **Bug: typing in "Add delivery company" jumped to another field** (owner 2026-12-09). Every
+  dialog focused its first field again whenever the page behind it re-rendered (data refresh,
+  window size), because the effect depended on the parent's `onClose`, a new function on every
+  render. Now the first field is focused once, when the dialog opens; Escape still closes it. Fixes
+  every dialog, not only this one. Browser test types in all five fields while the sale screen
+  re-renders.
+
+## Client change requests (2026-12-08)
+
+No money rule changed (`packages/core` untouched). Database: new table `SupplierFile` and three
+optional columns on `DeliveryPerson` (`email`, `address`, `notes`) — migration
+`20261208100000_supplier_files_delivery_companies` (with no-delete triggers on `SupplierFile`).
+Approved by the owner before building.
+
+1. **Quick-add category** from the product form ("+ Add new category"; `POST /api/categories`,
+   permission PRODUCTS_MANAGE).
+2. **One delivery per sale**: the cause of the double delivery line was a Delivery/Pickup choice on
+   every cart line (the approved New Sale screen has one Fulfilment choice per sale). The sale screen
+   and quotation convert now have one choice that sets every line. API test: two delivery lines →
+   one delivery with both items and one charge.
+3. **Set pieces in the cart**: one less / one more / remove / put back per piece, priced by
+   calculations §5 (unit tests use vectors 5.6 and 5.7).
+4. Buttons renamed **Estimate** / **Quotation** (help texts updated).
+5. **Supplier payments** list with total paid (`GET /api/purchasing/suppliers/:id/payments`).
+6. **Supplier files**: upload (contents checked, max 20 MB) into `DATA_DIR`, open/download,
+   deactivate / show again, Activity log entries; never deleted.
+7. Supplier **Company name** label; company first, contact second in lists.
+8. **Delivery companies**: email, address, notes; chosen on the sale screen / schedule dialog /
+   Deliveries page; "Delivered by: Company · phone" on the invoice, phone added on the delivery note.
+9. Not done — waiting for the owner.
+10. **Bigger product photos** on New sale; click a photo for full size.
+
+Also: demo data item names "Test Bistro Chair" / "Test Bistro Small Table" restored (they no longer
+matched the set's pieces, which broke seeding in tests). Tests: `apps/api/test/client-requests.test.ts`,
+`apps/web/src/sales/ClientRequests.test.tsx`, `e2e/sales6-client-requests.spec.ts`.
+
+## Phase 11 — hardening and Windows go-live (2026-12-08)
+
+- Added a production Windows package and installer for Node.js, PostgreSQL 16, the API + built web
+  app, the `HCF-POS` Windows service, shop-LAN firewall rule, base-only seed and starting invoice
+  number.
+- Added Windows ACL setup for `.env`, uploaded data, secrets and backups; normal Windows users are
+  denied access to those paths.
+- Added an upgrade script that makes a database/data-folder backup before migrations and app copy.
+- Added a production shop-LAN guard, static built-web serving, Windows awake behavior through
+  `SetThreadExecutionState`, health and log-maintenance scripts.
+- Required an exact shop subnet at install and runtime, rate-limited sign-in and first-Owner setup,
+  serialized first-Owner creation, and configured the app as a restartable Windows service account.
+- Installed Chromium for PDF printing and patched the audited ExcelJS transitive dependencies.
+- Added [docs/WINDOWS-INSTALL.md](WINDOWS-INSTALL.md) and first-run/network/printer/restore guidance.
+- Added a large-data performance check and a go-live Playwright smoke test.
+
 ## Fix — owner testing of real-shop scenarios A1–B6 (2026-12-05)
 
 No money rule changed (`packages/core` untouched).

@@ -1,6 +1,7 @@
 import type { Decimal } from 'decimal.js';
 import { allocateProportionally, indexOfLargest } from './allocate.js';
 import { CalculationError, check, checkQuantity } from './errors.js';
+import { lineAmounts, type Discount } from './lines.js';
 import { money, round2, sum, type MoneyInput } from './money.js';
 
 /** Same names as the PieceRemovalRule enum in the database. */
@@ -128,5 +129,62 @@ export function setSummary(input: SetSummaryInput): SetSummary {
     savingsPct: individualTotal.greaterThan(0)
       ? round2(savings.dividedBy(individualTotal).times(100))
       : null,
+  };
+}
+
+export interface SetFromPiecesInput {
+  /** The items of the set: each one's normal price (one unit), how many, and its piece discount. */
+  pieces: readonly { price: MoneyInput; quantity: number; discount?: Discount | null }[];
+  /** The overall set discount, on the pieces' total after their own discounts. */
+  setDiscount?: Discount | null;
+}
+
+export interface SetFromPieces {
+  pieces: {
+    /** One unit's price in the set: normal price − piece discount (§1 on one unit). */
+    priceInSet: Decimal;
+    /** The piece discount on one unit. */
+    discountEach: Decimal;
+    /** priceInSet × quantity ("line after discount" on the set form). */
+    lineInSet: Decimal;
+  }[];
+  /** Σ normal price × quantity ("bought one by one"). */
+  normalTotal: Decimal;
+  /** Σ priceInSet × quantity: the pieces after their own discounts (F of §5). */
+  piecesTotal: Decimal;
+  setDiscountAmount: Decimal;
+  /** S = piecesTotal − set discount: the price of the full set, fixed when it is saved. */
+  setPrice: Decimal;
+  /** normalTotal − S: what the customer saves against buying the pieces one by one. */
+  savings: Decimal;
+}
+
+/**
+ * calculations.md §18 — a set built from existing products (owner, 2026-12-07). The piece discount
+ * is per unit and belongs to the piece; the set discount comes off the pieces' total and belongs to
+ * the full set. E.g. Nordic Bed Queen 1,099.00 + 4 × Aria chair 149.00 at 10% off (134.10 each)
+ * = 1,635.40, set discount 35.40 → S = 1,600.00. Both discounts use the §1 line rule.
+ */
+export function setFromPieces(input: SetFromPiecesInput): SetFromPieces {
+  check(input.pieces.length > 0, 'A set needs at least one piece.');
+  const pieces = input.pieces.map((piece) => {
+    checkQuantity(piece.quantity, 'Piece quantity', 1);
+    const unit = lineAmounts({ quantity: 1, unitPrice: piece.price, discount: piece.discount });
+    return {
+      priceInSet: unit.lineTotal,
+      discountEach: unit.discountAmount,
+      lineInSet: unit.lineTotal.times(piece.quantity),
+    };
+  });
+  const normalTotal = round2(sum(input.pieces.map((p) => money(p.price).times(p.quantity))));
+  const piecesTotal = round2(sum(pieces.map((p) => p.lineInSet)));
+  const set = lineAmounts({ quantity: 1, unitPrice: piecesTotal, discount: input.setDiscount });
+  return {
+    pieces,
+    normalTotal,
+    piecesTotal,
+    setDiscountAmount: set.discountAmount,
+    setPrice: set.lineTotal,
+    savings: normalTotal.minus(set.lineTotal),
   };
 }

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP_HEADER, createUser, signIn, startTestApp, type TestApp } from './support/app.js';
+import { makeItem, makeSet } from './support/sets.js';
 
 let t: TestApp;
 let owner: ReturnType<TestApp['browser']>;
@@ -69,10 +70,8 @@ function sideTable(name: string, codes: [string, string] = ['', '']) {
     description: 'White marble top with gold pedestal base.',
     sellAs: 'SINGLE',
     attributes: { Shape: 'Round', 'Diameter (in)': 18 },
-    allowPieceRemoval: false,
-    pieceRemovalRule: 'KEEP_SET_DISCOUNT',
     isActive: true,
-    pieces: [{ key: 'main', name, dimensions: null, sellSeparately: true }],
+    pieces: [{ key: 'main', name, dimensions: null }],
     variants: [
       { key: 'w', name: 'White marble / Gold', isActive: true },
       { key: 'b', name: 'Black marble / Gold', isActive: true },
@@ -101,54 +100,38 @@ function sideTable(name: string, codes: [string, string] = ['', '']) {
         openingWarehouse: 2,
       },
     ],
-    setSizes: [],
   };
 }
 
-function sofaSet(name: string, stock: { sofa: number; loveseat: number; chair: number }) {
-  const piece = (key: string, n: string, price: string, cost: string, qty: number) => ({
-    sku: {
-      variantKey: 'g',
-      pieceKey: key,
-      code: '',
+/** Sofa, Loveseat and Chair (Grey) as single items, and a set of one of each: 3,599.99 (§18.7). */
+async function sofaSet(
+  name: string,
+  stock: { sofa: number; loveseat: number; chair: number; sofaShowroom?: number },
+) {
+  const item = (n: string, price: string, cost: string, warehouse: number, showroom = 0) =>
+    makeItem(owner, {
+      name: `${name} ${n}`,
+      categoryId: ids.sofas,
+      taxCategoryId: ids.gst,
+      newSupplierName: 'Test Sofa Supplier',
       price,
       cost,
-      lowStockLevel: 1,
-      isActive: true,
-      openingShowroom: 0,
-      openingWarehouse: qty,
-    },
-    piece: { key, name: n, dimensions: null, sellSeparately: true },
-  });
-  const parts = [
-    piece('s', 'Sofa', '1699.99', '900.00', stock.sofa),
-    piece('l', 'Loveseat', '1299.99', '650.00', stock.loveseat),
-    piece('c', 'Chair', '799.99', '350.00', stock.chair),
-  ];
-  return {
+      warehouse,
+      showroom,
+    });
+  const sofa = await item('Sofa', '1699.99', '900.00', stock.sofa, stock.sofaShowroom);
+  const loveseat = await item('Loveseat', '1299.99', '650.00', stock.loveseat);
+  const chair = await item('Chair', '799.99', '350.00', stock.chair);
+  const res = await makeSet(owner, {
     name,
     categoryId: ids.sofas,
-    supplierId: null,
-    newSupplierName: 'Test Sofa Supplier',
     taxCategoryId: ids.gst,
-    description: null,
-    sellAs: 'SET',
-    attributes: {},
-    allowPieceRemoval: true,
+    items: [sofa, loveseat, chair].map((x) => ({ item: x, quantity: 1 })),
+    setDiscount: { type: 'AMOUNT', value: '199.98' },
     pieceRemovalRule: 'KEEP_SET_DISCOUNT',
-    isActive: true,
-    pieces: parts.map((p) => p.piece),
-    variants: [{ key: 'g', name: 'Grey', isActive: true }],
-    skus: parts.map((p) => p.sku),
-    setSizes: [
-      {
-        name: 'Full set',
-        price: '3599.99',
-        isActive: true,
-        components: parts.map((p) => ({ pieceKey: p.piece.key, quantity: 1 })),
-      },
-    ],
-  };
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return { id: (res.body as { id: string }).id, sofa, loveseat, chair };
 }
 
 async function product(id: string, agent = owner) {
@@ -158,12 +141,6 @@ async function product(id: string, agent = owner) {
       code: string;
       cost?: string;
       stock: { showroom: number; warehouse: number; available: number };
-    }[];
-    setSizes: {
-      availableByVariant: Record<string, number>;
-      cost?: string;
-      profit?: string;
-      savings: string;
     }[];
     variants: { id: string }[];
   };
@@ -220,15 +197,22 @@ describe('checklist 1: a single item in 2 finishes with stock in both locations'
 
 describe('checklist 2: a 3-piece sofa set; sets available = the lowest piece stock', () => {
   it('counts complete sets from the pieces and shows cost, profit and customer saves to the Owner', async () => {
-    const res = await owner
-      .post('/api/products')
-      .set(APP_HEADER)
-      .send(sofaSet(`Tess Sofa Set ${tag()}`, { sofa: 5, loveseat: 3, chair: 4 }));
-    expect(res.status).toBe(201);
-    const p = await product((res.body as { id: string }).id);
-    const size = p.setSizes[0]!;
-    expect(size.availableByVariant[p.variants[0]!.id]).toBe(3);
-    expect(size).toMatchObject({ cost: '1900.00', profit: '1699.99', savings: '199.98' });
+    const made = await sofaSet(`Tess Sofa Set ${tag()}`, { sofa: 5, loveseat: 3, chair: 4 });
+    const set = (await owner.get(`/api/sets/${made.id}`)).body as {
+      setDiscount: unknown;
+      versions: { setPrice: string; available: number; cost?: string; profit?: string }[];
+    };
+    expect(set.setDiscount).toEqual({ type: 'AMOUNT', value: '199.98' });
+    expect(set.versions[0]).toMatchObject({
+      setPrice: '3599.99',
+      available: 3,
+      cost: '1900.00',
+      profit: '1699.99',
+    });
+    // The set builder (with cost and profit) is not open to a cashier.
+    expect((await cashier.get(`/api/sets/${made.id}`)).status).toBe(403);
+    // The pieces stay single items: each still sold alone.
+    expect((await product(made.chair.productId)).skus[0]!.stock.warehouse).toBe(4);
   });
 });
 
@@ -452,9 +436,8 @@ describe('inventory list: owner testing fixes', () => {
 
   it('11.7 a set whose pieces are in different locations is still 1 set', async () => {
     const name = `Split Sofa ${tag()}`;
-    const body = sofaSet(name, { sofa: 0, loveseat: 1, chair: 1 });
-    body.skus[0]!.openingShowroom = 1; // the Sofa is in the Showroom, the rest in the Warehouse
-    expect((await owner.post('/api/products').set(APP_HEADER).send(body)).status).toBe(201);
+    // The Sofa is in the Showroom, the rest in the Warehouse.
+    await sofaSet(name, { sofa: 0, sofaShowroom: 1, loveseat: 1, chair: 1 });
     const res = await owner.get(`/api/inventory?search=${encodeURIComponent(name)}`);
     const row = (res.body as { rows: Row[] }).rows.find((r) => r.product === name)!;
     expect(row.available).toBe(1);
@@ -622,8 +605,8 @@ describe('checklist 7: Excel import', () => {
     const res = await check(owner, sample);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
-      totalRows: 7,
-      ready: 5,
+      totalRows: 10, // 7 product rows + 3 rows on the "Sets" sheet
+      ready: 8,
       needFixing: 1,
       duplicates: 1,
       problems: [
@@ -659,25 +642,33 @@ describe('checklist 7: Excel import', () => {
     const res = await run(owner, sample, 'good-only');
     expect(res.status).toBe(200);
     expect((res.body as { imported: unknown }).imported).toEqual({
-      products: 3,
+      products: 4,
+      sets: 1,
       colours: 0,
       skus: 5,
       openingUnits: 20,
       suppliers: 0,
     });
+    // Bistro Dining Set = Bistro Table + 2 Bistro Chairs: 777.00 − 78.00 = 699.00; no stock of its own.
     const bistro = await t.prisma.product.findFirstOrThrow({
       where: { name: 'Bistro Dining Set' },
       include: {
-        setSizes: { include: { components: true } },
-        skus: { include: { stockLevels: true } },
+        variants: true,
+        skus: true,
+        setItems: { include: { item: true, skus: { include: { sku: true } } } },
       },
     });
     expect(bistro.sellAs).toBe('SET');
-    expect(bistro.setSizes[0]).toMatchObject({ name: 'Full set' });
-    expect(bistro.setSizes[0]!.price.toFixed(2)).toBe('699.00');
+    expect(bistro.skus).toEqual([]);
+    expect(bistro.variants.map((v) => [v.name, v.setPrice?.toFixed(2)])).toEqual([
+      ['Black', '699.00'],
+    ]);
     expect(
-      bistro.skus.flatMap((s) => s.stockLevels.map((l) => l.onHand)).reduce((a, b) => a + b, 0),
-    ).toBe(9);
+      bistro.setItems.map((i) => [i.item.name, i.quantity, i.skus[0]!.sku.code]).sort(),
+    ).toEqual([
+      ['Bistro Chair', 2, 'BIS-CHR-BLK'],
+      ['Bistro Table', 1, 'BIS-TBL-BLK'],
+    ]);
     expect(await t.prisma.product.count({ where: { name: 'Cleo Side Table' } })).toBe(0);
     const milanoAfter = await t.prisma.sku.findUniqueOrThrow({
       where: { code: 'MIL-3-GRY' },
@@ -695,18 +686,18 @@ describe('checklist 7: Excel import', () => {
     expect(log.details).toMatchObject({
       fileName: 'sample.xlsx',
       mode: 'good-only',
-      rowsInFile: 7,
-      rowsImported: 5,
+      rowsInFile: 10,
+      rowsImported: 8,
       duplicatesSkipped: 1,
       badRowsSkipped: 1,
-      newProducts: 3,
+      newProducts: 4,
     });
     expect(log.userId).toBe(ids.ownerId);
   });
 
   it('importing the same file again changes nothing: everything already exists', async () => {
     const res = await check(owner, sample);
-    expect(res.body).toMatchObject({ ready: 0, duplicates: 6, needFixing: 1 });
+    expect(res.body).toMatchObject({ ready: 0, duplicates: 9, needFixing: 1 });
   });
 
   it('the downloaded template is the same file and is accepted without problems', async () => {
@@ -721,12 +712,7 @@ describe('checklist 7: Excel import', () => {
     expect(res.status).toBe(200);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(res.body as ArrayBuffer);
-    expect(wb.worksheets.map((w) => w.name)).toEqual([
-      'Instructions',
-      'Products',
-      'Lists',
-      'Set sizes',
-    ]);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Instructions', 'Products', 'Lists', 'Sets']);
     const checked = await check(owner, res.body as Buffer);
     expect((checked.body as { problems: unknown[] }).problems).toEqual([]);
   });

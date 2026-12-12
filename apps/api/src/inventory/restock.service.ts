@@ -19,7 +19,7 @@ export interface RestockLine {
   productId: string;
   product: string;
   variant: string;
-  /** Set pieces only ("Chair"); null for single items. */
+  /** Always null: every piece of a set is a single item now (kept for the screen and Excel). */
   piece: string | null;
   supplier: string | null;
   /** Units at each location, damaged ones included (as on the Inventory list). */
@@ -48,16 +48,13 @@ export interface RestockGroup {
   lines: RestockLine[];
 }
 
-/** Why a set size cannot be sold, written on the piece that blocks it. */
-function blockedMessages(row: InventoryRow, sku: SkuStock): string[] {
-  if (row.sellAs !== 'SET') return [];
-  const name = `${sku.piece} (${row.variant})`;
-  return row.setSizes.flatMap((size) => {
-    const c = size.components.find((x) => x.pieceId === sku.pieceId);
-    if (!c || sku.available >= c.quantity) return [];
-    const prefix = row.setSizes.length > 1 ? `${size.name} blocked` : 'Set blocked';
-    if (sku.available <= 0) return [`${prefix}: ${name} out of stock`];
-    return [`${prefix}: needs ${c.quantity} × ${name}, only ${sku.available} available`];
+/** Why a set cannot be sold, written on the item that blocks it (calculations §15, §18). */
+function blockedMessages(_row: InventoryRow, sku: SkuStock): string[] {
+  return sku.inSets.flatMap((use) => {
+    if (sku.available >= use.quantity) return [];
+    const prefix = `Set blocked: ${use.set} (${use.variant})`;
+    if (sku.available <= 0) return [`${prefix} — out of stock`];
+    return [`${prefix} — needs ${use.quantity}, only ${sku.available} available`];
   });
 }
 
@@ -123,7 +120,7 @@ export class RestockService {
       productId: row.productId,
       product: row.product,
       variant: row.variant,
-      piece: row.sellAs === 'SET' ? sku.piece : null,
+      piece: null,
       supplier: row.supplier,
       showroom: sku.showroom + sku.showroomDamaged,
       warehouse: sku.warehouse + sku.warehouseDamaged,

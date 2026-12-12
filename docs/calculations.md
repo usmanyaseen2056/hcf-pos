@@ -352,3 +352,72 @@ the week, the weeks to the month, and the month equals the net profit report's s
 | 17.3 | $27.35 with GST typed as 1.31 (receipt) / as 30.00 | accepted, net 26.04 / refused (GST more than the amount) |
 | 17.4 | Invoices GST 84.61 + 17.45; credit note GST 15.71; supplier bill GST 152.00, supplier credit GST 38.00; expenses GST 1.30 + 2.50 | collected **102.06**; refunded **15.71**; paid 114.00 + 3.80 = **117.80**; net **−31.45** |
 | 17.5 | 14.1 plus the $27.35 store purchase (17.1) | expenses 110.00 + 26.05 = **136.05**; net profit 658.00 − 136.05 = **521.95** |
+
+## 18. Sets built from existing products *(added 2026-12-07, owner)*
+
+A set is made of single products that already exist (e.g. 1 bed + 4 chairs), with how many of each.
+Each piece may have its own discount, **per unit**; the set may have one overall discount. Both use
+the §1 rule ($ or %, % rounded half-up to the cent).
+
+```
+price in set (one unit)  = price − piece discount              (§1 on one unit)
+pieces total        F    = Σ price in set × quantity
+set price           S    = F − set discount                    (§1 on F)   fixed when the set is saved
+customer saves           = Σ price × quantity − S
+cost (Owner)             = Σ avg cost × quantity;  profit = S − cost
+```
+The **price in set** is the piece's "individual price" for §5 and §6 (owner, 2026-12-07): a discounted
+piece's share — and so its refund — is smaller. When pieces are left out (rule INDIVIDUAL_PRICES, the
+default for new sets): **each piece keeps its own piece discount; only the set discount is lost**
+(price = T, the Σ price in set of the pieces taken). The sale screen says so on the line. A set may
+instead use KEEP_SET_DISCOUNT (§5: round2(T × S / F)). If a piece's normal price changes later, the
+set price does not: the set shows "Pieces now add up to $X; set price is still $Y".
+
+Nordic Bed Queen (Oak) 1,099.00 (cost 640.00) · Aria Dining Chair (Beige) 149.00 (cost 82.00) × 4 at
+10% off → price in set 134.10, line 536.40.
+
+| # | Case | Expected |
+|---|---|---|
+| 18.1 | Bed + 4 chairs 10% off, set discount $35.40 | F = 1,099.00 + 536.40 = **1,635.40**; S = **1,600.00**; bought one by one 1,695.00 → saves **95.00**; GST 80.00, total **1,680.00**; cost 968.00, profit **632.00** |
+| 18.2 | 18.1 sold complete: allocation (§6, prices in set) | Bed **1,075.21** · Chair × 4 **524.79** |
+| 18.3 | Bed + 3 of 4 chairs, INDIVIDUAL_PRICES (default) | 1,099.00 + 3 × 134.10 = **1,501.30** (piece discount 3 × 14.90 kept, set discount 35.40 lost); GST **75.07**; total **1,576.37**; allocation Bed 1,099.00 · Chair × 3 402.30 |
+| 18.4 | Bed + 3 of 4 chairs, KEEP_SET_DISCOUNT | round2(1,501.30 × 1,600.00 / 1,635.40) = **1,468.80**; GST 73.44; total 1,542.24 |
+| 18.5 | Chairs $20.00 off each, set discount 5% | price in set 129.00; F = 1,615.00; set discount **80.75**; S = **1,534.25** |
+| 18.6 | A piece discount bigger than its price / a set discount bigger than F | refused (DISCOUNT_EXCEEDS_LINE) |
+| 18.7 | Modern Sofa Set (sample): 1,699.99 + 1,299.99 + 799.99, set discount 199.98 | S = **3,599.99** (as 5.1); allocation as 6.1 |
+| 18.8 | Test Bistro Set (sample): Chair 129.00 × 4 + Small Table 349.00, set discount 66.00 | S = **799.00** (as 6.4) |
+
+## 19. Split payments and Finance *(added 2026-12-11, owner)*
+
+**Split payment**: one confirm, several methods, all saved in ONE transaction; one printed receipt
+(the first payment's R-number) lists every method. Rules (owner 2026-12-11):
+
+- at most one CASH row; the other rows are taken first, **cash counts last**;
+- cash is rounded to 5¢ (§4) **only when it pays everything left** after the other rows; part of it
+  in cash is never rounded (as 4.11);
+- no row may go above what is owed, so a split never creates store credit (cash may give change);
+- the rows may add up to less than the balance: the rest stays owing.
+
+**Finance** (method FINANCE): a finance company pays the shop later. The invoice counts as paid
+(allocated like any payment); the payment stays "to collect from finance" until someone marks the
+date the money came in. Never cash-rounded, never pending, never more than the balance (no store
+credit). GST and the invoice never change.
+
+**Returns on a Finance sale**: refused when the invoice has any FINANCE payment (also cancelling it
+and exchanges). Only the Owner (PIN approval) may allow it, and then the money goes back **only as
+store credit** (an exchange: only to the new invoice) — never cash, card, e-Transfer or finance.
+
+| # | Case | Expected |
+|---|---|---|
+| 19.1 | balance 210.00: Cash 100.00 + Card 110.00 | card 110.00; cash pays the 100.00 left: cashRounding **0.00**; remaining **0.00** |
+| 19.2 | balance 210.03: Card 110.00 + Cash 100.05 | 100.03 left → cash due **100.05**, cashRounding **+0.02**; remaining 0.00 |
+| 19.3 | balance 210.03: Cash 100.00 + Card 110.03 | card first (110.03); cash pays the 100.00 left: cashRounding **0.00** |
+| 19.4 | balance 210.02: Card 110.00 + Cash 100.00 | 100.02 left → cash due **100.00**, cashRounding **−0.02** |
+| 19.5 | balance 210.03: Card 110.00 + Cash 50.00 | part in cash, not rounded: cash 50.00; remaining **50.03** |
+| 19.6 | balance 210.03: Card 110.00 + Cash 120.00 handed over | cash due 100.05, cashRounding +0.02, change **19.95** |
+| 19.7 | balance 210.03: Card 110.00 + Cash 100.03 | refused: cash due is 100.05 |
+| 19.8 | balance 2,256.45: Finance 2,000.00 + Card 256.45 | finance 2,000.00 (to collect), card 256.45; cashRounding 0.00; remaining **0.00** |
+| 19.9 | balance 2,256.43 by Finance alone | 2,256.43 — Finance is never rounded |
+| 19.10 | balance 2,256.45: Finance 2,000.00 + Card 300.00 | refused: more than what is owed (PAYMENT_EXCEEDS_OWED) |
+| 19.11 | two Cash rows; Card 210.00 + Cash 5.00 on 210.00 | refused (one cash row; nothing left for the cash) |
+| 19.12 | return on an invoice paid partly by Finance | refused; with the Owner's PIN: store credit only (card / cash refund refused) |

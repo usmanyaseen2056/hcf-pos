@@ -7,6 +7,7 @@ import { DeliveriesService } from './deliveries.service.js';
 import { DocumentsService } from './documents/documents.service.js';
 import { PdfService } from './documents/pdf.service.js';
 import { EmailService } from './email.service.js';
+import { FinanceService } from './finance.service.js';
 import { InvoicesService } from './invoices.service.js';
 import { JobsService } from './jobs.service.js';
 import { PaymentsService } from './payments.service.js';
@@ -29,7 +30,8 @@ import { SalesService } from './sales.service.js';
     EmailService,
     JobsService,
     ReturnsService,
+    FinanceService,
   ],
-  exports: [EmailService, PdfService, DocumentsService],
+  exports: [EmailService, PdfService, DocumentsService, FinanceService],
 })
 export class SalesModule {}

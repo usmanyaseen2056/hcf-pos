@@ -64,6 +64,16 @@ export class InventoryService {
           OR: [
             { name: { contains: search, mode: 'insensitive' } },
             { skus: { some: { code: { contains: search, mode: 'insensitive' } } } },
+            // A set is found by its pieces' SKUs too (it has none of its own).
+            {
+              setItems: {
+                some: {
+                  skus: {
+                    some: { sku: { code: { contains: search, mode: 'insensitive' } } },
+                  },
+                },
+              },
+            },
             { variants: { some: { name: { contains: search, mode: 'insensitive' } } } },
           ],
         }
@@ -74,7 +84,8 @@ export class InventoryService {
         !search ||
         row.product.toLowerCase().includes(search.toLowerCase()) ||
         row.variant.toLowerCase().includes(search.toLowerCase()) ||
-        row.skus.some((s) => s.code.toLowerCase().includes(search.toLowerCase()));
+        row.skus.some((s) => s.code.toLowerCase().includes(search.toLowerCase())) ||
+        row.pieces.some((s) => s.code.toLowerCase().includes(search.toLowerCase()));
       if (!variantMatches) return false;
       if (filter === 'inactive') return !row.active;
       if (!row.active) return false;
@@ -91,11 +102,11 @@ export class InventoryService {
 
   private forViewer(row: InventoryRow, viewer: AuthContext) {
     const seeCost = viewer.permissions.has('SEE_COST_PROFIT');
-    const { cost, setSizes, skus, ...rest } = row;
+    const { cost, pieces, skus, ...rest } = row;
     return {
       ...rest,
       ...(seeCost ? { cost } : {}),
-      setSizes: setSizes.map(({ cost: c, ...s }) => (seeCost ? { ...s, cost: c } : s)),
+      pieces: pieces.map(({ avgCost, ...x }) => (seeCost ? { ...x, cost: avgCost } : x)),
       skus: skus.map(({ avgCost, ...s }) => (seeCost ? { ...s, cost: avgCost } : s)),
     };
   }
@@ -152,7 +163,7 @@ export class InventoryService {
       productId: sku.productId,
       product: sku.product.name,
       variant: sku.variant.name,
-      piece: sku.product.sellAs === 'SET' ? sku.piece.name : null,
+      piece: null,
       showroom: at('Showroom')?.onHand ?? 0,
       warehouse: at('Warehouse')?.onHand ?? 0,
       damaged: sku.stockLevels.reduce((t, l) => t + l.damaged, 0),

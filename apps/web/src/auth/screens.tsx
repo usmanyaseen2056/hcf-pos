@@ -70,7 +70,17 @@ export function SignInScreen({ notice }: { notice?: string | undefined }) {
   const [choosingPc, setChoosingPc] = useState(false);
   const [selected, setSelected] = useState<UserTile | null>(null);
   const [password, setPassword] = useState('');
+  const [setupName, setSetupName] = useState('');
+  const [setupUsername, setSetupUsername] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupPc, setSetupPc] = useState('PC-1');
+  const [setupError, setSetupError] = useState('');
+  const [setupSaving, setSetupSaving] = useState(false);
   const signIn = useSignIn();
+  const setupStatus = useQuery({
+    queryKey: ['setup', 'status'],
+    queryFn: () => api<{ needsSetup: boolean }>('/setup/status', { background: true }),
+  });
   const users = useQuery({
     queryKey: ['auth', 'users'],
     queryFn: () => api<UserTile[]>('/auth/users', { background: true }),
@@ -81,6 +91,75 @@ export function SignInScreen({ notice }: { notice?: string | undefined }) {
     queryKey: ['workstations'],
     queryFn: () => api<WorkstationChoice[]>('/workstations'),
   });
+
+  if (setupStatus.isSuccess && setupStatus.data.needsSetup) {
+    const submitSetup = async (event: FormEvent) => {
+      event.preventDefault();
+      setSetupSaving(true);
+      setSetupError('');
+      try {
+        await api('/setup/owner', {
+          method: 'POST',
+          body: {
+            fullName: setupName,
+            username: setupUsername,
+            password: setupPassword,
+            workstationName: setupPc,
+          },
+        });
+        await setupStatus.refetch();
+        await users.refetch();
+        window.location.reload();
+      } catch (error) {
+        setSetupError(errorMessage(error));
+      } finally {
+        setSetupSaving(false);
+      }
+    };
+    return (
+      <AuthPage>
+        <Brand subtitle="First-time setup" />
+        <section className="card card--auth">
+          <form className="stack" onSubmit={(event) => void submitSetup(event)}>
+            <h2 className="card__title">Create the first Owner</h2>
+            <p className="muted">
+              This is a one-time setup for the real shop. No demo users or data are created.
+            </p>
+            <Field
+              id="setup-name"
+              label="Owner full name"
+              value={setupName}
+              onChange={setSetupName}
+              autoFocus
+            />
+            <Field
+              id="setup-username"
+              label="Sign-in name"
+              value={setupUsername}
+              onChange={setSetupUsername}
+            />
+            <Field
+              id="setup-password"
+              label="Password (at least 8 characters)"
+              type="password"
+              value={setupPassword}
+              onChange={setSetupPassword}
+              autoComplete="new-password"
+            />
+            <Field id="setup-pc" label="Computer name" value={setupPc} onChange={setSetupPc} />
+            {setupError && <Alert>{setupError}</Alert>}
+            <button
+              type="submit"
+              className="btn btn--primary btn--main"
+              disabled={setupSaving || !setupName || !setupUsername || setupPassword.length < 8}
+            >
+              {setupSaving ? 'Creating…' : 'Create Owner'}
+            </button>
+          </form>
+        </section>
+      </AuthPage>
+    );
+  }
 
   // A new computer: wait for the list of PCs, so "Who is signing in?" never flashes up before
   // "Which computer is this?".

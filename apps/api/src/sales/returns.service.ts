@@ -184,8 +184,17 @@ export class ReturnsService {
       deliveryAlreadyRefunded: this.deliveryRefunded(i),
       returnWindowDays: settings.returnWindowDays,
       pieces,
-      refundMethods: this.refundableByMethod(i),
+      refundMethods: ReturnsService.isFinanceSale(i) ? [] : this.refundableByMethod(i),
+      /** Paid (partly) by Finance: no returns; only the Owner may allow one, as store credit. */
+      financeSale: ReturnsService.isFinanceSale(i),
     };
+  }
+
+  /** Client 2026-12-11 (calculations §19): an invoice with any Finance payment. */
+  static isFinanceSale(i: { allocations: { payment: { method: string; status: string } }[] }) {
+    return i.allocations.some(
+      (a) => a.payment.method === 'FINANCE' && a.payment.status === 'CONFIRMED',
+    );
   }
 
   private deliveryRefunded(i: Awaited<ReturnType<ReturnsService['loadInvoice']>>) {
@@ -310,25 +319,67 @@ export class ReturnsService {
       .map((c) => ReturnsService.deliveredOn(c))
       .filter((d): d is Date => !!d)
       .some((d) => today > addDays(shopDate(d, tz), settings.returnWindowDays));
+    const isOwner = async () => (await this.permissions.effective(approver)).has(OWNER_PERMISSION);
+    // Finance sale (client 2026-12-11): no returns. Only the Owner's PIN allows one, and the money
+    // goes back only as store credit (an exchange: only to the new invoice).
+    const finance = ReturnsService.isFinanceSale(i);
+    if (finance) {
+      if (!(await isOwner()))
+        throw new AppError(
+          'FINANCE_NO_RETURNS',
+          'Finance sale — no returns. Only the Owner (PIN) can allow a return, as store credit only.',
+          HttpStatus.FORBIDDEN,
+        );
+      if (input.refundMethod !== 'STORE_CREDIT')
+        throw refuse(
+          'FINANCE_STORE_CREDIT_ONLY',
+          'Finance sale: the money can go back only as store credit (never cash, card, e-Transfer or finance).',
+        );
+    }
     if (late) {
-      const isOwner = (await this.permissions.effective(approver)).has(OWNER_PERMISSION);
-      if (!isOwner || !input.overrideReason)
+      if (!(await isOwner()) || !input.overrideReason)
         throw new AppError(
           'RETURN_WINDOW_PASSED',
           `The return window (${settings.returnWindowDays} days from delivery or pickup) has passed. Only the Owner can allow it, with a reason.`,
           HttpStatus.FORBIDDEN,
         );
     }
-    return { approver, late };
+    return { approver, late, finance };
+  }
+
+  /** Activity log: the Owner allowed a return or exchange on a Finance sale. */
+  private async logFinanceAllowed(
+    i: { id: string; number: number },
+    approver: string,
+    kind: 'RETURN' | 'EXCHANGE' | 'CANCEL',
+    creditNote: string | null,
+    by: AuthContext,
+  ) {
+    const owner = await this.prisma.user.findUnique({ where: { id: approver } });
+    await this.activity.log({
+      action: 'FINANCE_RETURN_ALLOWED',
+      userId: by.userId,
+      workstationId: by.workstationId,
+      entityType: 'Invoice',
+      entityId: i.id,
+      details: {
+        invoice: i.number,
+        kind,
+        approvedBy: owner?.fullName ?? approver,
+        refund: 'Store credit only',
+        ...(creditNote ? { creditNote } : {}),
+      },
+    });
   }
 
   async createReturn(input: ReturnInput, by: AuthContext) {
     const first = await this.loadInvoice(this.prisma, input.invoiceId);
-    const { approver, late } = await this.approve(first, input, by);
+    const { approver, late, finance } = await this.approve(first, input, by);
     const result = await runInTransaction(this.prisma, (tx) =>
       this.returnInTx(tx, input, by, approver, late, input.refundMethod),
     );
     this.approvals.forget(input.approvalToken);
+    if (finance) await this.logFinanceAllowed(first, approver, 'RETURN', result.creditNote, by);
     return result;
   }
 
@@ -582,9 +633,10 @@ export class ReturnsService {
    */
   async exchange(input: z.output<typeof ExchangeSchema>, by: AuthContext) {
     const first = await this.loadInvoice(this.prisma, input.return.invoiceId);
-    const { approver, late } = await this.approve(
+    const { approver, late, finance } = await this.approve(
       first,
-      { ...input.return, refundMethod: 'STORE_CREDIT' },
+      // A Finance sale: any extra may only go to store credit (calculations §19).
+      { ...input.return, refundMethod: input.refundMethod },
       by,
     );
     const cart: ConfirmInput = { ...input.sale, customerId: first.customerId };
@@ -614,7 +666,6 @@ export class ReturnsService {
             pending: false,
           },
           by,
-          { exchangeCredit: true },
         );
       // The returned value that is not used for a balance still owed on the old invoice.
       const diff = exchangeDifference(sale.total, ret.refunded);
@@ -683,6 +734,7 @@ export class ReturnsService {
     });
     this.approvals.forget(input.return.approvalToken);
     if (input.sale.approvalToken && saleApprover) this.approvals.forget(input.sale.approvalToken);
+    if (finance) await this.logFinanceAllowed(first, approver, 'EXCHANGE', null, by);
     return result;
   }
 
