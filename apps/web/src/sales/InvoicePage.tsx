@@ -120,9 +120,19 @@ export function InvoicePage({ me }: { me: Me }) {
           <p className="muted" style={{ margin: 0 }}>
             {i.customer.name} · {formatLogTime(new Date(i.issuedAt), timeZone)} · served by{' '}
             {i.servedBy}
-            {i.quotation ? ` · from ${i.quotation.label}` : ''}
+            {i.quotation ? (
+              <span data-testid="invoice-from-estimate">
+                {' · from '}
+                <Link to={`/sales/quotations/${i.quotation.id}`}>{i.quotation.label}</Link>
+              </span>
+            ) : null}
             {i.paymentDueDate ? (
-              <span data-testid="invoice-payment-due"> · payment due {i.paymentDueDate}</span>
+              <span data-testid="invoice-payment-due">
+                {' · payment due '}
+                {formatLogTime(new Date(i.issuedAt), timeZone).slice(0, 10) === i.paymentDueDate
+                  ? 'on receipt'
+                  : i.paymentDueDate}
+              </span>
             ) : null}
           </p>
         </div>
@@ -521,12 +531,15 @@ export function EmailDialog({
   defaultTo,
   title,
   onClose,
+  post,
 }: {
   kind: 'invoice' | 'receipt' | 'estimate' | 'quotation';
   documentId: string;
   defaultTo: string;
   title: string;
   onClose: () => void;
+  /** Send another way (an estimate's "Send estimate" also marks it Sent). */
+  post?: (to: string) => Promise<unknown>;
 }) {
   const [to, setTo] = useState(defaultTo);
   const [error, setError] = useState<string | null>(null);
@@ -534,7 +547,8 @@ export function EmailDialog({
   const send = async () => {
     setError(null);
     try {
-      await api('/email', { method: 'POST', body: { kind, id: documentId, to } });
+      if (post) await post(to);
+      else await api('/email', { method: 'POST', body: { kind, id: documentId, to } });
       // Try at once; if the internet or email is not working it simply stays queued.
       await api('/email/send-now', { method: 'POST', body: {} }).catch(() => undefined);
       await qc.invalidateQueries({ queryKey: ['email', documentId] });

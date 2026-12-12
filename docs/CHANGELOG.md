@@ -1,5 +1,28 @@
 # Changelog
 
+## Estimates follow the client's Wave flow (2026-12-12)
+
+- **Steps on the estimate page** (cards, top to bottom, done steps ticked with date and who):
+  Create (Draft) → **Approve draft** → **Send estimate** (emails the PDF) or **Mark as sent**, then
+  **Resend estimate** → **Mark as accepted** / **Mark as rejected** → **Convert to invoice**. Each
+  button works only at its step; the server refuses a step out of turn and refuses Convert before
+  Accepted. Every step writes an activity-log row.
+- **Header**: customer, Estimate total, Valid until (default +30 days; "Change" until accepted —
+  an expired estimate given a new date returns to the step it had reached), status badge (Draft /
+  Approved / Sent / Accepted / Rejected / Expired / Converted).
+- **Edit estimate** (Draft / Approved / Sent) opens it on the sale screen; saving keeps the same
+  E-number, goes back to Draft (approve again) and the PDF shows "Revised <date>". Accepted,
+  rejected and converted estimates are locked. The old lines stay in the activity log.
+- Estimates allow everything a sale allows, including part of a set (3 of 4 chairs); an estimate
+  never changes stock and is never in the sales reports.
+- **Convert to invoice** keeps prices, discounts, pieces and pickup/delivery with its charge,
+  re-checks stock, Payment due "On receipt" (the invoice date; a later date can be chosen). The
+  invoice shows "From estimate: E-…" (PDF and screen) and the estimate links to the invoice.
+- **Estimates list** (Sales & Invoices → Estimates): Draft / Sent / Accepted / All; number,
+  customer, total, valid until, status.
+- Database: `DocStatus.APPROVED`; `Quotation.cart`, `revisedAt`, `approvedAt/By`, `sentAt/By`,
+  `decidedAt/By`; `QuotationLine.setItemQuantities` (migration `20261212200000_estimate_steps`).
+
 ## Before go-live: the client's invoice, database account, Windows install test (2026-12-12)
 
 - **Invoice = the client's own (Wave-style) invoice**: logo left; INVOICE, email, shop name,

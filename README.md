@@ -283,7 +283,7 @@ stopped database does.
   card or e-Transfer becomes store credit. Every sale has a named customer (see 2026-12-11 below).
 - **Printed documents** (PDF, US Letter, with the printing logo): invoice (sets as one line with
   their pieces under it), payment receipt, and an 80 mm receipt for an optional receipt printer.
-- **Sales & Invoices**: one list of invoices and estimates (older quotations under "Older documents") with filters (waiting for
+- **Sales & Invoices**: one list of invoices and estimates (an "Estimates" button opens the estimates list; older quotations under "Older documents") with filters (waiting for
   delivery, balance due …) and the invoice page with items, payments, deliveries and history.
 - **Customers**: search (name, phone, email, close spellings), add from the sale screen, "already
   exists" warning on the same phone or email, Canadian postal codes (A1A 1A1), balance, store credit
@@ -307,9 +307,13 @@ stopped database does.
 ## Estimates, deliveries, email (Phase 06; estimates changed 2026-12-11)
 
 - **Estimate** (E-…): one document — a fixed price guaranteed until a date (30 days unless you change
-  it), printed "ESTIMATE — price guaranteed until …" with a customer signature line; Mark as sent /
-  accepted / rejected; expired estimates are closed every night. Estimate → invoice directly;
-  converting re-checks the stock at the estimate's prices. Old quotations stay readable.
+  it), printed "ESTIMATE — price guaranteed until …" with a customer signature line. Steps as in
+  the client's Wave flow (2026-12-12): Approve draft → Send estimate / Mark as sent (Resend) →
+  Mark as accepted / rejected → Convert to invoice, each only at its turn; "Edit estimate" keeps
+  the number and goes back to Draft ("Revised" on the PDF). Converting re-checks the stock at the
+  estimate's prices; the invoice is due "On receipt" and says "From estimate E-…". Estimates list
+  under Sales & Invoices → Estimates. Expired estimates are closed every night. Old quotations
+  stay readable.
 - **Deliveries**: schedule per invoice (date, time window, address, items, delivered by, driver pay),
   the day view with drivers, delivery notes (no prices). **Mark delivered** does everything at once:
   stock leaves the chosen location, the reservation ends, the balance collected becomes a payment, and

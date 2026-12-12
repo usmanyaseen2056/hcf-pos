@@ -1536,3 +1536,51 @@ span.period {
 .row--new td {
   background: var(--accent-soft);
 }
+
+/* Estimate steps (client 2026-12-12, Wave flow): one card per step, done steps ticked. */
+.est-head {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+}
+.est-head__total {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.est-step {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.est-step__mark {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  border: 2px solid var(--line, #d8d4cc);
+  color: var(--muted);
+}
+.est-step--done .est-step__mark {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.est-step--current {
+  border-color: var(--gold, #b8913a);
+  box-shadow: 0 0 0 1px var(--gold, #b8913a);
+}
+.est-step__body {
+  flex: 1 1 260px;
+}
+.est-step__title {
+  margin: 0 0 2px;
+  font-size: 16px;
+}
+.est-step__actions {
+  justify-content: flex-end;
+}

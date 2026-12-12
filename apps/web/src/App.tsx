@@ -39,7 +39,8 @@ import {
   SupplierReturnsPage,
 } from './purchasing/PurchasingPages';
 import { SuppliersPage } from './purchasing/SuppliersPage';
-import { EstimatePage, QuotationPage, SalesListPage } from './sales/SalesPages';
+import { EstimatePage, SalesListPage } from './sales/SalesPages';
+import { EstimatesListPage, QuotationPage } from './sales/EstimatePages';
 
 /** A page only for people with one of these permissions. The API refuses the rest anyway. */
 function Guard({
@@ -177,6 +178,7 @@ export function AppRoutes({ me }: { me: Me }) {
         />
         <Route path="sales/invoices/:id/pay" element={guard(['SALE_CREATE'], <PaymentPage />)} />
         <Route path="sales/quotations/:id" element={guard(['SALE_CREATE'], <QuotationPage />)} />
+        <Route path="sales/estimates" element={guard(['SALE_CREATE'], <EstimatesListPage />)} />
         <Route path="sales/estimates/:id" element={guard(['SALE_CREATE'], <EstimatePage />)} />
         <Route
           path="customers"

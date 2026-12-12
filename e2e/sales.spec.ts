@@ -255,7 +255,9 @@ test('05-7/8. Reserved shows in Inventory; the Owner sees profit and can hide it
   await page.getByRole('button', { name: 'Clear' }).click();
 });
 
-test('06-1. estimate (price guaranteed until a date) → invoice', async ({ page }) => {
+test('06-1. estimate, the Wave steps: create → approve → send → edit (back to Draft) → approve → send → accept → convert, same total', async ({
+  page,
+}) => {
   await signIn(page, OWNER);
   await openPos(page);
   await page.getByRole('button', { name: 'Clear' }).click();
@@ -274,12 +276,81 @@ test('06-1. estimate (price guaranteed until a date) → invoice', async ({ page
     plus30.toISOString().slice(0, 10),
   );
   await page.getByTestId('estimate-save').click();
-  await expect(page.getByRole('heading', { name: /^Estimate E-\d+$/ })).toBeVisible();
-  await expect(page.getByTestId('quotation-status')).toHaveText('Draft');
+  const heading = page.getByRole('heading', { name: /^Estimate E-\d+$/ });
+  await expect(heading).toBeVisible();
+  const label = (await heading.textContent())!.replace('Estimate ', '');
+  const id = page.url().split('/').pop()!;
+  const status = page.getByTestId('estimate-status');
+  await expect(status).toHaveText('Draft');
+  await expect(page.getByTestId('estimate-valid-until')).toHaveText(
+    plus30.toISOString().slice(0, 10),
+  );
+  // Each button only at its step; Convert only after Accepted (the server refuses it too).
+  await expect(page.getByTestId('estimate-approve')).toBeEnabled();
+  for (const b of ['estimate-send', 'estimate-mark-sent', 'estimate-accept', 'estimate-convert'])
+    await expect(page.getByTestId(b)).toBeDisabled();
+  const early = await page.request.post(`/api/quotations/${id}/convert`, {
+    headers: { 'X-HCF-Request': '1' },
+    data: {},
+  });
+  expect(early.status()).toBe(409);
+  expect(((await early.json()) as { code: string }).code).toBe('NOT_ACCEPTED');
+
+  await page.getByTestId('estimate-approve').click();
+  await expect(status).toHaveText('Approved');
+  await expect(page.getByTestId('est-step-approve')).toHaveAttribute('data-done', 'yes');
+  await expect(page.getByTestId('est-step-approve')).toContainText('Approved');
+  await expect(page.getByTestId('estimate-convert')).toBeDisabled();
+  // Send estimate = email the PDF.
+  await page.getByTestId('estimate-send').click();
+  await page.getByRole('dialog').getByLabel('Send to').fill('sarah@example.com');
+  await page.getByRole('dialog').getByRole('button', { name: 'Send email' }).click();
+  await expect(status).toHaveText('Sent');
+  await expect(page.getByTestId('estimate-resend')).toBeEnabled();
+  await expect(page.getByTestId('estimate-convert')).toBeDisabled();
   await snap(page, 'estimate');
-  await savePdf(page, 'quotation', page.url().split('/').pop()!, 'estimate');
-  await page.getByRole('button', { name: 'Convert to invoice' }).click();
+
+  // Edit after Sent: the sale screen, same E-number, back to Draft.
+  await page.getByTestId('estimate-edit').click();
+  await expect(page.getByTestId('pos-editing-estimate')).toContainText(label);
+  await expect(page.getByTestId('pos-confirm')).toHaveCount(0);
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await page.getByTestId('pos-estimate').click();
+  await page.getByTestId('estimate-save').click();
+  await expect(page.getByRole('heading', { name: `Estimate ${label}` })).toBeVisible();
+  await expect(status).toHaveText('Draft');
+  await expect(page.getByTestId('est-step-approve')).toHaveAttribute('data-done', 'no');
+  await expect(page.getByTestId('est-step-create')).toContainText('Revised');
+  await savePdf(page, 'quotation', id, 'estimate');
+
+  await page.getByTestId('estimate-approve').click();
+  await expect(status).toHaveText('Approved');
+  await page.getByTestId('estimate-mark-sent').click();
+  await expect(status).toHaveText('Sent');
+  await page.getByTestId('estimate-accept').click();
+  await expect(status).toHaveText('Accepted');
+  await expect(page.getByTestId('estimate-edit')).toBeDisabled();
+  const estimate = (await (await page.request.get(`/api/quotations/${id}`)).json()) as {
+    totals: { total: string };
+  };
+  await page.getByTestId('estimate-convert').click();
   await expect(page.getByText(/^Invoice #\d+ · Sarah Thompson$/)).toBeVisible();
+  const invoiceId = page.url().split('/').slice(-2)[0]!;
+  const invoice = (await (await page.request.get(`/api/invoices/${invoiceId}`)).json()) as {
+    totals: { total: string };
+    quotation: { id: string } | null;
+  };
+  expect(invoice.totals.total).toBe(estimate.totals.total);
+  expect(invoice.quotation?.id).toBe(id);
+  await page.goto(`/sales/quotations/${id}`);
+  await expect(status).toHaveText('Converted');
+  await expect(page.getByTestId('estimate-invoice-link')).toBeVisible();
+  // The Estimates list.
+  await page.goto('/sales/estimates');
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(
+    page.getByRole('row', { name: new RegExp(`${label} Sarah Thompson`) }),
+  ).toContainText('Converted');
 });
 
 test('06-2/3. schedule invoice 184 with Ali R. ($60); delivered collecting 1,276.71 → paid, stock out, $60 expense', async ({

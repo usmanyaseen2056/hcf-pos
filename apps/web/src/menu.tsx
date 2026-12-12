@@ -193,6 +193,7 @@ export function allowed(
 export const OTHER_PAGES: readonly Pick<MenuItem, 'path' | 'anyOf'>[] = [
   { path: '/owner', anyOf: ['SEE_COST_PROFIT'] },
   { path: '/sales/finance', anyOf: ['PAYMENT_CONFIRM'] },
+  { path: '/sales/estimates', anyOf: ['SALE_CREATE'] },
   { path: '/inventory/new', anyOf: ['PRODUCTS_MANAGE'] },
   { path: '/inventory/products', anyOf: ['PRODUCTS_MANAGE'] },
   { path: '/inventory/import', anyOf: ['PRODUCTS_MANAGE'] },

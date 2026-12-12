@@ -1,5 +1,5 @@
 import { formatMoney, money, percentOf } from '@hcf/core';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
@@ -44,6 +44,23 @@ const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryC
 const KEY = 'hcf-cart';
 /** The estimate whose items were put into the cart (so they are put in once). */
 const ESTIMATE_KEY = 'hcf-cart-estimate';
+/** "Edit estimate" in progress (client 2026-12-12): which estimate the cart will be saved to. */
+const EDIT_KEY = 'hcf-cart-edit-estimate';
+
+interface Editing {
+  id: string;
+  label: string;
+  validUntil: string;
+}
+
+function loadEditing(): Editing | null {
+  try {
+    const raw = sessionStorage.getItem(EDIT_KEY);
+    return raw ? (JSON.parse(raw) as Editing) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The sale in progress survives moving to another screen (this browser tab only). */
 function loadCart(): { cart: Cart; customer: CustomerSummary | null } {
@@ -155,6 +172,32 @@ export function PosPage({ me }: { me: Me }) {
     if (made.cart) setCart(made.cart);
     sessionStorage.setItem(ESTIMATE_KEY, estimate.data.id);
   }
+  // "Edit estimate" (client 2026-12-12): the estimate's cart is put in once, then saved back to
+  // the same E-number.
+  const editId = params.get('editEstimate');
+  const [editing, setEditing] = useState<Editing | null>(() => loadEditing());
+  const editCart = useQuery({
+    queryKey: ['quotation-cart', editId],
+    queryFn: () =>
+      api<{
+        quotationId: string;
+        label: string;
+        customerId: string;
+        validUntil: string;
+        cart: Omit<Cart, 'customerId'>;
+      }>(`/quotations/${editId}/cart`),
+    enabled: !!editId && editing?.id !== editId,
+    staleTime: Infinity,
+  });
+  if (editId && editCart.data && editing?.id !== editId) {
+    const e = editCart.data;
+    const next = { id: e.quotationId, label: e.label, validUntil: e.validUntil };
+    setEditing(next);
+    setCart({ ...e.cart, customerId: null });
+    setCustomer(null);
+    sessionStorage.setItem(EDIT_KEY, JSON.stringify(next));
+    sessionStorage.removeItem(ESTIMATE_KEY);
+  }
   const presetCustomer = useCustomer(params.get('customer'));
   // "New sale for this customer" / from an estimate: that customer until someone else is chosen.
   const customer = chosen ?? (params.get('customer') ? (presetCustomer.data ?? null) : null);
@@ -220,6 +263,8 @@ export function PosPage({ me }: { me: Me }) {
     setApproval(null);
     setDelivery({ date: '', windowStart: '', windowEnd: '', deliveryPersonId: '' });
     setPaymentDue('');
+    setEditing(null);
+    sessionStorage.removeItem(EDIT_KEY);
     sessionStorage.removeItem(ESTIMATE_KEY);
     setError(null);
     sessionStorage.removeItem(KEY);
@@ -296,15 +341,21 @@ export function PosPage({ me }: { me: Me }) {
         void navigate(`/sales/invoices/${r.id}/pay`);
       } else {
         // The Estimate (client 2026-12-11): fixed price, valid until a date, E-….
-        const r = await api<{ id: string }>('/quotations', {
-          method: 'POST',
+        // Editing one keeps its number and sends it back to Draft (client 2026-12-12).
+        const r = await api<{ id: string }>(editing ? `/quotations/${editing.id}` : '/quotations', {
+          method: editing ? 'PUT' : 'POST',
           body: {
             ...cartWithCustomer,
             approvalToken: token,
-            estimateId,
+            estimateId: editing ? null : estimateId,
             validUntil: estimateValidUntil ?? null,
           },
         });
+        if (editing) {
+          await qc.invalidateQueries({ queryKey: ['quotation', editing.id] });
+          await qc.invalidateQueries({ queryKey: ['quotation-cart', editing.id] });
+        }
+        await qc.invalidateQueries({ queryKey: ['estimates'] });
         setValidUntil(null);
         clear();
         await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
@@ -415,7 +466,16 @@ export function PosPage({ me }: { me: Me }) {
               </button>
             )}
           </div>
-          {estimateId && (
+          {editing && (
+            <p className="alert alert--warn small" data-testid="pos-editing-estimate">
+              Editing estimate {editing.label}. Saving keeps the number {editing.label}; it goes
+              back to Draft and must be approved again.{' '}
+              <button type="button" className="btn btn--small" onClick={clear}>
+                Stop editing
+              </button>
+            </p>
+          )}
+          {estimateId && !editing && (
             <p className="alert alert--ok small" data-testid="pos-from-estimate">
               Making an estimate or sale from old estimate {estimate.data?.label ?? ''}: its items
               are in the cart and can be changed.
@@ -653,15 +713,17 @@ export function PosPage({ me }: { me: Me }) {
               Choose the customer first (name and phone number).
             </p>
           )}
-          <button
-            type="button"
-            className="btn btn--primary btn--main"
-            data-testid="pos-confirm"
-            disabled={!p || !customer || busy || priced.isFetching}
-            onClick={() => void run('sale')}
-          >
-            Confirm sale &amp; take payment
-          </button>
+          {!editing && (
+            <button
+              type="button"
+              className="btn btn--primary btn--main"
+              data-testid="pos-confirm"
+              disabled={!p || !customer || busy || priced.isFetching}
+              onClick={() => void run('sale')}
+            >
+              Confirm sale &amp; take payment
+            </button>
+          )}
           <div className="row">
             <button
               type="button"
@@ -670,10 +732,13 @@ export function PosPage({ me }: { me: Me }) {
               disabled={!p || !customer || busy}
               onClick={() => {
                 setError(null);
-                setValidUntil(addDaysTo(shopToday(new Date(), timeZone), 30));
+                const now = shopToday(new Date(), timeZone);
+                setValidUntil(
+                  editing && editing.validUntil >= now ? editing.validUntil : addDaysTo(now, 30),
+                );
               }}
             >
-              Estimate
+              {editing ? `Save estimate ${editing.label}` : 'Estimate'}
             </button>
             <button type="button" className="btn btn--danger" onClick={clear}>
               Clear
@@ -759,7 +824,10 @@ export function PosPage({ me }: { me: Me }) {
         />
       )}
       {validUntil !== null && (
-        <Dialog title="Save estimate" onClose={() => setValidUntil(null)}>
+        <Dialog
+          title={editing ? `Save estimate ${editing.label}` : 'Save estimate'}
+          onClose={() => setValidUntil(null)}
+        >
           <p className="muted" style={{ marginTop: 0 }}>
             Estimate for {customer?.name ?? ''}: the prices are guaranteed until this date.
           </p>
