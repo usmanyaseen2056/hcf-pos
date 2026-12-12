@@ -136,3 +136,39 @@ test('08 checklist 1–12: PO, goods in, bill, half paid, damaged returned, Re-s
   await expect(id(page, 'menu-purchases')).toHaveCount(0);
   await expect(id(page, 'menu-suppliers')).toHaveCount(0);
 });
+
+test('supplier page at 1920 and 1366: the details get most of the width; ledger columns do not wrap', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  for (const [width, height] of [
+    [1920, 1080],
+    [1366, 768],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await openSupplier(page, '[Supplier B]');
+    const ledger = page.getByRole('region', { name: /^Supplier ledger / });
+    await expect(ledger.locator('table').first()).toBeVisible();
+    const list = page.locator('.two-col--list-first > section').first();
+    const listBox = (await list.boundingBox())!;
+    const ledgerBox = (await ledger.boundingBox())!;
+    // Wide: the details beside a narrower list; smaller screens: the details below the list.
+    if (width === 1920) expect(ledgerBox.width).toBeGreaterThan(listBox.width * 2);
+    else expect(ledgerBox.y).toBeGreaterThan(listBox.y + listBox.height - 1);
+    // No ledger cell has its text on two lines.
+    const wrapped = await ledger
+      .locator('table')
+      .first()
+      .evaluate((table) =>
+        [...table.querySelectorAll('th, td')]
+          .filter((cell) => {
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+            return tops.size > 1;
+          })
+          .map((cell) => cell.textContent),
+      );
+    expect(wrapped, `wrapped at ${width}px`).toEqual([]);
+  }
+});

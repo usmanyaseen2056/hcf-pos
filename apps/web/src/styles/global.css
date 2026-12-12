@@ -1584,3 +1584,14 @@ span.period {
 .est-step__actions {
   justify-content: flex-end;
 }
+
+/* Suppliers (reviewer 2026-12-12): the supplier's details and tabs get most of the width, so the
+   ledger columns do not wrap. Wide screens: narrow list left; smaller: details below the list. */
+.two-col--list-first {
+  grid-template-columns: minmax(300px, 1fr) minmax(0, 2.6fr);
+}
+@media (max-width: 1600px) {
+  .two-col--list-first {
+    grid-template-columns: 1fr;
+  }
+}
