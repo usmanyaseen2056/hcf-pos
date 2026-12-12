@@ -96,13 +96,15 @@ Step 'health.ps1'
 Check (Wait-Healthy) 'the app and PostgreSQL run and /api/health says ok'
 
 Step 'Services start at boot, restart after a crash'
-$svc = Get-CimInstance Win32_Service -Filter "Name='hcfpos.exe'"
-Check ($svc -and $svc.StartMode -eq 'Auto') 'hcfpos.exe starts automatically at boot'
-Check ($svc.StartName -eq 'NT SERVICE\hcfpos.exe') "it runs as its own virtual account (got $($svc.StartName))"
+$svc = Get-CimInstance Win32_Service | Where-Object { $_.DisplayName -eq 'HCF-POS' } | Select-Object -First 1
+$AppService = $svc.Name
+Write-Host "  (service name: $AppService)"
+Check ($svc -and $svc.StartMode -eq 'Auto') 'the app service starts automatically at boot'
+Check ($svc.StartName -eq "NT SERVICE\$AppService") "it runs as its own virtual account (got $($svc.StartName))"
 $pg = Get-CimInstance Win32_Service | Where-Object { $_.Name -like 'postgresql-x64-16*' } | Select-Object -First 1
 Check ($pg -and $pg.StartMode -eq 'Auto') 'PostgreSQL 16 starts automatically at boot'
-$failure = (& sc.exe qfailure hcfpos.exe | Out-String)
-Check ($failure -match 'RESTART') 'hcfpos.exe restarts after a crash'
+$failure = (& sc.exe qfailure $AppService | Out-String)
+Check ($failure -match 'RESTART') 'the app service restarts after a crash'
 
 Step 'Folders are not readable by normal Windows users'
 foreach ($target in @('.env', 'data', 'backups', 'secrets', 'logs', 'PostgreSQL')) {
@@ -158,7 +160,7 @@ Check ($b.businessName -eq 'Before backup') "the data from the backup is back (g
 $r = Psql-As-App 'hcf_pos' 'SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()'
 Check ($r.code -eq 0 -and $r.out.Trim() -eq 'hcf_app') 'the restored database still belongs to hcf_app'
 $acl = (& icacls.exe (Join-Path $AppDir 'data') | Out-String)
-Check ($acl -match 'NT SERVICE\\hcfpos.exe' -and -not ($acl -match 'BUILTIN\\Users|Everyone')) 'the restored data folder has the app''s rights only'
+Check ($acl -match [regex]::Escape("NT SERVICE\$AppService") -and -not ($acl -match 'BUILTIN\\Users|Everyone')) 'the restored data folder has the app''s rights only'
 
 Step 'The sign-in limit is on in production'
 $limited = $false

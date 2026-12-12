@@ -16,8 +16,10 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $upgradeDir = Join-Path $AppDir ("upgrade-backup-$stamp")
 $dataDir = Join-Path $AppDir 'data'
-# node-windows names the service "hcfpos.exe" (display name HCF-POS); see install.ps1.
-$serviceName = 'hcfpos.exe'
+# The app's service: display name HCF-POS (its name is chosen by node-windows); see install.ps1.
+$found = Get-Service -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -eq 'HCF-POS' -or $_.Name -like 'hcfpos*' } | Select-Object -First 1
+$serviceName = if ($found) { $found.Name } else { 'hcfpos' }
 New-Item -ItemType Directory -Force -Path $upgradeDir | Out-Null
 
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue

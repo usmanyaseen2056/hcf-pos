@@ -50,9 +50,13 @@ function New-RandomPassword([int]$bytes = 32) {
   ([BitConverter]::ToString($b) -replace '-', '').ToLowerInvariant()
 }
 
-# The Windows service node-windows registers is named after "HCF-POS" without the dash, plus
-# ".exe" (its display name stays "HCF-POS"). Every sc.exe / Get-Service call uses this name.
-$serviceName = 'hcfpos.exe'
+function Find-AppService {
+  # The app's Windows service, registered by node-windows (display name "HCF-POS").
+  Get-Service -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -eq 'HCF-POS' -or $_.Name -like 'hcfpos*' } | Select-Object -First 1
+}
+# Its real name is read after registering (node-windows decides it; the display name is HCF-POS).
+$serviceName = 'hcfpos'
 $serviceAccount = "NT SERVICE\$serviceName"
 
 Write-Host 'Installing Home Comfort POS...' -ForegroundColor Cyan
@@ -169,11 +173,26 @@ $playwrightCli = Join-Path $AppDir 'apps\api\node_modules\playwright-core\cli.js
 & $node.Source $playwrightCli install chromium
 if ($LASTEXITCODE -ne 0) { throw 'Installing Chromium for PDF printing failed.' }
 
-if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
-  throw "The $serviceName service already exists. Use the upgrade script instead of reinstalling."
+if (Find-AppService) {
+  throw "The HCF-POS service already exists. Use the upgrade script instead of reinstalling."
 }
 & $node.Source (Join-Path $PSScriptRoot 'register-service.mjs') $AppDir
 if ($LASTEXITCODE -ne 0) { throw 'Registering the HCF-POS service failed.' }
+# node-windows reports "registered" even when its service wrapper failed: check Windows itself.
+$svc = $null
+for ($i = 0; $i -lt 30 -and -not $svc; $i++) { $svc = Find-AppService; if (-not $svc) { Start-Sleep -Seconds 2 } }
+if (-not $svc) {
+  $wrapper = Get-ChildItem (Join-Path $AppDir 'apps\api\dist\daemon') -Filter '*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($wrapper) {
+    Write-Host "Registering with the service wrapper directly: $($wrapper.FullName)"
+    & $wrapper.FullName install 2>&1 | Out-String | Write-Host
+    $svc = Find-AppService
+  }
+}
+if (-not $svc) { throw 'The HCF-POS Windows service was not created (see the messages above).' }
+$serviceName = $svc.Name
+$serviceAccount = "NT SERVICE\$serviceName"
+Write-Host "Windows service: $serviceName"
 # A virtual service account has no password (and Windows PowerShell 5.1 drops an empty '' argument).
 $out = & sc.exe config $serviceName obj= $serviceAccount start= auto
 if ($LASTEXITCODE -ne 0) { throw "Could not set the HCF-POS virtual service account: $out" }

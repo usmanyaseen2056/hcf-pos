@@ -20,12 +20,17 @@ param(
   [Parameter(Mandatory = $true)][string]$BackupFile,
   [switch]$Replace,
   # The app's Windows service (made by the installer in Phase 11). Empty = no service to stop.
-  # node-windows names it "hcfpos.exe" (display name HCF-POS).
-  [string]$ServiceName = 'hcfpos.exe',
+  # Empty = find the service whose display name is HCF-POS (its name is chosen by node-windows).
+  [string]$ServiceName = '',
   [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $PSBoundParameters.ContainsKey('ServiceName')) {
+  $found = Get-Service -ErrorAction SilentlyContinue |
+    Where-Object { $_.DisplayName -eq 'HCF-POS' -or $_.Name -like 'hcfpos*' } | Select-Object -First 1
+  if ($found) { $ServiceName = $found.Name }
+}
 $AppDir = Resolve-Path (Join-Path $PSScriptRoot '..\..')
 
 if (-not (Test-Path -LiteralPath $BackupFile)) {
