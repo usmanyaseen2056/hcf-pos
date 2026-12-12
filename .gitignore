@@ -17,3 +17,6 @@ apps/api/backups/
 apps/api/secrets/
 apps/api/test-backups/
 apps/api/e2e-backups/
+
+# Working notes kept by hand (not in git)
+HANDOFF.md
