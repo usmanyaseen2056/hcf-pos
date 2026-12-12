@@ -95,8 +95,9 @@ if ([IO.Path]::GetExtension($PostgreSQLInstaller) -ine '.exe') {
 # The PostgreSQL installer's own trace goes to TEMP, so a failure can be explained.
 $pgTrace = Join-Path $env:TEMP 'hcf-postgresql-install.log'
 $pgInstallerExit = (Start-Process -FilePath $PostgreSQLInstaller -ArgumentList @('--mode', 'unattended',
-  '--unattendedmodeui', 'none', "--superpassword=$superPassword", '--serverport=5432',
-  '--prefix="C:\Program Files\PostgreSQL\16"', "--datadir=`"$PgDataDir`"",
+  # The PostgreSQL (BitRock) installer wants "--option value", never "--option=value".
+  '--unattendedmodeui', 'none', '--superpassword', $superPassword, '--serverport', '5432',
+  '--prefix', '"C:\Program Files\PostgreSQL\16"', '--datadir', "`"$PgDataDir`"",
   '--debuglevel', '2', '--debugtrace', "`"$pgTrace`"") -Wait -PassThru `
   -RedirectStandardOutput "$pgTrace.out" -RedirectStandardError "$pgTrace.err").ExitCode
 if ($pgInstallerExit -ne 0) {
