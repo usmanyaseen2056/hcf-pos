@@ -66,6 +66,8 @@ function Psql-As-App([string]$database, [string]$sql) {
   $url = [Uri](((Env-Map)['DATABASE_URL'] -split '\?', 2)[0])
   $user, $password = $url.UserInfo -split ':', 2
   $env:PGPASSWORD = [Uri]::UnescapeDataString($password)
+  # psql's refusals arrive on stderr: expected here, so they must not stop the script.
+  $ErrorActionPreference = 'Continue'
   try {
     $out = & 'C:\Program Files\PostgreSQL\16\bin\psql.exe' -h 127.0.0.1 -U $user -d $database -tAc $sql 2>&1
     return @{ code = $LASTEXITCODE; out = ($out | Out-String) }
