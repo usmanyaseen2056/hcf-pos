@@ -4,7 +4,13 @@ import { Link, NavLink } from 'react-router';
 import type { Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
-import { useInventory, type Filter, type InventoryRow, type StockState } from './api';
+import {
+  useInventory,
+  useInventorySummary,
+  type Filter,
+  type InventoryRow,
+  type StockState,
+} from './api';
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -69,7 +75,7 @@ export function InventoryPage({ me }: { me: Me }) {
   const can = (p: Me['permissions'][number]) => me.permissions.includes(p);
   const seeCost = can('SEE_COST_PROFIT');
   const canEdit = can('PRODUCTS_MANAGE');
-  const summary = list.data?.summary;
+  const summary = useInventorySummary().data;
   const columns = 9 + (seeCost ? 1 : 0) + (canEdit ? 1 : 0);
 
   return (

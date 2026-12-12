@@ -82,13 +82,14 @@ export interface SetPieceStock {
 
 export interface InventoryList {
   rows: InventoryRow[];
-  summary: {
-    products: number;
-    variants: number;
-    lowStock: number;
-    damaged: number;
-    stockValue?: string;
-  };
+}
+
+export interface InventorySummary {
+  products: number;
+  variants: number;
+  lowStock: number;
+  damaged: number;
+  stockValue?: string;
 }
 
 export interface Category {
@@ -161,6 +162,13 @@ export const useInventory = (search: string, filter: Filter) =>
     queryFn: () =>
       api<InventoryList>(`/inventory?search=${encodeURIComponent(search)}&filter=${filter}`),
     placeholderData: (previous) => previous,
+  });
+
+/** The cards above the list — once per screen, not on every search. */
+export const useInventorySummary = () =>
+  useQuery({
+    queryKey: ['inventory', 'summary'],
+    queryFn: () => api<InventorySummary>('/inventory/summary'),
   });
 
 export const useCategories = () =>

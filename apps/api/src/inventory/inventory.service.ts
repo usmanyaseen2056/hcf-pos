@@ -94,10 +94,9 @@ export class InventoryService {
       if (filter === 'damaged') return row.damaged > 0;
       return true;
     });
-    return {
-      rows: wanted.map((r) => this.forViewer(r, viewer)),
-      summary: await this.summary(viewer),
-    };
+    // The cards above the list (whole-shop counts and stock value) come from GET /inventory/summary,
+    // once per screen: recounting all 10,000 products on every search was too slow (SRS §15).
+    return { rows: wanted.map((r) => this.forViewer(r, viewer)) };
   }
 
   private forViewer(row: InventoryRow, viewer: AuthContext) {

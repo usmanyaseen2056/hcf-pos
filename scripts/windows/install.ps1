@@ -92,15 +92,19 @@ $appPassword = New-RandomPassword 32
 if ([IO.Path]::GetExtension($PostgreSQLInstaller) -ine '.exe') {
   throw 'Use the official PostgreSQL 16 Windows .exe installer.'
 }
+# The PostgreSQL installer's own trace goes to TEMP, so a failure can be explained.
+$pgTrace = Join-Path $env:TEMP 'hcf-postgresql-install.log'
 $pgInstallerExit = (Start-Process -FilePath $PostgreSQLInstaller -ArgumentList @('--mode', 'unattended',
   '--unattendedmodeui', 'none', "--superpassword=$superPassword", '--serverport=5432',
-  '--prefix="C:\Program Files\PostgreSQL\16"', "--datadir=`"$PgDataDir`"") -Wait -PassThru).ExitCode
+  '--prefix="C:\Program Files\PostgreSQL\16"', "--datadir=`"$PgDataDir`"",
+  '--debuglevel', '2', '--debugtrace', "`"$pgTrace`"") -Wait -PassThru).ExitCode
 if ($pgInstallerExit -ne 0) {
-  # The PostgreSQL installer writes why into its own log in the TEMP folder: show the end of it.
-  Get-ChildItem $env:TEMP -Filter '*postgresql*.log' -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime | Select-Object -Last 2 | ForEach-Object {
+  # Show the end of the installer's logs (its trace and its own install-postgresql.log).
+  @(Get-Item $pgTrace -ErrorAction SilentlyContinue) +
+    @(Get-ChildItem $env:TEMP -Filter '*postgres*.log' -ErrorAction SilentlyContinue) |
+    Where-Object { $_ } | Sort-Object FullName -Unique | ForEach-Object {
       Write-Host "--- $($_.FullName)" -ForegroundColor Yellow
-      Get-Content $_.FullName -Tail 40
+      Get-Content $_.FullName -Tail 60
     }
   throw "PostgreSQL installer exited with code $pgInstallerExit (see the log above)."
 }
