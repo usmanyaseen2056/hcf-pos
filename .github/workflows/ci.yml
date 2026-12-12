@@ -51,7 +51,7 @@ jobs:
         shell: powershell
         run: |
           $failed = $false
-          foreach ($f in Get-ChildItem scripts\windows\*.ps1) {
+          foreach ($f in (Get-ChildItem scripts\windows\*.ps1) + (Get-ChildItem scripts\ci\*.ps1)) {
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { $failed = $true; $errors | ForEach-Object { Write-Host "$($f.Name): $($_.Message) (line $($_.Extent.StartLineNumber))" } }
@@ -116,3 +116,49 @@ jobs:
         run: pnpm test
         env:
           DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
+
+  # The real install on a clean Windows PC (CLAUDE.md: production is the client's Windows 11 PCs):
+  # install.ps1 with the official PostgreSQL 16 installer, health.ps1, sign-in over HTTP, a backup,
+  # upgrade.ps1 (backup first) and restore.ps1 into a fresh database. Windows PowerShell 5.1.
+  windows-install:
+    name: Windows install smoke test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PG_INSTALLER_URL: https://get.enterprisedb.com/postgresql/postgresql-16.11-1-windows-x64.exe
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter @hcf/api prisma:generate
+
+      - name: Build the Windows package (what goes on the USB stick)
+        run: pnpm deploy:windows
+
+      - name: Cache the PostgreSQL 16 installer
+        id: pgcache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\pg16.exe
+          key: pg16-installer-16.11-1
+
+      - name: Download the PostgreSQL 16 installer
+        if: steps.pgcache.outputs.cache-hit != 'true'
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri $env:PG_INSTALLER_URL -OutFile "$env:RUNNER_TEMP\pg16.exe"
+
+      - name: Install, check, back up, upgrade and restore
+        shell: powershell
+        run: >
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci\windows-install-smoke.ps1
+          -Package "$env:GITHUB_WORKSPACE\dist\windows\HCF-POS" -PgInstaller "$env:RUNNER_TEMP\pg16.exe"
