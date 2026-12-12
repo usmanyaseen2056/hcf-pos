@@ -36,6 +36,14 @@ export function withDatabase(url: string, database: string): string {
   return u.toString();
 }
 
+/** The same server with another account: the superuser for a restore (asked for, never stored). */
+export function withUser(url: string, user: string, password: string): string {
+  const u = new URL(url);
+  u.username = encodeURIComponent(user);
+  u.password = encodeURIComponent(password);
+  return u.toString();
+}
+
 export interface PgTools {
   /** How they are run, for messages ("pg_dump 16.4 (Docker hcf-pos-db)"). */
   describe(): Promise<string>;

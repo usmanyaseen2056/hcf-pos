@@ -32,7 +32,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\windows\install.ps1 `
 
 The installer:
 
+- asks you to **choose a password for the PostgreSQL superuser "postgres"** (at least 12
+  characters, typed twice, nothing shown). **Write it down and give it to the Owner** to keep in a
+  safe place: it is never saved on the PC, and only a restore asks for it;
 - installs PostgreSQL 16, Node.js 22 and Chromium for PDF printing;
+- creates the app's own database account **hcf_app**. It is not a superuser: it owns only the
+  `hcf_pos` database and cannot open any other database or create accounts. The app, the upgrades
+  and the nightly backups use it; its random password is kept only in the protected `.env`;
 - creates the Windows service **hcfpos.exe** (shown as "HCF-POS" in the Services window), which
   starts at boot after PostgreSQL;
 - asks nothing else unless you add email: `-SmtpHost smtp.example.com -SmtpUser shop@example.com

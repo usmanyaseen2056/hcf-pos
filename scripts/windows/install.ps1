@@ -1,6 +1,12 @@
 <# 
 Home Comfort POS - main-PC installer (Phase 11).
 Run once as administrator. This script does not change Windows user accounts or power settings.
+
+Database accounts: you type a password for PostgreSQL's superuser ("postgres") while installing.
+WRITE IT DOWN and keep it with the Owner: it is never stored on this PC, and only a restore asks for
+it. The app uses its own account "hcf_app" (not a superuser; owns only the hcf_pos database), whose
+random password is kept in the protected .env file.
+Unattended install (tests): set $env:HCF_PG_SUPERPASSWORD first instead of typing it.
 Works in the Windows PowerShell 5.1 that comes with Windows 11 (and in PowerShell 7):
   powershell -ExecutionPolicy Bypass -File .\scripts\windows\install.ps1 ...
 (-ExecutionPolicy Bypass applies to this one run only; no Windows setting is changed.)
@@ -63,13 +69,31 @@ if ($NodeInstaller -and -not (Get-Command node.exe -ErrorAction SilentlyContinue
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue)
 if (-not $node) { throw 'Node.js 22 is required. Pass -NodeInstaller C:\path\to\node.msi.' }
 
+function Read-SuperPassword {
+  if ($env:HCF_PG_SUPERPASSWORD) { return $env:HCF_PG_SUPERPASSWORD }
+  while ($true) {
+    $a = Read-Host 'Choose a password for the PostgreSQL superuser "postgres" (at least 12 characters; nothing is shown)' -AsSecureString
+    $b = Read-Host 'Type it again' -AsSecureString
+    $pa = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($a))
+    $pb = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($b))
+    if ($pa -ne $pb) { Write-Host 'The two passwords are not the same. Try again.' -ForegroundColor Yellow; continue }
+    if ($pa.Length -lt 12) { Write-Host 'Use at least 12 characters.' -ForegroundColor Yellow; continue }
+    if ($pa -match '["\s]') { Write-Host 'Do not use spaces or quotation marks.' -ForegroundColor Yellow; continue }
+    return $pa
+  }
+}
+
 Write-Host 'Installing PostgreSQL 16...' -ForegroundColor Cyan
-$dbPassword = New-RandomPassword 32
+# The superuser password: typed now, written down by the installer person, never stored.
+$superPassword = Read-SuperPassword
+# The app's own account (not a superuser): a random password, kept only in the protected .env.
+$appRole = 'hcf_app'
+$appPassword = New-RandomPassword 32
 if ([IO.Path]::GetExtension($PostgreSQLInstaller) -ine '.exe') {
   throw 'Use the official PostgreSQL 16 Windows .exe installer.'
 }
 $pgInstallerExit = (Start-Process -FilePath $PostgreSQLInstaller -ArgumentList @('--mode', 'unattended',
-  '--unattendedmodeui', 'none', "--superpassword=$dbPassword", '--serverport=5432',
+  '--unattendedmodeui', 'none', "--superpassword=$superPassword", '--serverport=5432',
   '--prefix="C:\Program Files\PostgreSQL\16"', "--datadir=`"$PgDataDir`"") -Wait -PassThru).ExitCode
 if ($pgInstallerExit -ne 0) { throw "PostgreSQL installer exited with code $pgInstallerExit." }
 
@@ -105,7 +129,7 @@ if ($SmtpHost) {
 
 $envFile = @"
 NODE_ENV=production
-DATABASE_URL=postgresql://postgres:$dbPassword@127.0.0.1:5432/hcf_pos?schema=public
+DATABASE_URL=postgresql://${appRole}:$appPassword@127.0.0.1:5432/hcf_pos?schema=public
 API_PORT=3000
 LOG_LEVEL=info
 COOKIE_SECURE=https-only
@@ -145,12 +169,19 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not enable the HCF-POS service security 
 $null = & sc.exe failure $serviceName reset= 86400 actions= restart/5000/restart/10000/restart/30000
 if ($LASTEXITCODE -ne 0) { throw 'Could not configure HCF-POS restart-on-failure.' }
 
-# Database and base seed. The PostgreSQL installer creates the database password above.
+# The app's database account and the shop database (scripts\windows\app-role.sql), made with the
+# superuser. From here on everything (migrations, the app, nightly backups) uses the app account.
 $psql = Join-Path $pgBin 'psql.exe'
-$env:PGPASSWORD = $dbPassword
-& $psql -h 127.0.0.1 -U postgres -d postgres -c 'CREATE DATABASE hcf_pos;' 2>$null
-if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL database creation failed.' }
-$env:PGPASSWORD = $null
+$env:PGPASSWORD = $superPassword
+try {
+  & $psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -q `
+    -v "app_role=$appRole" -v 'app_db=hcf_pos' -v "app_password=$appPassword" `
+    -f (Join-Path $PSScriptRoot 'app-role.sql')
+  if ($LASTEXITCODE -ne 0) { throw 'Creating the app database account and the hcf_pos database failed.' }
+} finally {
+  $env:PGPASSWORD = $null
+  $superPassword = $null
+}
 Push-Location (Join-Path $AppDir 'apps\api')
 & .\node_modules\.bin\prisma.cmd migrate deploy
 if ($LASTEXITCODE -ne 0) { throw 'Database migrations failed.' }
@@ -196,3 +227,4 @@ Write-Host 'Installation finished.' -ForegroundColor Green
 Write-Host "Open http://$(hostname):3000 and finish the first-run setup."
 Write-Host "Windows service: $serviceName (shown as HCF-POS in Services)"
 Write-Host 'Invoice sequence will start at:' $StartingInvoiceNumber
+Write-Host 'Keep the PostgreSQL superuser password you typed in a safe place: only a restore asks for it.' -ForegroundColor Yellow

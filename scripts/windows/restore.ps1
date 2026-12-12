@@ -10,15 +10,19 @@
   Add -Replace to replace data that is already there (this deletes nothing: the old data folder is
   kept next to it as "data.before-restore-...").
 
-  It asks for the backup password (nothing is shown while typing), stops the app's service if it
-  runs, restores, and starts the service again. It changes no Windows setting.
+  It asks for the backup password and for the PostgreSQL superuser ("postgres") password written
+  down at install time (nothing is shown while typing; neither is stored), stops the app's service
+  if it runs, restores, and starts the service again. It changes no Windows setting.
+  Unattended (tests): -Force skips the typed RESTORE, and the passwords come from
+  $env:HCF_BACKUP_PASSWORD and $env:HCF_PG_SUPERPASSWORD.
 #>
 param(
   [Parameter(Mandatory = $true)][string]$BackupFile,
   [switch]$Replace,
   # The app's Windows service (made by the installer in Phase 11). Empty = no service to stop.
   # node-windows names it "hcfpos.exe" (display name HCF-POS).
-  [string]$ServiceName = 'hcfpos.exe'
+  [string]$ServiceName = 'hcfpos.exe',
+  [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,12 +36,20 @@ if (-not (Test-Path -LiteralPath $BackupFile)) {
 Write-Host ''
 Write-Host 'RESTORE replaces ALL current data with the backup.' -ForegroundColor Yellow
 Write-Host 'Sales made after the backup time will be lost.' -ForegroundColor Yellow
-$answer = Read-Host 'Type RESTORE to continue'
-if ($answer -ne 'RESTORE') { Write-Host 'Nothing was changed.'; exit 1 }
+if (-not $Force) {
+  $answer = Read-Host 'Type RESTORE to continue'
+  if ($answer -ne 'RESTORE') { Write-Host 'Nothing was changed.'; exit 1 }
+}
 
-$secure = Read-Host 'Backup password' -AsSecureString
-$plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
-  [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+function Read-Secret([string]$prompt, [string]$fromEnv) {
+  if ($fromEnv) { return $fromEnv }
+  $secure = Read-Host $prompt -AsSecureString
+  [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+    [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+}
+$plain = Read-Secret 'Backup password' $env:HCF_BACKUP_PASSWORD
+# The app's database account may not replace a database: the superuser does it, for this restore only.
+$superPlain = Read-Secret 'PostgreSQL superuser (postgres) password, written down at install time' $env:HCF_PG_SUPERPASSWORD
 
 $service = $null
 if ($ServiceName) { $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue }
@@ -49,6 +61,7 @@ if ($service -and $service.Status -eq 'Running') {
 $code = 1
 try {
   $env:HCF_BACKUP_PASSWORD = $plain
+  $env:HCF_PG_ADMIN_PASSWORD = $superPlain
   $cliArgs = @((Join-Path $AppDir 'apps\api\dist\backup\restore-cli.js'), $BackupFile)
   if ($Replace) { $cliArgs += '--replace' }
   Push-Location (Join-Path $AppDir 'apps\api')
@@ -57,7 +70,17 @@ try {
   Pop-Location
 } finally {
   Remove-Item Env:\HCF_BACKUP_PASSWORD -ErrorAction SilentlyContinue
+  Remove-Item Env:\HCF_PG_ADMIN_PASSWORD -ErrorAction SilentlyContinue
   $plain = $null
+  $superPlain = $null
+  # The restored data folder comes from a temporary folder: give it the app's rights again
+  # (the service may write; normal Windows users may not read it).
+  $dataDir = Join-Path $AppDir 'data'
+  if ($code -eq 0 -and $ServiceName -and (Test-Path -LiteralPath $dataDir)) {
+    & icacls.exe $dataDir /inheritance:r /grant:r "NT SERVICE\${ServiceName}:(OI)(CI)(F)" `
+      'SYSTEM:(OI)(CI)(F)' 'BUILTIN\Administrators:(OI)(CI)(F)' | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Host 'Could not set the data folder permissions.' -ForegroundColor Red; $code = 1 }
+  }
   if ($service) {
     Write-Host "Starting the app ($ServiceName)..."
     Start-Service -Name $ServiceName

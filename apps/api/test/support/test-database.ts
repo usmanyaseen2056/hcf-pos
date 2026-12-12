@@ -68,7 +68,7 @@ export async function recreateDatabase(url: string, suffix: ThrowAwaySuffix): Pr
 }
 
 /** Run every migration (raw SQL, in order) on an empty database. */
-async function applyMigrations(url: string): Promise<void> {
+export async function applyMigrations(url: string): Promise<void> {
   const db = new pg.Client({ connectionString: url });
   await db.connect();
   try {
