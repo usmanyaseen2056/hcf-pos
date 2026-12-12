@@ -3,12 +3,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
+import { can, useMe } from '../api/session';
+import { Dialog } from '../components/Dialog';
 import { LoadState } from '../settings/common';
 import { SALE_LISTS, openPdf, useCustomer, useInvoice, type InvoiceDetail } from './api';
 import { amountText, moneyProblem } from '../numbers';
 
 export type Method = 'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT' | 'FINANCE';
-type Mode = 'FULL' | 'ADVANCE' | 'CUSTOM';
+/** How much (client 2026-12-12): the whole balance, or part of it (deposit / any amount). */
+type Mode = 'FULL' | 'PART';
 
 const METHODS: { value: Method; label: string; note: string }[] = [
   { value: 'CARD', label: 'Card', note: 'Debit or credit' },
@@ -31,7 +34,7 @@ export function methodHelp(method: Method, storeCredit: string): string {
     case 'STORE_CREDIT':
       return `Uses the customer's store credit (balance ${formatMoney(storeCredit)}).`;
     case 'FINANCE':
-      return 'The finance company pays the shop later: the invoice counts as paid, and the amount waits in “Finance to collect”. Never rounded.';
+      return 'Finance pays the shop later — see Finance to collect.';
   }
 }
 
@@ -159,6 +162,13 @@ function PaymentForm({
     queryKey: ['finance-companies'],
     queryFn: () => api<FinanceCompany[]>('/finance/companies'),
   });
+  // "+ Add finance company" next to the list: Owner / Manager (Settings permission, checked by the
+  // server too). The new company is chosen at once.
+  const canAddCompany = can(useMe().data, 'SETTINGS_MANAGE');
+  const [addingCompany, setAddingCompany] = useState(false);
+  // Store credit only when the customer has some (client 2026-12-12).
+  const hasCredit = money(storeCredit).greaterThan(0);
+  const methods = METHODS.filter((m) => m.value !== 'STORE_CREDIT' || hasCredit);
   const balance = i.totals.balance;
   const cashDue = roundToNickel(balance).toFixed(2);
   // Store credit: at most what the customer has (owner testing B4).
@@ -318,18 +328,61 @@ function PaymentForm({
         </div>
       </div>
 
+      <span className="label strong">Amount</span>
+      <div className="choice-group" role="group" aria-label="How much">
+        {(
+          [
+            [
+              'FULL',
+              !split && method === 'CASH'
+                ? `Full amount (cash due ${formatMoney(cashDue)})`
+                : !split && method === 'STORE_CREDIT' && creditCap !== balance
+                  ? `All store credit (${formatMoney(creditCap)})`
+                  : 'Full amount',
+            ],
+            ['PART', 'Part payment'],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className="choice"
+            data-testid={`pay-mode-${value}`}
+            aria-pressed={!split && mode === value}
+            onClick={() => {
+              setError(null);
+              setSplit(false);
+              setMode(value);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="choice"
+          data-testid="pay-split"
+          aria-pressed={split}
+          onClick={() => {
+            setError(null);
+            setSplit(true);
+          }}
+        >
+          Split (2 methods)
+        </button>
+      </div>
+
       {!split ? (
         <>
           <span className="label strong">Payment method</span>
           <div className="choice-group" role="group" aria-label="Payment method">
-            {METHODS.map((m) => (
+            {methods.map((m) => (
               <button
                 key={m.value}
                 type="button"
                 className="choice"
                 data-testid={`pay-method-${m.value}`}
                 aria-pressed={method === m.value}
-                disabled={m.value === 'STORE_CREDIT' && !money(storeCredit).greaterThan(0)}
                 onClick={() => {
                   setMethod(m.value);
                   setPending(false);
@@ -343,51 +396,10 @@ function PaymentForm({
             ))}
           </div>
 
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <div className="choice-group" role="group" aria-label="How much">
-              {(
-                [
-                  [
-                    'FULL',
-                    method === 'CASH'
-                      ? `Full amount (cash due ${formatMoney(cashDue)})`
-                      : method === 'STORE_CREDIT' && creditCap !== balance
-                        ? `All store credit (${formatMoney(creditCap)})`
-                        : 'Full amount',
-                  ],
-                  ['ADVANCE', 'Advance / Deposit'],
-                  ['CUSTOM', 'Custom amount'],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className="choice"
-                  data-testid={`pay-mode-${value}`}
-                  aria-pressed={mode === value}
-                  onClick={() => setMode(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="btn"
-              data-testid="pay-split"
-              onClick={() => {
-                setError(null);
-                setSplit(true);
-              }}
-            >
-              Split payment
-            </button>
-          </div>
-
           <div className="form-grid">
             {mode !== 'FULL' && (
               <div className="field">
-                <label htmlFor="pay-amount">Amount received</label>
+                <label htmlFor="pay-amount">Part payment amount</label>
                 <input
                   id="pay-amount"
                   className="input"
@@ -424,6 +436,7 @@ function PaymentForm({
                 companies={activeCompanies}
                 value={financeCompanyId}
                 onChange={setFinanceCompanyId}
+                onAdd={canAddCompany ? () => setAddingCompany(true) : null}
               />
             )}
             {(method === 'CARD' || method === 'ETRANSFER' || method === 'FINANCE') && (
@@ -462,19 +475,7 @@ function PaymentForm({
         </>
       ) : (
         <>
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <span className="label strong">Split payment</span>
-            <button
-              type="button"
-              className="btn btn--small"
-              onClick={() => {
-                setError(null);
-                setSplit(false);
-              }}
-            >
-              One method only
-            </button>
-          </div>
+          <span className="label strong">Split payment</span>
           <table className="table form-table" aria-label="Split payment">
             <thead>
               <tr>
@@ -637,6 +638,15 @@ function PaymentForm({
           {busy ? 'Saving…' : 'Confirm & print invoice'}
         </button>
       </div>
+      {addingCompany && (
+        <AddFinanceCompanyDialog
+          onClose={() => setAddingCompany(false)}
+          onAdded={(newId) => {
+            setFinanceCompanyId(newId);
+            setAddingCompany(false);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -646,26 +656,120 @@ function FinanceCompanyField({
   companies,
   value,
   onChange,
+  onAdd,
 }: {
   id: string;
   companies: FinanceCompany[];
   value: string;
   onChange: (id: string) => void;
+  /** "+ Add finance company" (Owner / Manager only); null hides it. */
+  onAdd: (() => void) | null;
 }) {
   return (
     <div className="field">
       <label htmlFor={id}>Finance company</label>
-      <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">Choose…</option>
-        {companies.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name}
-          </option>
-        ))}
-      </select>
-      {companies.length === 0 && (
-        <span className="muted small">Add finance companies in Settings → Finance companies.</span>
+      <div className="row" style={{ flexWrap: 'nowrap' }}>
+        <select id={id} className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">Choose…</option>
+          {companies.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        {onAdd && (
+          <button
+            type="button"
+            className="btn btn--small nowrap"
+            data-testid="pay-add-finance-company"
+            onClick={onAdd}
+          >
+            + Add finance company
+          </button>
+        )}
+      </div>
+      {companies.length === 0 && !onAdd && (
+        <span className="muted small">Ask the Owner or a Manager to add the finance company.</span>
       )}
     </div>
+  );
+}
+
+/** "+ Add finance company" on the payment screen: saved like Settings → Finance companies. */
+function AddFinanceCompanyDialog({
+  onClose,
+  onAdded,
+}: {
+  onClose: () => void;
+  onAdded: (id: string) => void;
+}) {
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const qc = useQueryClient();
+  const save = async () => {
+    setError(null);
+    if (!name.trim()) return setError('Write the company name.');
+    setBusy(true);
+    try {
+      const r = await api<{ id: string }>('/settings/finance-companies', {
+        method: 'POST',
+        body: { name: name.trim(), phone: phone.trim() || null, notes: null, isActive: true },
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['finance-companies'] }),
+        qc.invalidateQueries({ queryKey: ['settings', 'finance-companies'] }),
+      ]);
+      onAdded(r.id);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title="Add finance company" onClose={onClose}>
+      <div className="field">
+        <label htmlFor="finance-company-name">Company name *</label>
+        <input
+          id="finance-company-name"
+          className="input"
+          maxLength={80}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="finance-company-phone">Phone</label>
+        <input
+          id="finance-company-phone"
+          className="input"
+          inputMode="tel"
+          maxLength={30}
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
+      </div>
+      {error && (
+        <p className="alert alert--danger" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="dialog__actions">
+        <button type="button" className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn--primary"
+          data-testid="finance-company-save"
+          disabled={busy}
+          onClick={() => void save()}
+        >
+          {busy ? 'Saving…' : 'Add company'}
+        </button>
+      </div>
+    </Dialog>
   );
 }

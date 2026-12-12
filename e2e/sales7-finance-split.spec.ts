@@ -268,3 +268,65 @@ test('5c. finance sale: no returns; a Manager is refused; the Owner allows store
   for (const p of page.context().pages()) if (p !== page) await p.close();
   await expect(id(page, 'return-done')).toContainText("was added to the customer's store credit");
 });
+
+test('7. Take payment: one amount row; Store credit only with a balance; + Add finance company (Owner / Manager only)', async ({
+  page,
+}) => {
+  // A customer without store credit (Mina Zaheer, added above).
+  const mina = (await get<{ id: string }[]>('/api/customers?search=Mina'))[0]!.id;
+  const sale = await post<{ id: string }>('/api/sales', {
+    customerId: mina,
+    lines: [{ kind: 'ITEM', skuId: cushionSku, quantity: 1, discount: null, fulfilment: 'PICKUP' }],
+    billDiscount: null,
+    deliveryCharge: '0',
+  });
+  await signIn(page, AYESHA);
+  await page.goto(`/sales/invoices/${sale.id}/pay`);
+  // Full amount | Part payment | Split (2 methods) — Advance and Custom are one "Part payment".
+  await expect(page.getByRole('group', { name: 'How much' }).getByRole('button')).toHaveText([
+    'Full amount',
+    'Part payment',
+    'Split (2 methods)',
+  ]);
+  await expect(id(page, 'pay-method-STORE_CREDIT')).toHaveCount(0);
+  await id(page, 'pay-mode-PART').click();
+  await expect(page.getByLabel('Part payment amount')).toBeVisible();
+  await id(page, 'pay-method-FINANCE').click();
+  await expect(id(page, 'pay-help')).toHaveText(
+    'Finance pays the shop later — see Finance to collect.',
+  );
+  // A cashier cannot add a finance company: no button, and the server refuses.
+  await expect(id(page, 'pay-add-finance-company')).toHaveCount(0);
+  const refused = await page.request.post('/api/settings/finance-companies', {
+    headers: H,
+    data: { name: 'Not allowed Finance', phone: null, notes: null, isActive: true },
+  });
+  expect(refused.status()).toBe(403);
+  await id(page, 'pay-split').click();
+  await expect(id(page, 'pay-split')).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page.getByLabel('Payment 1 method').locator('option[value="STORE_CREDIT"]'),
+  ).toHaveCount(0);
+  await signOut(page);
+
+  // The Owner: "+ Add finance company" next to the list; the new company is chosen at once.
+  await signIn(page, OWNER);
+  await page.goto(`/sales/invoices/${sale.id}/pay`);
+  await id(page, 'pay-method-FINANCE').click();
+  await id(page, 'pay-add-finance-company').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Company name').fill('Quick Finance Ltd');
+  await dialog.getByRole('button', { name: 'Add company' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByLabel('Finance company')).toHaveValue(/[0-9a-f-]{36}/);
+  await expect(page.getByLabel('Finance company').locator('option:checked')).toHaveText(
+    'Quick Finance Ltd',
+  );
+
+  // Store credit shows when the customer has some (Sarah, after the finance return above).
+  const sarah = await get<{ storeCredit: string }>(`/api/customers/${sarahId}`);
+  expect(Number(sarah.storeCredit)).toBeGreaterThan(0);
+  const credited = await cushionSale('PICKUP', '0');
+  await page.goto(`/sales/invoices/${credited.id}/pay`);
+  await expect(id(page, 'pay-method-STORE_CREDIT')).toBeVisible();
+});

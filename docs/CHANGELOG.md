@@ -1,5 +1,14 @@
 # Changelog
 
+## Take payment screen, simpler (2026-12-12)
+
+- One row of amount choices: **Full amount | Part payment | Split (2 methods)**. "Advance /
+  Deposit" and "Custom amount" did the same thing and are now one "Part payment" with an amount box.
+- **Store credit** is offered only when the customer has a store-credit balance.
+- **Finance**: "+ Add finance company" next to the list (Owner / Manager — Settings permission,
+  checked by the server); the new company is chosen at once. Help text: "Finance pays the shop
+  later — see Finance to collect." No money rule changed.
+
 ## Estimates follow the client's Wave flow (2026-12-12)
 
 - **Steps on the estimate page** (cards, top to bottom, done steps ticked with date and who):

@@ -37,6 +37,10 @@ describe('11. only the help line of the chosen method', () => {
     expect(methodHelp('CARD', '0')).toMatch(/card machine/);
     expect(methodHelp('ETRANSFER', '0')).toMatch(/arrived in the bank/);
     expect(methodHelp('STORE_CREDIT', '1446.9')).toMatch(/\$1,446\.90/);
+    // Client 2026-12-12: one short line for Finance.
+    expect(methodHelp('FINANCE', '0')).toBe(
+      'Finance pays the shop later — see Finance to collect.',
+    );
   });
 });
 

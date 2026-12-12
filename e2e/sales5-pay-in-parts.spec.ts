@@ -35,11 +35,11 @@ test('A1/A3. Mark Lee: $20 card + $28.30 cash → paid, picked up, Showroom stoc
   await expect(id(page, 'sale-total')).toHaveText('$48.29');
   await page.getByRole('button', { name: 'Confirm sale & take payment' }).click();
 
-  // 1st payment: $20 by card (Custom amount). Back on the invoice: $28.29 still to pay.
+  // 1st payment: $20 by card (Part payment). Back on the invoice: $28.29 still to pay.
   await expect(id(page, 'pay-balance')).toHaveText('$48.29');
   await id(page, 'pay-method-CARD').click();
-  await id(page, 'pay-mode-CUSTOM').click();
-  await page.getByLabel('Amount received').fill('20');
+  await id(page, 'pay-mode-PART').click();
+  await page.getByLabel('Part payment amount').fill('20');
   await expect(id(page, 'pay-remaining')).toHaveText('$28.29');
   await expect(id(page, 'pay-take-now')).toHaveCount(0); // not paid in full by this payment
   await id(page, 'pay-confirm').click();
