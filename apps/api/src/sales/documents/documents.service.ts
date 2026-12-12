@@ -123,7 +123,14 @@ export class DocumentsService {
           html: invoiceHtml(b, {
             number: i.number,
             date: longDate(i.issuedAt, tz),
-            paymentDue: longDate(i.paymentDueDate, 'UTC'),
+            // Due the day of the invoice = "On receipt" (as on the client's Wave invoices).
+            paymentDue:
+              i.paymentDueDate.toISOString().slice(0, 10) === this.date(i.issuedAt, tz)
+                ? 'On receipt'
+                : longDate(i.paymentDueDate, 'UTC'),
+            fromEstimate: i.quotation
+              ? { title: quoteName(i.quotation), label: quoteLabel(i.quotation) }
+              : null,
             customer: {
               name: customerName(i.customer),
               addressLines: address
@@ -348,6 +355,7 @@ export class DocumentsService {
             kind: q.kind,
             number: q.number,
             date: this.date(q.issuedAt, tz),
+            revised: q.revisedAt ? this.date(q.revisedAt, tz) : null,
             validUntil: q.validUntil.toISOString().slice(0, 10),
             preparedBy: q.createdBy.fullName,
             customer: {
@@ -594,6 +602,7 @@ export class DocumentsService {
         allocations: { include: { payment: { include: { financeCompany: true } } } },
         deliveries: { include: { deliveryPerson: true } },
         creditNotes: { select: { number: true, issuedAt: true, total: true } },
+        quotation: { select: { kind: true, number: true } },
       },
     });
     if (!i) throw notFound('Invoice');

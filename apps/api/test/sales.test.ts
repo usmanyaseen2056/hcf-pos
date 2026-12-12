@@ -480,7 +480,8 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
     ]);
     expect(q.body.validUntil).toBe('2026-12-26'); // 30 days
     // Sent → Accepted, then straight to an invoice at the estimate's prices.
-    for (const status of ['SENT', 'ACCEPTED'])
+    // Client 2026-12-12 (Wave flow): approve the draft, send it, then the customer accepts.
+    for (const status of ['APPROVED', 'SENT', 'ACCEPTED'])
       expect(
         (await post(maria, `/api/quotations/${est.body.id as string}/status`, { status })).status,
       ).toBe(200);
@@ -806,6 +807,8 @@ describe('Sets built from products (owner 2026-12-07, calculations §18): pieces
       data: { quantity: 2 },
     });
 
+    for (const status of ['APPROVED', 'SENT', 'ACCEPTED'])
+      await post(maria, `/api/quotations/${quote.body.id as string}/status`, { status });
     const converted = await post(maria, `/api/quotations/${quote.body.id as string}/convert`, {});
     expect(converted.status).toBe(201);
     const invoice = await t.prisma.invoice.findUniqueOrThrow({
@@ -936,8 +939,13 @@ describe('Sets built from products (owner 2026-12-07, calculations §18): pieces
       '/api/quotations',
       cart(setLine(b, [{ setItemId: b.chair, quantity: 3 }])),
     );
-    expect(quote.status).toBe(409);
-    expect(quote.body.code).toBe('PARTIAL_PIECES_NOT_QUOTED');
+    // Client 2026-12-12: an estimate may hold part of a set (3 of 4 chairs), like a sale.
+    expect(quote.status).toBe(201);
+    const quoted = await t.prisma.quotationLine.findFirstOrThrow({
+      where: { quotationId: quote.body.id as string },
+    });
+    expect(quoted.setItemQuantities).toEqual([{ setItemId: b.chair, quantity: 3 }]);
+    expect(quoted.description).toMatch(/3 of 4 /);
     // Without "Remove a piece from a set" the server refuses, whatever the screen shows.
     const ayeshaUser = await t.prisma.user.findUniqueOrThrow({ where: { username: 'ayesha' } });
     const key = { userId: ayeshaUser.id, permissionCode: 'SET_PIECE_REMOVE' };

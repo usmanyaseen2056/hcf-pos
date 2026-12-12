@@ -299,7 +299,16 @@ export async function priceCart(
       for (const id of removed)
         if (!snapshotIds.has(id))
           throw fail('BAD_PIECE', 'A removed piece is not part of the quoted set.');
-      const changed = fixed.setSnapshot.some((item) => removed.has(item.setItemId));
+      // Part of a piece (3 of 4 chairs) may be on an estimate too (client 2026-12-12).
+      const fewer = new Map(line.setItemQuantities.map((q) => [q.setItemId, q.quantity]));
+      for (const [id, quantity] of fewer) {
+        const item = fixed.setSnapshot.find((x) => x.setItemId === id);
+        if (!item || quantity > item.quantity)
+          throw fail('BAD_PIECE', 'A piece is not part of the quoted set.');
+      }
+      const takenOf = (item: SetSnapshotItem) =>
+        removed.has(item.setItemId) ? 0 : (fewer.get(item.setItemId) ?? item.quantity);
+      const changed = fixed.setSnapshot.some((item) => takenOf(item) < item.quantity);
       if (changed) {
         if (!product.allowPieceRemoval)
           throw fail(
@@ -315,7 +324,7 @@ export async function priceCart(
       }
       const snapshotParts = fixed.setSnapshot
         .filter((item) => !removed.has(item.setItemId))
-        .map((item) => ({ item, sku: skuById.get(item.skuId), taken: item.quantity }));
+        .map((item) => ({ item, sku: skuById.get(item.skuId), taken: takenOf(item) }));
       if (snapshotParts.some((p) => !p.sku))
         throw fail(
           'NOT_FOR_SALE',
@@ -336,15 +345,17 @@ export async function priceCart(
           );
       const taken = parts.filter((p) => p.taken > 0);
       const without = fixed.setSnapshot
-        .filter((item) => removed.has(item.setItemId))
+        .filter((item) => takenOf(item) === 0)
         .map((item) => item.pieceName);
+      const partial = parts
+        .filter((p) => p.taken > 0 && p.taken < p.item.quantity)
+        .map((p) => `${p.taken} of ${p.item.quantity} ${p.item.pieceName}`);
       return {
         line,
         description: product.name,
         detail: `${variant.name} · ${
-          without.length
-            ? `Set: ${taken.map((p) => p.item.pieceName).join(' + ')}; without ${without.join(', ')}`
-            : `Set: ${taken.map((p) => (p.taken > 1 ? `${p.taken} × ${p.item.pieceName}` : p.item.pieceName)).join(' + ')}`
+          [...partial, ...(without.length ? [`without ${without.join(', ')}`] : [])].join(', ') ||
+          `Set: ${taken.map((p) => (p.taken > 1 ? `${p.taken} × ${p.item.pieceName}` : p.item.pieceName)).join(' + ')}`
         }`,
         productId: product.id,
         variantId: variant.id,

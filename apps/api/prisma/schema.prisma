@@ -73,6 +73,7 @@ enum ReservationStatus {
 
 enum DocStatus {
   DRAFT
+  APPROVED // estimate steps (client 2026-12-12): Draft → Approved → Sent → Accepted → Converted
   SENT
   ACCEPTED
   REJECTED
@@ -310,6 +311,9 @@ model User {
   damagedDecided           DamagedItem[]           @relation("DamagedItem_decidedById")
   estimates                Estimate[]              @relation("Estimate_createdById")
   quotations               Quotation[]             @relation("Quotation_createdById")
+  quotationsApproved       Quotation[]             @relation("Quotation_approvedById")
+  quotationsSent           Quotation[]             @relation("Quotation_sentById")
+  quotationsDecided        Quotation[]             @relation("Quotation_decidedById")
   financeReceived          Payment[]               @relation("Payment_financeReceivedById")
   approvedLines            InvoiceLine[]           @relation("InvoiceLine_approvedById")
   creditNotesCreated       CreditNote[]            @relation("CreditNote_createdById")
@@ -411,31 +415,31 @@ model TaskComment {
 
 /// Single row (id = 1).
 model BusinessSettings {
-  id                  Int                @id @default(1)
-  businessName        String
-  addressLine         String
-  city                String
-  province            String             @default("AB")
-  postalCode          String
-  phone               String?
-  email               String?
-  gstNumber           String? // printed on every document
-  website             String? // printed in the invoice header (client 2026-12-12)
-  logoAssetId         String?            @db.Uuid // screens (SVG or PNG)
-  printLogoAssetId    String?            @db.Uuid // printed documents (PNG/JPG); falls back to logoAssetId
-  returnPolicyText    String
-  thankYouText        String?
-  returnWindowDays    Int                @default(14) // days from delivery or pickup (owner, 2026-12-02)
-  paymentDueDays      Int                @default(30) // invoice "Payment Due" = invoice date + N days (client 2026-12-12)
-  thermalReceiptEnabled Boolean          @default(false) // 80 mm receipt option shown on screens (client 2026-12-12)
-  minProfitPct        Decimal            @default(15) @db.Decimal(5, 2)
-  belowFloorAction    BelowFloorAction   @default(REQUIRE_PIN)
-  belowFloorApprover  BelowFloorApprover @default(OWNER_ONLY)
-  cashRoundingEnabled Boolean            @default(true)
-  timeZone            String             @default("America/Edmonton")
-  updatedAt           DateTime           @updatedAt @db.Timestamptz(3)
-  logo                Asset?             @relation("BusinessSettings_logoAssetId", fields: [logoAssetId], references: [id])
-  printLogo           Asset?             @relation("BusinessSettings_printLogoAssetId", fields: [printLogoAssetId], references: [id])
+  id                    Int                @id @default(1)
+  businessName          String
+  addressLine           String
+  city                  String
+  province              String             @default("AB")
+  postalCode            String
+  phone                 String?
+  email                 String?
+  gstNumber             String? // printed on every document
+  website               String? // printed in the invoice header (client 2026-12-12)
+  logoAssetId           String?            @db.Uuid // screens (SVG or PNG)
+  printLogoAssetId      String?            @db.Uuid // printed documents (PNG/JPG); falls back to logoAssetId
+  returnPolicyText      String
+  thankYouText          String?
+  returnWindowDays      Int                @default(14) // days from delivery or pickup (owner, 2026-12-02)
+  paymentDueDays        Int                @default(30) // invoice "Payment Due" = invoice date + N days (client 2026-12-12)
+  thermalReceiptEnabled Boolean            @default(false) // 80 mm receipt option shown on screens (client 2026-12-12)
+  minProfitPct          Decimal            @default(15) @db.Decimal(5, 2)
+  belowFloorAction      BelowFloorAction   @default(REQUIRE_PIN)
+  belowFloorApprover    BelowFloorApprover @default(OWNER_ONLY)
+  cashRoundingEnabled   Boolean            @default(true)
+  timeZone              String             @default("America/Edmonton")
+  updatedAt             DateTime           @updatedAt @db.Timestamptz(3)
+  logo                  Asset?             @relation("BusinessSettings_logoAssetId", fields: [logoAssetId], references: [id])
+  printLogo             Asset?             @relation("BusinessSettings_printLogoAssetId", fields: [printLogoAssetId], references: [id])
 }
 
 /// Effective-dated tax rates. Old documents keep the rate they used (snapshot on the document).
@@ -972,6 +976,21 @@ model Quotation {
   taxTotal       Decimal         @db.Decimal(12, 2)
   total          Decimal         @db.Decimal(12, 2)
   createdById    String          @db.Uuid
+  /// The sale screen's cart (lines, discounts, pieces, pickup/delivery) so "Edit estimate" reopens it.
+  cart           Json?           @db.JsonB
+  /// Set when the estimate was edited after it was first saved: the PDF shows "Revised <date>".
+  revisedAt      DateTime?       @db.Timestamptz(3)
+  /// The steps (client 2026-12-12, Wave flow): who did each and when. Editing clears them.
+  approvedAt     DateTime?       @db.Timestamptz(3)
+  approvedById   String?         @db.Uuid
+  sentAt         DateTime?       @db.Timestamptz(3)
+  sentById       String?         @db.Uuid
+  /// Accepted or rejected (status says which).
+  decidedAt      DateTime?       @db.Timestamptz(3)
+  decidedById    String?         @db.Uuid
+  approvedBy     User?           @relation("Quotation_approvedById", fields: [approvedById], references: [id])
+  sentBy         User?           @relation("Quotation_sentById", fields: [sentById], references: [id])
+  decidedBy      User?           @relation("Quotation_decidedById", fields: [decidedById], references: [id])
   customer       Customer        @relation(fields: [customerId], references: [id])
   lines          QuotationLine[]
   fromEstimate   Estimate?       @relation("Estimate_quotationId")
@@ -982,24 +1001,26 @@ model Quotation {
 }
 
 model QuotationLine {
-  id             String        @id @default(uuid()) @db.Uuid
-  quotationId    String        @db.Uuid
-  lineNo         Int
-  lineType       LineType
-  description    String
-  skuId          String?       @db.Uuid // ITEM
-  variantId      String?       @db.Uuid // SET: the set's colour version
-  removedItemIds String[]      @db.Uuid // SET: SetItem ids the customer leaves out
-  setSnapshot    Json?         @db.JsonB // SET: composition and piece weights at quotation time
-  quantity       Int
-  unitPrice      Decimal       @db.Decimal(12, 2)
-  discountType   DiscountType?
-  discountValue  Decimal?      @db.Decimal(12, 2)
-  discountAmount Decimal       @default(0) @db.Decimal(12, 2)
-  lineTotal      Decimal       @db.Decimal(12, 2)
-  quotation      Quotation     @relation(fields: [quotationId], references: [id])
-  sku            Sku?          @relation("QuotationLine_skuId", fields: [skuId], references: [id])
-  variant        Variant?      @relation("QuotationLine_variantId", fields: [variantId], references: [id])
+  id                String        @id @default(uuid()) @db.Uuid
+  quotationId       String        @db.Uuid
+  lineNo            Int
+  lineType          LineType
+  description       String
+  skuId             String?       @db.Uuid // ITEM
+  variantId         String?       @db.Uuid // SET: the set's colour version
+  removedItemIds    String[]      @db.Uuid // SET: SetItem ids the customer leaves out
+  setSnapshot       Json?         @db.JsonB // SET: composition and piece weights at quotation time
+  /// SET: pieces taken fewer of, e.g. 3 of 4 chairs ([{setItemId, quantity}]); null = all.
+  setItemQuantities Json?         @db.JsonB
+  quantity          Int
+  unitPrice         Decimal       @db.Decimal(12, 2)
+  discountType      DiscountType?
+  discountValue     Decimal?      @db.Decimal(12, 2)
+  discountAmount    Decimal       @default(0) @db.Decimal(12, 2)
+  lineTotal         Decimal       @db.Decimal(12, 2)
+  quotation         Quotation     @relation(fields: [quotationId], references: [id])
+  sku               Sku?          @relation("QuotationLine_skuId", fields: [skuId], references: [id])
+  variant           Variant?      @relation("QuotationLine_variantId", fields: [variantId], references: [id])
 
   @@unique([quotationId, lineNo])
 }

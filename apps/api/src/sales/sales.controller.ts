@@ -5,6 +5,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   ParseUUIDPipe,
   Post,
   Put,
@@ -36,7 +37,12 @@ import { PaymentSchema, PaymentsService, SplitSchema } from './payments.service.
 import { FinanceCompanySchema, FinanceReceivedSchema, FinanceService } from './finance.service.js';
 import { ExchangeSchema, PreviewSchema, ReturnSchema, ReturnsService } from './returns.service.js';
 import { CartSchema } from './pricing.js';
-import { ConfirmSchema, QuotationSchema, SalesService } from './sales.service.js';
+import {
+  ConfirmSchema,
+  QuotationSchema,
+  SalesService,
+  type EstimateFilter,
+} from './sales.service.js';
 
 class CustomerDto extends zodDto(CustomerSchema) {}
 class CartDto extends zodDto(CartSchema) {}
@@ -74,9 +80,19 @@ class ConvertDto extends zodDto(
     paymentDueDate: ConfirmSchema.shape.paymentDueDate,
   }),
 ) {}
+/** The estimate steps (client 2026-12-12): Approve draft, Mark as sent, Mark as accepted / rejected. */
 class QuoteStatusDto extends zodDto(
-  z.object({ status: z.enum(['SENT', 'ACCEPTED', 'REJECTED']) }),
+  z.object({ status: z.enum(['APPROVED', 'SENT', 'ACCEPTED', 'REJECTED']) }),
 ) {}
+class QuoteSendDto extends zodDto(EmailSchema.pick({ to: true })) {}
+class ValidUntilDto extends zodDto(z.object({ validUntil: z.iso.date() })) {}
+const STATUS_STEP = {
+  APPROVED: 'approve',
+  SENT: 'markSent',
+  ACCEPTED: 'accept',
+  REJECTED: 'reject',
+} as const;
+const ESTIMATE_FILTERS: EstimateFilter[] = ['all', 'draft', 'sent', 'accepted'];
 
 const FILTERS: ListFilter[] = [
   'all',
@@ -199,6 +215,23 @@ export class SalesController {
     return this.sales.saveQuotation(body, auth);
   }
 
+  /** Estimates list (Draft / Sent / Accepted / All). */
+  @RequirePermission('SALE_CREATE')
+  @Get('quotations')
+  listEstimates(
+    @Query('filter') filter?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+  ) {
+    return this.sales.listEstimates({
+      filter: ESTIMATE_FILTERS.includes(filter as EstimateFilter)
+        ? (filter as EstimateFilter)
+        : 'all',
+      search: (search ?? '').slice(0, 80),
+      page: Math.max(1, Math.min(10_000, Number(page) || 1)),
+    });
+  }
+
   @RequirePermission('SALE_CREATE')
   @Get('quotations/:id')
   quotation(@Param('id', ParseUUIDPipe) id: string) {
@@ -219,7 +252,43 @@ export class SalesController {
     @Body() body: QuoteStatusDto,
     @Auth() auth: AuthContext,
   ) {
-    return this.sales.setQuotationStatus(id, body.status, auth);
+    return this.sales.estimateStep(id, STATUS_STEP[body.status], auth);
+  }
+
+  /** "Edit estimate": same E-number, back to Draft. */
+  @RequirePermission('SALE_CREATE')
+  @Put('quotations/:id')
+  updateQuotation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: QuotationDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.sales.updateQuotation(id, body, auth);
+  }
+
+  /** "Send estimate" / "Resend estimate": email the PDF, then the estimate is Sent. */
+  @RequirePermission('SALE_CREATE')
+  @Post('quotations/:id/send')
+  @HttpCode(200)
+  async sendQuotation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: QuoteSendDto,
+    @Auth() auth: AuthContext,
+  ) {
+    await this.sales.assertCanEmail(id);
+    const email = await this.email.queue({ kind: 'quotation', id, to: body.to }, auth);
+    const step = await this.sales.estimateStep(id, 'email', auth, { to: body.to });
+    return { ...step, email };
+  }
+
+  @RequirePermission('SALE_CREATE')
+  @Patch('quotations/:id/valid-until')
+  validUntil(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ValidUntilDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.sales.setValidUntil(id, body.validUntil, auth);
   }
 
   @RequirePermission('SALE_CREATE')
@@ -231,7 +300,12 @@ export class SalesController {
   ) {
     return this.sales.convertQuotation(
       id,
-      { fulfilment: body.fulfilment, delivery: body.delivery ?? null, notes: body.notes ?? null },
+      {
+        fulfilment: body.fulfilment,
+        delivery: body.delivery ?? null,
+        notes: body.notes ?? null,
+        paymentDueDate: body.paymentDueDate ?? null,
+      },
       auth,
     );
   }

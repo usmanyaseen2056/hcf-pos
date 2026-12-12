@@ -143,7 +143,10 @@ export interface InvoiceDoc {
   number: number;
   /** Long dates: "November 8, 2026". */
   date: string;
+  /** "December 12, 2026", or "On receipt" when due the day of the invoice. */
   paymentDue: string;
+  /** Made from an estimate (client 2026-12-12): "From estimate E-18". */
+  fromEstimate?: { title: string; label: string } | null;
   customer: { name: string; addressLines: string[]; phone: string | null };
   lines: InvoiceLineDoc[];
   deliveryCharge: string;
@@ -255,6 +258,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
       </div>
       <table><tbody>
         <tr><td class="k">Invoice Number:</td><td>${d.number}</td></tr>
+        ${d.fromEstimate ? `<tr><td class="k">From ${esc(d.fromEstimate.title.toLowerCase())}:</td><td>${esc(d.fromEstimate.label)}</td></tr>` : ''}
         <tr><td class="k">Invoice Date:</td><td>${esc(d.date)}</td></tr>
         <tr><td class="k">Payment Due:</td><td>${esc(d.paymentDue)}</td></tr>
         <tr class="due"><td class="k">Amount Due (CAD):</td><td>${$(d.amountDue)}</td></tr>
@@ -435,6 +439,8 @@ export interface QuotationDoc {
   kind: 'ESTIMATE' | 'QUOTATION';
   number: number;
   date: string;
+  /** Edited after it was first saved: "Revised 2026-12-14" (client 2026-12-12). */
+  revised?: string | null;
   validUntil: string;
   preparedBy: string;
   customer: { name: string; phone: string | null; address: string | null };
@@ -492,6 +498,7 @@ function estimateDocHtml(b: Business, q: QuotationDoc, lines: DocLine[]): string
     `${header(b, 'ESTIMATE', [
       `<p>No.</p><p class="no">${label}</p>`,
       `<p>Date: ${esc(q.date)}</p>`,
+      ...(q.revised ? [`<p><strong>Revised ${esc(q.revised)}</strong></p>`] : []),
       `<p>Valid until: ${esc(q.validUntil)}</p>`,
       `<p>Prepared by: ${esc(q.preparedBy)}</p>`,
     ])}

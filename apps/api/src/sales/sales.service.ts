@@ -12,6 +12,7 @@ import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { Prisma } from '../generated/prisma/client.js';
+import type { DocStatus } from '../generated/prisma/enums.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
 import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
@@ -398,30 +399,56 @@ export class SalesService {
     return tiles;
   }
 
+  // ── Estimates (client 2026-12-12: the client's Wave flow) ──────────────────
+  //
+  // Draft → "Approve draft" → Approved → "Send estimate" (email) / "Mark as sent" → Sent
+  // ("Resend estimate") → "Mark as accepted" / "Mark as rejected" → Accepted → "Convert to
+  // invoice" → Converted. "Edit estimate" (Draft / Approved / Sent) keeps the E-number and goes back
+  // to Draft. An estimate never changes stock and is never counted as a sale.
+
+  /** Today in the shop's time zone ("2026-12-12"). */
+  private async shopToday(db: Pick<Tx, 'businessSettings'> = this.prisma) {
+    const settings = await db.businessSettings.findUnique({ where: { id: 1 } });
+    return shopDate(this.clock.now(), settings?.timeZone || DEFAULT_TIME_ZONE);
+  }
+
   async quotationDetail(id: string) {
     const q = await this.prisma.quotation.findUnique({
       where: { id },
       include: {
         customer: true,
         createdBy: { select: { fullName: true } },
+        approvedBy: { select: { fullName: true } },
+        sentBy: { select: { fullName: true } },
+        decidedBy: { select: { fullName: true } },
         lines: { orderBy: { lineNo: 'asc' } },
-        invoice: { select: { id: true, number: true } },
+        invoice: {
+          select: {
+            id: true,
+            number: true,
+            issuedAt: true,
+            createdBy: { select: { fullName: true } },
+          },
+        },
         fromEstimate: { select: { id: true, number: true } },
       },
     });
     if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
-    const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-    const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
+    const today = await this.shopToday();
     const validUntil = q.validUntil.toISOString().slice(0, 10);
+    const status = estimateStatus(q, today);
+    const step = (at: Date | null, by: { fullName: string } | null) =>
+      at ? { at: at.toISOString(), by: by?.fullName ?? '' } : null;
     return {
       id: q.id,
       kind: q.kind,
       label: quoteLabel(q),
       title: quoteName(q),
       issuedAt: q.issuedAt.toISOString(),
+      revisedAt: q.revisedAt?.toISOString() ?? null,
       validUntil,
-      expired: q.status === 'EXPIRED' || (validUntil < today && q.status !== 'CONVERTED'),
-      status: q.status,
+      expired: status === 'EXPIRED',
+      status,
       preparedBy: q.createdBy.fullName,
       customer: {
         id: q.customerId,
@@ -445,6 +472,19 @@ export class SalesService {
         taxTotal: q.taxTotal.toFixed(2),
         total: q.total.toFixed(2),
       },
+      /** The steps done so far: when and who (Draft = when it was made or last edited). */
+      steps: {
+        created: { at: (q.revisedAt ?? q.issuedAt).toISOString(), by: q.createdBy.fullName },
+        approved: step(q.approvedAt, q.approvedBy),
+        sent: step(q.sentAt, q.sentBy),
+        decided: step(q.decidedAt, q.decidedBy),
+        converted: q.invoice
+          ? { at: q.invoice.issuedAt.toISOString(), by: q.invoice.createdBy.fullName }
+          : null,
+      },
+      canEdit: q.kind === 'ESTIMATE' && EDITABLE.includes(q.status),
+      /** Pickup or delivery, as chosen on the sale screen (the invoice keeps it). */
+      delivery: q.deliveryCharge.greaterThan(0) || cartFulfilment(q.cart).includes('DELIVERY'),
       invoice: q.invoice ? { id: q.invoice.id, label: `#${q.invoice.number}` } : null,
       estimate: q.fromEstimate
         ? { id: q.fromEstimate.id, label: `E-${q.fromEstimate.number}` }
@@ -497,63 +537,143 @@ export class SalesService {
     };
   }
 
-  // ── Quotations ───────────────────────────────────────────────────────────
+  /** Estimates list: Draft (incl. approved) / Sent / Accepted / All, newest first, 50 a page. */
+  async listEstimates(query: { filter: EstimateFilter; search?: string; page: number }) {
+    const today = await this.shopToday();
+    const q = query.search?.trim() ?? '';
+    const num = /^[#a-z-]*?(\d+)$/i.exec(q)?.[1];
+    const statusWhere: Record<EstimateFilter, Prisma.QuotationWhereInput> = {
+      all: {},
+      draft: { status: { in: ['DRAFT', 'APPROVED'] } },
+      sent: { status: 'SENT' },
+      accepted: { status: 'ACCEPTED' },
+    };
+    const rows = await this.prisma.quotation.findMany({
+      where: {
+        kind: 'ESTIMATE',
+        ...statusWhere[query.filter],
+        // Past its valid-until date it counts as expired (shown under All only).
+        ...(query.filter === 'all' ? {} : { validUntil: { gte: new Date(`${today}T00:00:00Z`) } }),
+        ...(q
+          ? {
+              OR: [
+                ...(num ? [{ number: Number(num) }] : []),
+                {
+                  customer: {
+                    OR: [
+                      { firstName: { contains: q, mode: 'insensitive' as const } },
+                      { lastName: { contains: q, mode: 'insensitive' as const } },
+                      { phone: { contains: q } },
+                    ],
+                  },
+                },
+              ],
+            }
+          : {}),
+      },
+      include: { customer: true },
+      orderBy: { number: 'desc' },
+      skip: (query.page - 1) * ESTIMATE_PAGE,
+      take: ESTIMATE_PAGE + 1,
+    });
+    return {
+      rows: rows.slice(0, ESTIMATE_PAGE).map((x) => ({
+        id: x.id,
+        label: quoteLabel(x),
+        issuedAt: x.issuedAt.toISOString(),
+        customer: customerName(x.customer),
+        total: x.total.toFixed(2),
+        validUntil: x.validUntil.toISOString().slice(0, 10),
+        status: estimateStatus(x, today),
+      })),
+      hasMore: rows.length > ESTIMATE_PAGE,
+    };
+  }
 
-  async saveQuotation(input: z.output<typeof QuotationSchema>, by: AuthContext) {
-    // An estimate keeps only whole pieces taken or removed (QuotationLine.removedItemIds).
-    if (input.lines.some((l) => l.kind === 'SET' && l.setItemQuantities.length > 0))
-      throw refuse(
-        'PARTIAL_PIECES_NOT_QUOTED',
-        'An estimate cannot hold part of a piece (e.g. 3 of 4 chairs). Add those pieces on their own instead (search the item name).',
-      );
+  /** An estimate's priced lines, as rows to store (with each set's composition at this time). */
+  private async estimateLines(
+    tx: Tx,
+    input: z.output<typeof QuotationSchema>,
+    priced: PricedCart,
+  ): Promise<Prisma.QuotationLineCreateManyQuotationInput[]> {
+    const setSnapshots = new Map<string, SetSnapshotItem[]>();
+    for (const pricedLine of priced.lines) {
+      if (pricedLine.kind !== 'SET') continue;
+      const variant = await tx.variant.findUnique({
+        where: { id: pricedLine.variantId },
+        include: {
+          product: {
+            include: {
+              setItems: { orderBy: { sortOrder: 'asc' }, include: { item: true, skus: true } },
+            },
+          },
+        },
+      });
+      if (!variant || variant.product.sellAs !== 'SET') continue;
+      const snapshot: SetSnapshotItem[] = variant.product.setItems.flatMap((setItem) => {
+        const link = setItem.skus.find((x) => x.variantId === variant.id);
+        return link
+          ? [
+              {
+                setItemId: setItem.id,
+                skuId: link.skuId,
+                pieceName: setItem.item.name,
+                quantity: setItem.quantity,
+                priceInSet: link.priceInSet.toFixed(2),
+              },
+            ]
+          : [];
+      });
+      setSnapshots.set(pricedLine.variantId, snapshot);
+    }
+    return priced.lines.map((l) => {
+      const line = input.lines[l.index]!;
+      const setSnapshot = line.kind === 'SET' ? (setSnapshots.get(line.variantId) ?? null) : null;
+      return {
+        lineNo: l.index + 1,
+        lineType: l.kind,
+        description: `${l.description} — ${l.detail}`,
+        skuId: line.kind === 'ITEM' ? line.skuId : null,
+        variantId: line.kind === 'SET' ? line.variantId : null,
+        removedItemIds: line.kind === 'SET' ? line.removedSetItemIds : [],
+        setSnapshot: setSnapshot
+          ? (setSnapshot as unknown as Prisma.InputJsonValue)
+          : Prisma.DbNull,
+        // Part of a piece, e.g. 3 of 4 chairs (client 2026-12-12).
+        setItemQuantities:
+          line.kind === 'SET' && line.setItemQuantities.length
+            ? line.setItemQuantities
+            : Prisma.DbNull,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        discountType: l.discount?.type ?? null,
+        discountValue: l.discount ? money(l.discount.value).toFixed(2) : null,
+        discountAmount: l.discountAmount,
+        lineTotal: l.lineTotal,
+      };
+    });
+  }
+
+  /** Price an estimate (stock does not count: an estimate reserves nothing). */
+  private async priceEstimate(input: z.output<typeof QuotationSchema>, by: AuthContext) {
     await requireSaleCustomer(this.prisma, input.customerId);
     const priced = await priceCart(this.prisma, input, by, this.clock.now());
-    // Stock is not reserved by a quotation, so only the price problems count here.
     priced.problems = priced.problems.filter((p) => !/ available, /.test(p));
     const approvedBy = await this.approverFor(priced, input.approvalToken, by);
+    return { priced, approvedBy };
+  }
+
+  async saveQuotation(input: z.output<typeof QuotationSchema>, by: AuthContext) {
+    const { priced, approvedBy } = await this.priceEstimate(input, by);
     const saved = await runInTransaction(this.prisma, async (tx) => {
       const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
       if (!customer?.isActive) throw refuse('NO_CUSTOMER', 'Choose an active customer.');
-      const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-      const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
+      const today = await this.shopToday(tx);
       const validUntil = input.validUntil ?? addDays(today, QUOTE_VALID_DAYS);
       if (validUntil < today) throw refuse('BAD_DATE', 'The valid-until date is in the past.');
       // Client 2026-12-11: the one customer document is the Estimate (E-…).
       const num = await nextNumber(tx, 'ESTIMATE');
       const t = priced.totals;
-      const setSnapshots = new Map<string, SetSnapshotItem[]>();
-      for (const pricedLine of priced.lines) {
-        if (pricedLine.kind !== 'SET') continue;
-        const variant = await tx.variant.findUnique({
-          where: { id: pricedLine.variantId },
-          include: {
-            product: {
-              include: {
-                setItems: {
-                  orderBy: { sortOrder: 'asc' },
-                  include: { item: true, skus: true },
-                },
-              },
-            },
-          },
-        });
-        if (!variant || variant.product.sellAs !== 'SET') continue;
-        const snapshot: SetSnapshotItem[] = variant.product.setItems.flatMap((setItem) => {
-          const link = setItem.skus.find((x) => x.variantId === variant.id);
-          return link
-            ? [
-                {
-                  setItemId: setItem.id,
-                  skuId: link.skuId,
-                  pieceName: setItem.item.name,
-                  quantity: setItem.quantity,
-                  priceInSet: link.priceInSet.toFixed(2),
-                },
-              ]
-            : [];
-        });
-        setSnapshots.set(pricedLine.variantId, snapshot);
-      }
       const quotation = await tx.quotation.create({
         data: {
           kind: 'ESTIMATE',
@@ -568,30 +688,8 @@ export class SalesService {
           taxTotal: t.taxTotal,
           total: t.total,
           createdById: by.userId,
-          lines: {
-            create: priced.lines.map((l) => {
-              const line = input.lines[l.index]!;
-              const setSnapshot =
-                line.kind === 'SET' ? (setSnapshots.get(line.variantId) ?? null) : null;
-              return {
-                lineNo: l.index + 1,
-                lineType: l.kind,
-                description: `${l.description} — ${l.detail}`,
-                skuId: line.kind === 'ITEM' ? line.skuId : null,
-                variantId: line.kind === 'SET' ? line.variantId : null,
-                removedItemIds: line.kind === 'SET' ? line.removedSetItemIds : [],
-                setSnapshot: setSnapshot
-                  ? (setSnapshot as unknown as Prisma.InputJsonValue)
-                  : Prisma.DbNull,
-                quantity: l.quantity,
-                unitPrice: l.unitPrice,
-                discountType: l.discount?.type ?? null,
-                discountValue: l.discount ? money(l.discount.value).toFixed(2) : null,
-                discountAmount: l.discountAmount,
-                lineTotal: l.lineTotal,
-              };
-            }),
-          },
+          cart: savedCart(input),
+          lines: { createMany: { data: await this.estimateLines(tx, input, priced) } },
         },
       });
       if (input.estimateId) {
@@ -625,27 +723,270 @@ export class SalesService {
     return saved;
   }
 
-  /** The quotation's lines as a sale, with its fixed prices (for converting it). */
+  /**
+   * "Edit estimate" (Draft / Approved / Sent): same E-number, new lines and totals at today's
+   * prices, back to Draft (approve again). The PDF then shows "Revised <date>". The old lines are
+   * kept in the activity log.
+   */
+  async updateQuotation(id: string, input: z.output<typeof QuotationSchema>, by: AuthContext) {
+    const { priced, approvedBy } = await this.priceEstimate(input, by);
+    const saved = await runInTransaction(this.prisma, async (tx) => {
+      const q = await this.lockEstimate(tx, id);
+      if (!EDITABLE.includes(q.status))
+        throw refuse(
+          'ESTIMATE_LOCKED',
+          `${quoteLabel(q)} is ${statusWord(q.status)}: it cannot be changed any more.`,
+        );
+      const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
+      if (!customer?.isActive) throw refuse('NO_CUSTOMER', 'Choose an active customer.');
+      const today = await this.shopToday(tx);
+      const validUntil = input.validUntil ?? q.validUntil.toISOString().slice(0, 10);
+      if (validUntil < today)
+        throw refuse('BAD_DATE', 'The valid-until date is in the past: choose a new one.');
+      const before = await tx.quotationLine.findMany({
+        where: { quotationId: id },
+        orderBy: { lineNo: 'asc' },
+      });
+      const t = priced.totals;
+      await tx.quotationLine.deleteMany({ where: { quotationId: id } });
+      await tx.quotation.update({
+        where: { id },
+        data: {
+          customerId: customer.id,
+          validUntil: new Date(`${validUntil}T00:00:00Z`),
+          itemsTotal: t.itemsTotal,
+          discountTotal: t.discountTotal,
+          deliveryCharge: t.deliveryCharge,
+          subtotal: t.subtotal,
+          taxRatePct: t.taxRatePct,
+          taxTotal: t.taxTotal,
+          total: t.total,
+          cart: savedCart(input),
+          status: 'DRAFT',
+          revisedAt: this.clock.now(),
+          approvedAt: null,
+          approvedById: null,
+          sentAt: null,
+          sentById: null,
+          decidedAt: null,
+          decidedById: null,
+          lines: { createMany: { data: await this.estimateLines(tx, input, priced) } },
+        },
+      });
+      await this.activity.log(
+        {
+          action: 'ESTIMATE_EDITED',
+          userId: by.userId,
+          workstationId: by.workstationId,
+          entityType: 'Quotation',
+          entityId: id,
+          details: {
+            estimate: quoteLabel(q),
+            statusBefore: q.status,
+            totalBefore: q.total.toFixed(2),
+            total: t.total,
+            validUntil,
+            customer: customerName(customer),
+            linesBefore: before.map((l) => ({
+              description: l.description,
+              quantity: l.quantity,
+              lineTotal: l.lineTotal.toFixed(2),
+            })),
+            ...(approvedBy ? { discountApprovedBy: approvedBy } : {}),
+          },
+        },
+        tx,
+      );
+      return { id, number: q.number, label: quoteLabel(q) };
+    });
+    if (approvedBy && input.approvalToken) this.approvals.forget(input.approvalToken);
+    return saved;
+  }
+
+  /** The estimate's row, locked for this transaction (one step at a time). */
+  private async lockEstimate(tx: Tx, id: string) {
+    await tx.$queryRaw`SELECT 1 AS locked FROM "Quotation" WHERE "id" = ${id}::uuid FOR UPDATE`;
+    const q = await tx.quotation.findUnique({ where: { id } });
+    if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
+    if (q.kind !== 'ESTIMATE')
+      throw refuse(
+        'READ_ONLY',
+        `${quoteLabel(q)} is an older quotation: it can be read and printed only.`,
+      );
+    return q;
+  }
+
+  /** The cart to open "Edit estimate" with on the sale screen. */
+  async quotationCart(id: string) {
+    const q = await this.prisma.quotation.findUnique({
+      where: { id },
+      include: { lines: { orderBy: { lineNo: 'asc' } } },
+    });
+    if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
+    if (q.kind !== 'ESTIMATE' || !EDITABLE.includes(q.status))
+      throw refuse(
+        'ESTIMATE_LOCKED',
+        `${quoteLabel(q)} is ${statusWord(q.status)}: it cannot be changed any more.`,
+      );
+    const stored = q.cart as Omit<Cart, 'customerId'> | null;
+    const cart: Omit<Cart, 'customerId'> = stored ?? {
+      // Estimates saved before the cart was kept: their lines and fixed discounts.
+      lines: q.lines.map((l) => {
+        const discount = l.discountType
+          ? { type: l.discountType, value: l.discountValue!.toFixed(2) }
+          : null;
+        return l.lineType === 'SET'
+          ? {
+              kind: 'SET' as const,
+              variantId: l.variantId!,
+              removedSetItemIds: l.removedItemIds,
+              setItemQuantities: pieceQuantities(l.setItemQuantities),
+              quantity: l.quantity,
+              discount,
+              fulfilment: 'PICKUP' as const,
+            }
+          : {
+              kind: 'ITEM' as const,
+              skuId: l.skuId!,
+              quantity: l.quantity,
+              discount,
+              fulfilment: 'PICKUP' as const,
+            };
+      }),
+      billDiscount: null,
+      deliveryCharge: q.deliveryCharge.toFixed(2),
+    };
+    return {
+      quotationId: q.id,
+      label: quoteLabel(q),
+      customerId: q.customerId,
+      validUntil: q.validUntil.toISOString().slice(0, 10),
+      cart,
+    };
+  }
+
+  /** Is the estimate past its valid-until date? Then the steps wait for a new date. */
+  private assertNotExpired(
+    q: { kind: string; number: number; status: DocStatus; validUntil: Date },
+    today: string,
+  ) {
+    if (estimateStatus(q, today) === 'EXPIRED')
+      throw refuse(
+        'QUOTATION_EXPIRED',
+        `${quoteLabel(q)} was valid until ${q.validUntil.toISOString().slice(0, 10)}. Change the valid-until date first.`,
+      );
+  }
+
+  /** Can this estimate be emailed now (Approved, or Sent for "Resend")? Checked before queueing. */
+  async assertCanEmail(id: string) {
+    const q = await this.prisma.quotation.findUnique({ where: { id } });
+    if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
+    if (q.kind === 'ESTIMATE') checkStep(q, 'email');
+    this.assertNotExpired(q, await this.shopToday());
+  }
+
+  /** One step of the estimate (see STEPS). Each step writes who and when, and an activity row. */
+  async estimateStep(id: string, step: EstimateStep, by: AuthContext, extra: { to?: string } = {}) {
+    return runInTransaction(this.prisma, async (tx) => {
+      const q = await this.lockEstimate(tx, id);
+      checkStep(q, step);
+      this.assertNotExpired(q, await this.shopToday(tx));
+      const rule = STEPS[step];
+      const now = this.clock.now();
+      const data: Prisma.QuotationUncheckedUpdateInput = { status: rule.to };
+      if (rule.to === 'APPROVED') Object.assign(data, { approvedAt: now, approvedById: by.userId });
+      if (rule.to === 'SENT') Object.assign(data, { sentAt: now, sentById: by.userId });
+      if (rule.to === 'ACCEPTED' || rule.to === 'REJECTED')
+        Object.assign(data, { decidedAt: now, decidedById: by.userId });
+      await tx.quotation.update({ where: { id }, data });
+      const resend = step === 'email' && q.status === 'SENT';
+      await this.activity.log(
+        {
+          action: resend ? 'ESTIMATE_RESENT' : rule.action,
+          userId: by.userId,
+          workstationId: by.workstationId,
+          entityType: 'Quotation',
+          entityId: id,
+          details: {
+            estimate: quoteLabel(q),
+            status: rule.to,
+            ...(step === 'email' ? { by: 'email', to: extra.to } : {}),
+            ...(step === 'markSent' ? { by: 'marked as sent' } : {}),
+          },
+        },
+        tx,
+      );
+      return { ok: true, status: rule.to };
+    });
+  }
+
+  /**
+   * Change the valid-until date (any time until accepted / converted / rejected). An expired
+   * estimate given a new date goes back to the last step it had reached.
+   */
+  async setValidUntil(id: string, date: string, by: AuthContext) {
+    return runInTransaction(this.prisma, async (tx) => {
+      const q = await this.lockEstimate(tx, id);
+      if (['CONVERTED', 'REJECTED'].includes(q.status))
+        throw refuse('ESTIMATE_LOCKED', `${quoteLabel(q)} is ${statusWord(q.status)}.`);
+      const today = await this.shopToday(tx);
+      if (date < today) throw refuse('BAD_DATE', 'The valid-until date is in the past.');
+      const status: DocStatus =
+        q.status !== 'EXPIRED'
+          ? q.status
+          : q.decidedAt
+            ? 'ACCEPTED'
+            : q.sentAt
+              ? 'SENT'
+              : q.approvedAt
+                ? 'APPROVED'
+                : 'DRAFT';
+      await tx.quotation.update({
+        where: { id },
+        data: { validUntil: new Date(`${date}T00:00:00Z`), status },
+      });
+      await this.activity.log(
+        {
+          action: 'ESTIMATE_VALID_UNTIL',
+          userId: by.userId,
+          workstationId: by.workstationId,
+          entityType: 'Quotation',
+          entityId: id,
+          details: {
+            estimate: quoteLabel(q),
+            from: q.validUntil.toISOString().slice(0, 10),
+            to: date,
+            ...(status !== q.status ? { status } : {}),
+          },
+        },
+        tx,
+      );
+      return { ok: true, status };
+    });
+  }
+
+  /** The estimate's lines as a sale, with its fixed prices (for converting it). */
   private async quotationAsSale(quotationId: string) {
     const q = await this.prisma.quotation.findUnique({
       where: { id: quotationId },
       include: { lines: { orderBy: { lineNo: 'asc' } } },
     });
     if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
-    const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-    const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
+    const today = await this.shopToday();
     const label = quoteLabel(q);
     if (q.status === 'CONVERTED')
       throw refuse('ALREADY_CONVERTED', `${label} is already an invoice.`);
     if (q.status === 'REJECTED') throw refuse('REJECTED', `${label} was rejected.`);
-    if (q.status === 'EXPIRED' || q.validUntil.toISOString().slice(0, 10) < today)
+    this.assertNotExpired(q, today);
+    if (q.status !== 'ACCEPTED')
       throw refuse(
-        'QUOTATION_EXPIRED',
-        `${label} was valid until ${q.validUntil.toISOString().slice(0, 10)}. Make a new estimate.`,
+        'NOT_ACCEPTED',
+        `${label} is ${statusWord(q.status)}: it becomes an invoice only after the customer accepts it (Mark as accepted).`,
       );
+    const fulfilments = cartFulfilment(q.cart);
     const fixed: FixedPrice[] = [];
     let billShares = round2('0');
-    const lines: Cart['lines'] = q.lines.map((l) => {
+    const lines: Cart['lines'] = q.lines.map((l, i) => {
       const discount = l.discountType
         ? { type: l.discountType, value: l.discountValue!.toFixed(2) }
         : null;
@@ -655,67 +996,52 @@ export class SalesService {
         discount,
       });
       billShares = billShares.plus(money(l.discountAmount.toString()).minus(own.discountAmount));
-      const snapshotValue = (l as typeof l & { setSnapshot?: unknown }).setSnapshot;
       const setSnapshot =
-        l.lineType === 'SET' && Array.isArray(snapshotValue)
-          ? (snapshotValue as unknown as SetSnapshotItem[])
+        l.lineType === 'SET' && Array.isArray(l.setSnapshot)
+          ? (l.setSnapshot as unknown as SetSnapshotItem[])
           : null;
       fixed.push({ unitPrice: l.unitPrice.toFixed(2), discount, setSnapshot });
+      const fulfilment = fulfilments[i] ?? 'PICKUP';
       return l.lineType === 'SET'
         ? {
             kind: 'SET' as const,
             variantId: l.variantId!,
             removedSetItemIds: l.removedItemIds ?? [],
-            setItemQuantities: [],
+            setItemQuantities: pieceQuantities(l.setItemQuantities),
             quantity: l.quantity,
             discount,
-            fulfilment: 'PICKUP' as const,
+            fulfilment,
           }
-        : {
-            kind: 'ITEM' as const,
-            skuId: l.skuId!,
-            quantity: l.quantity,
-            discount,
-            fulfilment: 'PICKUP' as const,
-          };
+        : { kind: 'ITEM' as const, skuId: l.skuId!, quantity: l.quantity, discount, fulfilment };
     });
-    return { q, fixed, billDiscountAmount: round2(billShares).toFixed(2), lines };
+    return { q, today, fixed, billDiscountAmount: round2(billShares).toFixed(2), lines };
   }
 
-  /** The quotation for the sale screen: lines and the quoted totals. */
-  async quotationCart(quotationId: string) {
-    const { q, lines } = await this.quotationAsSale(quotationId);
-    return {
-      quotationId: q.id,
-      number: q.number,
-      customerId: q.customerId,
-      deliveryCharge: q.deliveryCharge.toFixed(2),
-      lines,
-    };
-  }
-
-  /** Quotation → invoice at the quoted prices; stock is checked and reserved now. */
+  /**
+   * Accepted estimate → invoice: the estimate's prices, discounts, pieces and delivery charge;
+   * stock is checked and reserved now. Payment due "On receipt" (the invoice date) unless chosen.
+   */
   async convertQuotation(
     quotationId: string,
     input: {
-      fulfilment: ('DELIVERY' | 'PICKUP')[];
+      fulfilment?: ('DELIVERY' | 'PICKUP')[];
       delivery?: ConfirmInput['delivery'];
       notes?: string | null;
       paymentDueDate?: string | null;
     },
     by: AuthContext,
   ) {
-    const { q, fixed, billDiscountAmount, lines } = await this.quotationAsSale(quotationId);
+    const { q, today, fixed, billDiscountAmount, lines } = await this.quotationAsSale(quotationId);
     await requireSaleCustomer(this.prisma, q.customerId);
     const cart: ConfirmInput = {
       customerId: q.customerId,
-      lines: lines.map((l, i) => ({ ...l, fulfilment: input.fulfilment[i] ?? 'PICKUP' })),
+      lines: lines.map((l, i) => ({ ...l, fulfilment: input.fulfilment?.[i] ?? l.fulfilment })),
       billDiscount: null,
       deliveryCharge: q.deliveryCharge.toFixed(2),
       approvalToken: null,
       notes: input.notes ?? null,
       estimateId: null,
-      paymentDueDate: input.paymentDueDate ?? null,
+      paymentDueDate: input.paymentDueDate ?? today,
       delivery: input.delivery ?? null,
     };
     const priced = await priceCart(this.prisma, cart, by, this.clock.now(), {
@@ -725,6 +1051,9 @@ export class SalesService {
     });
     if (priced.problems.length) throw refuse('CANNOT_SELL', priced.problems.join(' '));
     return runInTransaction(this.prisma, async (tx) => {
+      const locked = await this.lockEstimate(tx, q.id);
+      if (locked.status !== 'ACCEPTED')
+        throw refuse('NOT_ACCEPTED', `${quoteLabel(q)} is ${statusWord(locked.status)}.`);
       const result = await this.createInvoice(tx, cart, priced.priceKey, null, by, {
         quotationId: q.id,
         fixed,
@@ -733,15 +1062,12 @@ export class SalesService {
       await tx.quotation.update({ where: { id: q.id }, data: { status: 'CONVERTED' } });
       await this.activity.log(
         {
-          action: q.kind === 'ESTIMATE' ? 'ESTIMATE_CONVERTED' : 'QUOTATION_CONVERTED',
+          action: 'ESTIMATE_CONVERTED',
           userId: by.userId,
           workstationId: by.workstationId,
           entityType: 'Quotation',
           entityId: q.id,
-          details: {
-            [q.kind === 'ESTIMATE' ? 'estimate' : 'quotation']: quoteLabel(q),
-            invoice: result.number,
-          },
+          details: { estimate: quoteLabel(q), invoice: result.number, total: priced.totals.total },
         },
         tx,
       );
@@ -749,31 +1075,13 @@ export class SalesService {
     });
   }
 
-  async setQuotationStatus(id: string, status: 'SENT' | 'ACCEPTED' | 'REJECTED', by: AuthContext) {
-    const q = await this.prisma.quotation.findUnique({ where: { id } });
-    if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
-    if (['CONVERTED', 'EXPIRED'].includes(q.status))
-      throw refuse('CLOSED', `${quoteLabel(q)} is ${q.status.toLowerCase()}.`);
-    await this.prisma.quotation.update({ where: { id }, data: { status } });
-    await this.activity.log({
-      action: q.kind === 'ESTIMATE' ? 'ESTIMATE_STATUS' : 'QUOTATION_STATUS',
-      userId: by.userId,
-      workstationId: by.workstationId,
-      entityType: 'Quotation',
-      entityId: id,
-      details: { [q.kind === 'ESTIMATE' ? 'estimate' : 'quotation']: quoteLabel(q), status },
-    });
-    return { ok: true };
-  }
-
-  /** Daily job: quotations past their valid-until date become EXPIRED. */
+  /** Daily job: estimates past their valid-until date become EXPIRED. */
   async expireQuotations(): Promise<number> {
-    const settings = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
-    const today = shopDate(this.clock.now(), settings?.timeZone || DEFAULT_TIME_ZONE);
+    const today = await this.shopToday();
     const r = await this.prisma.quotation.updateMany({
       where: {
         validUntil: { lt: new Date(`${today}T00:00:00Z`) },
-        status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
+        status: { in: ['DRAFT', 'APPROVED', 'SENT', 'ACCEPTED'] },
       },
       data: { status: 'EXPIRED' },
     });
@@ -784,6 +1092,95 @@ export class SalesService {
       });
     return r.count;
   }
+}
+
+// ── Estimate steps ─────────────────────────────────────────────────────────
+
+/** "Edit estimate" is allowed only before the customer has answered. */
+const EDITABLE: DocStatus[] = ['DRAFT', 'APPROVED', 'SENT'];
+const ESTIMATE_PAGE = 50;
+export type EstimateFilter = 'all' | 'draft' | 'sent' | 'accepted';
+export type EstimateStep = 'approve' | 'markSent' | 'email' | 'accept' | 'reject';
+
+/** Each step: the status it needs, the status it gives, the activity-log action. */
+const STEPS: Record<
+  EstimateStep,
+  { from: DocStatus[]; to: DocStatus; action: string; hint: string }
+> = {
+  approve: {
+    from: ['DRAFT'],
+    to: 'APPROVED',
+    action: 'ESTIMATE_APPROVED',
+    hint: 'only a draft can be approved',
+  },
+  markSent: {
+    from: ['APPROVED'],
+    to: 'SENT',
+    action: 'ESTIMATE_SENT',
+    hint: 'approve the draft before sending it',
+  },
+  email: {
+    from: ['APPROVED', 'SENT'],
+    to: 'SENT',
+    action: 'ESTIMATE_SENT',
+    hint: 'approve the draft before sending it',
+  },
+  accept: {
+    from: ['SENT'],
+    to: 'ACCEPTED',
+    action: 'ESTIMATE_ACCEPTED',
+    hint: 'send the estimate (or mark it as sent) first',
+  },
+  reject: {
+    from: ['SENT'],
+    to: 'REJECTED',
+    action: 'ESTIMATE_REJECTED',
+    hint: 'send the estimate (or mark it as sent) first',
+  },
+};
+
+function checkStep(q: { kind: string; number: number; status: DocStatus }, step: EstimateStep) {
+  const rule = STEPS[step];
+  if (!rule.from.includes(q.status))
+    throw refuse('WRONG_STEP', `${quoteLabel(q)} is ${statusWord(q.status)}: ${rule.hint}.`);
+}
+
+/** "draft", "accepted", … for messages. */
+const statusWord = (status: DocStatus) => status.toLowerCase();
+
+/** The status to show: still open but past its valid-until date counts as EXPIRED. */
+export function estimateStatus(
+  q: { status: DocStatus; validUntil: Date },
+  today: string,
+): DocStatus {
+  const open: DocStatus[] = ['DRAFT', 'APPROVED', 'SENT', 'ACCEPTED'];
+  return open.includes(q.status) && q.validUntil.toISOString().slice(0, 10) < today
+    ? 'EXPIRED'
+    : q.status;
+}
+
+/** The sale-screen cart kept with an estimate (for "Edit estimate"). */
+function savedCart(input: z.output<typeof QuotationSchema>): Prisma.InputJsonValue {
+  return {
+    lines: input.lines,
+    billDiscount: input.billDiscount ?? null,
+    deliveryCharge: input.deliveryCharge,
+  };
+}
+
+/** Pickup / delivery of each line, as saved with the estimate's cart. */
+function cartFulfilment(cart: Prisma.JsonValue | null): ('DELIVERY' | 'PICKUP')[] {
+  const lines = (cart as { lines?: { fulfilment?: string }[] } | null)?.lines ?? [];
+  return lines.map((l) => (l.fulfilment === 'DELIVERY' ? 'DELIVERY' : 'PICKUP'));
+}
+
+/** QuotationLine.setItemQuantities as the cart's shape. */
+function pieceQuantities(
+  value: Prisma.JsonValue | null,
+): { setItemId: string; quantity: number }[] {
+  return Array.isArray(value)
+    ? (value as unknown as { setItemId: string; quantity: number }[])
+    : [];
 }
 
 /** "2026-11-20" + 7 → "2026-11-27". */
