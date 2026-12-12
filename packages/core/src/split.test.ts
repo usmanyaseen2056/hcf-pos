@@ -85,13 +85,45 @@ describe('§19 split payments and Finance', () => {
     expect(c(r.rows[1]!.change)).toBe('19.95');
   });
 
-  it('19.7 balance 210.03: Card 110.00 + Cash 100.03 → refused (cash due 100.05)', () => {
+  it('19.7 balance 210.03: Card 110.00 + Cash 100.03 (the exact rest) → cash due 100.05, +0.02', () => {
+    const r = split('210.03', [
+      { method: 'CARD', amount: '110.00' },
+      { method: 'CASH', amount: '100.03' },
+    ]);
+    expect(c(r.rows[1]!.amount)).toBe('100.03');
+    expect(c(r.rows[1]!.cashRounding)).toBe('0.02');
+    expect(c(r.rows[1]!.tendered)).toBe('100.05');
+    expect(c(r.rows[1]!.change)).toBe('0.00');
+    expect(c(r.remaining)).toBe('0.00');
+  });
+
+  it('19.7a the exact rest rounding down: 210.02 = Card 110.00 + Cash 100.02 → cash due 100.00, −0.02', () => {
+    const r = split('210.02', [
+      { method: 'CARD', amount: '110.00' },
+      { method: 'CASH', amount: '100.02' },
+    ]);
+    expect(c(r.rows[1]!.cashRounding)).toBe('-0.02');
+    expect(c(r.rows[1]!.tendered)).toBe('100.00');
+    expect(c(r.rows[1]!.change)).toBe('0.00');
+  });
+
+  it('19.7b between the rest and the cash due (100.04 on 100.03 left) → refused (cash due 100.05)', () => {
     expect(() =>
       split('210.03', [
         { method: 'CARD', amount: '110.00' },
-        { method: 'CASH', amount: '100.03' },
+        { method: 'CASH', amount: '100.04' },
       ]),
     ).toThrow('Cash due is 100.05');
+  });
+
+  it('reviewer 2026-12-12: Card 2,000.00 + Cash 569.83 on 2,569.83 → paid, rounding +0.02', () => {
+    const r = split('2569.83', [
+      { method: 'CARD', amount: '2000.00' },
+      { method: 'CASH', amount: '569.83' },
+    ]);
+    expect(c(r.rows[1]!.cashRounding)).toBe('0.02');
+    expect(c(r.rows[1]!.tendered)).toBe('569.85');
+    expect(c(r.remaining)).toBe('0.00');
   });
 
   it('19.8 balance 2,256.45: Finance 2,000.00 + Card 256.45 → paid, nothing rounded', () => {

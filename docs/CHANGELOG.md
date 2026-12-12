@@ -1,5 +1,17 @@
 # Changelog
 
+## Reviewer's browser test (2026-12-12)
+
+- **Split with cash**: typing the exact amount left as cash (569.83) is accepted as "cash pays the
+  rest": "Cash due $569.85 (rounded to 5¢)", rounding +0.02 (calculations §4, vector 19.7 changed
+  from refused to accepted). "Remaining" is always the balance minus the rows.
+- **Dashboard, Payments collected**: every method above $0 is listed, Store credit and Finance too,
+  so the parts add up to the total. The sales report files list Finance as well.
+- **Supplier page**: details and tabs get most of the width (below the list on screens up to
+  1600 px wide), so the ledger columns do not wrap.
+- **Payment due**: "On receipt" by default (Settings and sale screen); On receipt / 15 / 30 days /
+  pick a date (migration `20261212220000_payment_due_on_receipt`).
+
 ## Take payment screen, simpler (2026-12-12)
 
 - One row of amount choices: **Full amount | Part payment | Split (2 methods)**. "Advance /

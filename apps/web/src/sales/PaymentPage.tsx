@@ -98,9 +98,12 @@ export function splitPreview(
     return { result, remaining: result.remaining.toFixed(2), problem: null };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
+    // Never the whole bill while rows have amounts: balance − what the rows add up to.
+    const typed = filled.reduce((t, r) => t.plus(r.amount.trim()), money('0'));
+    const rest = money(balance).minus(typed);
     return {
       result: null,
-      remaining: balance,
+      remaining: (rest.isNegative() ? money('0') : rest).toFixed(2),
       problem: message.replace(/is (\d)/, 'is $$$1'),
     };
   }
@@ -580,6 +583,14 @@ function PaymentForm({
               >
                 + Add another
               </button>
+            </div>
+          )}
+          {cashRow && cashRow.tendered && preview.result?.remaining.isZero() && (
+            <div className="sum-row strong" data-testid="split-cash-due">
+              <span>
+                Cash due {formatMoney(cashRow.amount.plus(cashRow.cashRounding).toFixed(2))}
+                {cashRow.cashRounding.isZero() ? '' : ' (rounded to 5¢)'}
+              </span>
             </div>
           )}
           {cashRow && !cashRow.cashRounding.isZero() && (

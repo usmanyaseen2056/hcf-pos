@@ -1,4 +1,4 @@
-import { formatMoney } from '@hcf/core';
+import { formatMoney, money } from '@hcf/core';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { api } from '../api/client';
@@ -15,7 +15,7 @@ interface Summary {
   changePct: string | null;
   invoicesToday: number;
   waitingForDelivery: number;
-  paymentsToday: Record<'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT', string>;
+  paymentsToday: Record<'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT' | 'FINANCE', string>;
   paymentsTotal: string;
   customersOwe: string;
   openBalances: number;
@@ -109,9 +109,7 @@ export function DashboardPage({ me }: { me: Me }) {
           value={s ? formatMoney(s.paymentsTotal) : '…'}
           testId="dash-payments"
           note={
-            pay
-              ? `Card ${formatMoney(pay.CARD)} · e-Transfer ${formatMoney(pay.ETRANSFER)} · Cash ${formatMoney(pay.CASH)}`
-              : ''
+            pay ? <span data-testid="dash-payments-breakdown">{paymentBreakdown(pay)}</span> : ''
           }
         />
         <Stat
@@ -254,4 +252,22 @@ export function HealthCard() {
       </div>
     </section>
   );
+}
+
+const PAY_LABELS = [
+  ['CARD', 'Card'],
+  ['ETRANSFER', 'e-Transfer'],
+  ['CASH', 'Cash'],
+  ['STORE_CREDIT', 'Store credit'],
+  ['FINANCE', 'Finance'],
+] as const;
+
+/**
+ * "Card $x · e-Transfer $y · Cash $z · Finance $f": every method above $0, so the parts add up to
+ * "Payments collected" (reviewer 2026-12-12).
+ */
+export function paymentBreakdown(pay: Record<(typeof PAY_LABELS)[number][0], string>): string {
+  return PAY_LABELS.filter(([k]) => money(pay[k]).greaterThan(0))
+    .map(([k, label]) => `${label} ${formatMoney(pay[k])}`)
+    .join(' · ');
 }

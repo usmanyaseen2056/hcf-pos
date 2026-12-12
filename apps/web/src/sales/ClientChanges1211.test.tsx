@@ -1,7 +1,8 @@
 /** Client changes (2026-12-11): split payment preview and the estimate's guarantee date. */
 import { describe, expect, it } from 'vitest';
 import { overpaymentNote, splitPreview, type SplitRow } from './PaymentPage';
-import { addDaysTo } from './PosPage';
+import { paymentBreakdown } from '../pages/DashboardPage';
+import { addDaysTo } from '../time';
 
 const row = (method: SplitRow['method'], amount: string): SplitRow => ({
   method,
@@ -31,6 +32,29 @@ describe('split payment preview (calculations §19)', () => {
     const part = splitPreview('500.00', [row('FINANCE', '200.00'), row('CARD', '100.00')]);
     expect(part.remaining).toBe('200.00');
     expect(part.result?.rows.every((r) => r.cashRounding.isZero())).toBe(true);
+  });
+
+  it('the exact rest typed as cash settles the bill: $2,569.83 = card 2,000 + cash 569.83 → +0.02', () => {
+    const p = splitPreview('2569.83', [row('CARD', '2000'), row('CASH', '569.83')]);
+    expect([p.problem, p.remaining]).toEqual([null, '0.00']);
+    expect(p.result?.rows[1]?.cashRounding.toFixed(2)).toBe('0.02');
+  });
+
+  it('with a problem, remaining is still balance − rows, never the whole bill', () => {
+    const p = splitPreview('210.03', [row('CARD', '110'), row('CASH', '100.04')]);
+    expect(p.problem).toContain('Cash due is $100.05');
+    expect(p.remaining).toBe('0.00');
+    const two = splitPreview('500.00', [row('CASH', '100'), row('CASH', '50')]);
+    expect(two.problem).not.toBeNull();
+    expect(two.remaining).toBe('350.00');
+  });
+
+  it('dashboard: store credit and Finance show only above $0', () => {
+    const pay = { CARD: '10.00', ETRANSFER: '0.00', CASH: '5.00', STORE_CREDIT: '0.00' };
+    expect(paymentBreakdown({ ...pay, FINANCE: '0.00' })).toBe('Card $10.00 · Cash $5.00');
+    expect(paymentBreakdown({ ...pay, FINANCE: '40.00' })).toBe(
+      'Card $10.00 · Cash $5.00 · Finance $40.00',
+    );
   });
 
   it('empty rows show the whole balance; too much on a card is a problem', () => {

@@ -71,7 +71,7 @@ export class SettingsService {
       timeZone: s?.timeZone ?? DEFAULT_TIME_ZONE,
       hasLogo: !!s?.logoAssetId,
       thermalReceiptEnabled: s?.thermalReceiptEnabled ?? false,
-      paymentDueDays: s?.paymentDueDays ?? 30,
+      paymentDueDays: s?.paymentDueDays ?? 0,
     };
   }
 

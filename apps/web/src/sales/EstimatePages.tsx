@@ -15,6 +15,7 @@ import { LoadState } from '../settings/common';
 import { formatLogTime, shopToday } from '../time';
 import { SALE_LISTS, openPdf } from './api';
 import { EmailDialog, EmailStatus } from './InvoicePage';
+import { PaymentDueField } from './PaymentDueField';
 
 export type EstimateStatus =
   'DRAFT' | 'APPROVED' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CONVERTED';
@@ -425,21 +426,16 @@ export function QuotationPage() {
           >
             {!d.invoice && (
               <>
-                <label className="small" htmlFor="convert-due">
-                  Payment due
-                </label>
-                <input
+                <PaymentDueField
                   id="convert-due"
-                  className="input"
-                  type="date"
-                  data-testid="convert-payment-due"
-                  style={{ maxWidth: 170 }}
-                  min={today}
+                  testId="convert-payment-due"
+                  label="Payment due"
+                  today={today}
+                  defaultDays={0}
                   disabled={s !== 'ACCEPTED'}
                   value={paymentDue}
-                  onChange={(e) => setPaymentDue(e.target.value)}
+                  onChange={setPaymentDue}
                 />
-                <span className="muted small">{paymentDue ? '' : 'On receipt'}</span>
                 <button
                   type="button"
                   className="btn btn--primary"

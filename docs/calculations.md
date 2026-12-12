@@ -415,7 +415,7 @@ store credit** (an exchange: only to the new invoice) — never cash, card, e-Tr
 | 19.4 | balance 210.02: Card 110.00 + Cash 100.00 | 100.02 left → cash due **100.00**, cashRounding **−0.02** |
 | 19.5 | balance 210.03: Card 110.00 + Cash 50.00 | part in cash, not rounded: cash 50.00; remaining **50.03** |
 | 19.6 | balance 210.03: Card 110.00 + Cash 120.00 handed over | cash due 100.05, cashRounding +0.02, change **19.95** |
-| 19.7 | balance 210.03: Card 110.00 + Cash 100.03 | refused: cash due is 100.05 |
+| 19.7 | balance 210.03: Card 110.00 + Cash 100.03 (the exact amount left, typed in) | accepted as "cash pays the rest" *(reviewer 2026-12-12)*: cash due **100.05**, cashRounding **+0.02**, change 0.00; remaining 0.00 (same money as 19.2). 210.02 = Card 110.00 + Cash 100.02 → cash due 100.00, −0.02. An amount between the rest and the cash due (100.04) is still refused |
 | 19.8 | balance 2,256.45: Finance 2,000.00 + Card 256.45 | finance 2,000.00 (to collect), card 256.45; cashRounding 0.00; remaining **0.00** |
 | 19.9 | balance 2,256.43 by Finance alone | 2,256.43 — Finance is never rounded |
 | 19.10 | balance 2,256.45: Finance 2,000.00 + Card 300.00 | refused: more than what is owed (PAYMENT_EXCEEDS_OWED) |

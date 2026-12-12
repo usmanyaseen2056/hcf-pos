@@ -169,7 +169,14 @@ export function splitPayment(input: {
     const cashDue = input.cashRoundingEnabled === false ? round2(left) : roundToNickel(left);
     const row = results[cashAt]!;
     row.tendered = given;
-    if (given.greaterThanOrEqualTo(cashDue)) {
+    if (given.equals(left)) {
+      // The exact amount left typed in (e.g. 569.83): it means "cash pays the rest", so it is
+      // rounded like any cash that settles the bill (§4, vector 19.7, reviewer 2026-12-12).
+      row.amount = round2(left);
+      row.cashRounding = cashDue.minus(left);
+      row.tendered = cashDue;
+      left = zero;
+    } else if (given.greaterThanOrEqualTo(cashDue)) {
       // Cash pays everything left: rounded (§4), change for anything above.
       row.amount = round2(left);
       row.cashRounding = cashDue.minus(left);

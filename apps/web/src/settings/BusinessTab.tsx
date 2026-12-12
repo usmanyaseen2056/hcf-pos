@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { DUE_DAYS, dueLabel } from '../sales/PaymentDueField';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -82,7 +83,7 @@ export function BusinessTab() {
         timeZone: 'America/Edmonton',
         city: 'Calgary',
         returnWindowDays: '14',
-        paymentDueDays: '30',
+        paymentDueDays: '0',
         thermalReceiptEnabled: false,
       });
     }
@@ -181,16 +182,19 @@ export function BusinessTab() {
             />
           </FormField>
           <FormField
-            label="Payment due (days after the invoice date)"
+            label="Payment due on new invoices"
             htmlFor="b-due-days"
             error={e.paymentDueDays}
           >
-            <input
-              id="b-due-days"
-              className="input"
-              inputMode="numeric"
-              {...reg('paymentDueDays')}
-            />
+            <select id="b-due-days" className="input" {...reg('paymentDueDays')}>
+              {[...new Set([...DUE_DAYS, Number(business.data?.paymentDueDays ?? 0)])]
+                .sort((a, b) => a - b)
+                .map((n) => (
+                  <option key={n} value={n}>
+                    {dueLabel(n)}
+                  </option>
+                ))}
+            </select>
           </FormField>
           <FormField label="Thank-you message" htmlFor="b-thanks" error={e.thankYouText}>
             <input id="b-thanks" className="input" {...reg('thankYouText')} />

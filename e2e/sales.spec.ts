@@ -114,7 +114,7 @@ test('05-1/2. Milano + Oslo 10% + $79 delivery → 1,776.71; $500 by card → ba
   // The payment receipt is only in the invoice's buttons; the 80 mm option is off by default.
   await expect(page.getByRole('button', { name: 'Payment receipt' })).toBeVisible();
   await expect(page.getByRole('button', { name: '80 mm receipt' })).toHaveCount(0);
-  await expect(page.getByTestId('invoice-payment-due')).toContainText('payment due 20');
+  await expect(page.getByTestId('invoice-payment-due')).toContainText('payment due on receipt');
   await savePdf(page, 'thermal', invoice184, 'thermal-184');
 });
 
@@ -253,6 +253,33 @@ test('05-7/8. Reserved shows in Inventory; the Owner sees profit and can hide it
   await expect(page.getByTestId('sale-profit')).toHaveCount(0);
   await expect(page.getByText(/Profit hidden/)).toBeVisible();
   await page.getByRole('button', { name: 'Clear' }).click();
+});
+
+test('payment due on the sale: On receipt (default) / 15 / 30 days / pick a date', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  await openPos(page);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await chooseCustomer(page, 'Sarah Thompson');
+  const due = page.getByTestId('pos-payment-due');
+  await expect(due.locator('option')).toHaveText([
+    'On receipt',
+    '15 days',
+    '30 days',
+    'Pick a date…',
+  ]);
+  await expect(due.locator('option:checked')).toHaveText('On receipt');
+  await expect(page.getByTestId('pos-payment-due-date')).toHaveCount(0);
+  await due.selectOption({ label: '15 days' });
+  await expect(due.locator('option:checked')).toHaveText('15 days');
+  await due.selectOption({ label: 'Pick a date…' });
+  await page.getByTestId('pos-payment-due-date').fill('2099-03-15');
+  await page.getByTestId('pos-confirm').click();
+  await expect(page.getByTestId('pay-balance')).toBeVisible();
+  await page.goto(page.url().replace(/\/pay$/, ''));
+  await expect(page.getByTestId('invoice-payment-due')).toContainText('payment due 2099-03-15');
 });
 
 test('06-1. estimate, the Wave steps: create → approve → send → edit (back to Draft) → approve → send → accept → convert, same total', async ({

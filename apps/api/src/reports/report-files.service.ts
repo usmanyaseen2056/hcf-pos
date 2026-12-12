@@ -23,7 +23,10 @@ export interface ReportRequest {
   title?: string;
 }
 
-const METHODS: PaymentMethod[] = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT'];
+const METHODS: PaymentMethod[] = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT', 'FINANCE'];
+/** Card, e-Transfer and cash always; store credit and Finance only when used (they must add up). */
+const shown = (k: PaymentMethod, amount: string | undefined) =>
+  !['STORE_CREDIT', 'FINANCE'].includes(k) || (amount ?? '0.00') !== '0.00';
 const pctText = (v: string | null, word: string) => (v === null ? '' : `${v}% ${word}`);
 /** Shown as taken away: 1,234.00 → −$1,234.00 (0.00 stays 0.00). */
 const neg = (v: string): Cell => m(v === '0.00' ? v : v.startsWith('-') ? v.slice(1) : `-${v}`);
@@ -82,7 +85,7 @@ export class ReportFilesService {
   private async salesDoc(req: ReportRequest, viewer: Viewer, made: string): Promise<ReportDoc> {
     const r = await this.reports.sales(req.period!, viewer);
     const t = r.totals;
-    const methods = METHODS.filter((k) => k !== 'STORE_CREDIT' || t.payments[k] !== '0.00');
+    const methods = METHODS.filter((k) => shown(k, t.payments[k]));
     return {
       title: req.title ?? (r.ownOnly ? 'My sales' : 'Sales report'),
       period: r.period.label,
@@ -250,7 +253,7 @@ export class ReportFilesService {
         {
           title: 'Payments received',
           columns: [{ label: 'Payment method' }, { label: 'Received', num: true }],
-          rows: METHODS.filter((k) => k !== 'STORE_CREDIT' || t.payments[k] !== '0.00').map((k) => [
+          rows: METHODS.filter((k) => shown(k, t.payments[k])).map((k) => [
             METHOD_LABELS[k],
             m(t.payments[k]),
           ]),

@@ -28,7 +28,7 @@ Print this page and tick each box. Details are in `WINDOWS-INSTALL.md` and `REST
 
 - [ ] Owner account created; business name, address, phone, email, **website**, **GST number**.
 - [ ] Logo for printing uploaded; **Return & exchange policy** = the client's terms.
-- [ ] **Payment due** days (default 30) checked with the Owner.
+- [ ] **Payment due** (default "On receipt") checked with the Owner.
 - [ ] Users and PINs for the staff; backup password set (Owner keeps it).
 - [ ] Google Drive connected (Settings → Google Drive).
 - [ ] No demo customers or products are there.

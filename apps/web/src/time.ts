@@ -56,3 +56,10 @@ export function greeting(date: Date, timeZone = DEFAULT_TIME_ZONE): string {
 export function shopToday(date: Date, timeZone = DEFAULT_TIME_ZONE): string {
   return formatLogTime(date, timeZone).slice(0, 10);
 }
+
+/** "2026-12-11" + 30 → "2027-01-10" (calendar days). */
+export function addDaysTo(date: string, days: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}

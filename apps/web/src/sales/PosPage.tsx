@@ -31,14 +31,8 @@ import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
 import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 import { SetDialog, setChoice, type Taken } from './SetDialog';
 import { amountText, moneyProblem } from '../numbers';
-import { shopToday } from '../time';
-
-/** "2026-12-11" + 30 → "2026-01-10" (calendar days). */
-export function addDaysTo(date: string, days: number): string {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
+import { addDaysTo, shopToday } from '../time';
+import { PaymentDueField } from './PaymentDueField';
 
 const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryCharge: '0' };
 const KEY = 'hcf-cart';
@@ -143,10 +137,9 @@ export function PosPage({ me }: { me: Me }) {
   const publicSettings = usePublicSettings().data;
   const timeZone = publicSettings?.timeZone;
   const [validUntil, setValidUntil] = useState<string | null>(null);
-  // Invoice "Payment Due": invoice date + Settings days (default 30), editable (client 2026-12-12).
+  // Invoice "Payment Due": "On receipt" unless Settings or the cashier says otherwise.
   const [paymentDue, setPaymentDue] = useState('');
   const today = shopToday(new Date(), timeZone);
-  const defaultDue = addDaysTo(today, publicSettings?.paymentDueDays ?? 30);
   const [hideProfit, setHideProfit] = useState(false);
   const [delivery, setDelivery] = useState({
     date: '',
@@ -694,19 +687,16 @@ export function PosPage({ me }: { me: Me }) {
               {error}
             </p>
           )}
-          {cart.lines.length > 0 && (
-            <div className="field">
-              <label htmlFor="payment-due">Payment due (printed on the invoice)</label>
-              <input
-                id="payment-due"
-                type="date"
-                className="input"
-                data-testid="pos-payment-due"
-                min={today}
-                value={paymentDue || defaultDue}
-                onChange={(e) => setPaymentDue(e.target.value === defaultDue ? '' : e.target.value)}
-              />
-            </div>
+          {cart.lines.length > 0 && !editing && (
+            <PaymentDueField
+              id="payment-due"
+              testId="pos-payment-due"
+              label="Payment due (printed on the invoice)"
+              today={today}
+              defaultDays={publicSettings?.paymentDueDays ?? 0}
+              value={paymentDue}
+              onChange={setPaymentDue}
+            />
           )}
           {!customer && cart.lines.length > 0 && (
             <p className="muted small" style={{ margin: 0 }} data-testid="pos-needs-customer">

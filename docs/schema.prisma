@@ -430,7 +430,7 @@ model BusinessSettings {
   returnPolicyText      String
   thankYouText          String?
   returnWindowDays      Int                @default(14) // days from delivery or pickup (owner, 2026-12-02)
-  paymentDueDays        Int                @default(30) // invoice "Payment Due" = invoice date + N days (client 2026-12-12)
+  paymentDueDays        Int                @default(0) // invoice "Payment Due" = invoice date + N days; 0 = "On receipt" (2026-12-12)
   thermalReceiptEnabled Boolean            @default(false) // 80 mm receipt option shown on screens (client 2026-12-12)
   minProfitPct          Decimal            @default(15) @db.Decimal(5, 2)
   belowFloorAction      BelowFloorAction   @default(REQUIRE_PIN)

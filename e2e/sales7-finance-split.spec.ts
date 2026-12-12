@@ -166,6 +166,27 @@ test('4. split $210.00 = $100.00 cash + $110.00 card → paid; the invoice is pr
   ]);
 });
 
+test('4b. reviewer: $2,569.83 = card 2,000 + cash 569.83 → "Cash due $569.85", paid, rounding +0.02', async ({
+  page,
+}) => {
+  const sale = await cushionSale('DELIVERY', '2401.47'); // 45.99 + 2,401.47 = 2,447.46 + GST
+  expect(sale.total).toBe('2569.83');
+  await signIn(page, AYESHA);
+  await page.goto(`/sales/invoices/${sale.id}/pay`);
+  await id(page, 'pay-split').click();
+  await page.getByLabel('Payment 1 method').selectOption('CARD');
+  await page.getByLabel('Payment 1 amount').fill('2000');
+  await expect(id(page, 'pay-remaining')).toHaveText('$569.83');
+  await page.getByLabel('Payment 2 method').selectOption('CASH');
+  await page.getByLabel('Payment 2 amount').fill('569.83');
+  await expect(id(page, 'split-cash-due')).toHaveText('Cash due $569.85 (rounded to 5¢)');
+  await expect(id(page, 'split-problem')).toHaveCount(0);
+  await expect(id(page, 'pay-remaining')).toHaveText('$0.00');
+  await id(page, 'pay-confirm').click();
+  await expect(id(page, 'invoice-balance')).toHaveText('$0.00');
+  for (const p of page.context().pages()) if (p !== page) await p.close();
+});
+
 let financeInvoice = '';
 
 test('5a. Owner adds a finance company in Settings', async ({ page }) => {
@@ -205,6 +226,18 @@ test('5b. Finance $40.00 + Card $8.29 → paid; Finance to collect → Mark rece
   await signInHere(page, OWNER);
   await page.goto('/owner');
   await expect(id(page, 'owner-finance')).not.toHaveText('$0.00');
+  // Dashboard: the methods shown add up to "Payments collected" (reviewer 2026-12-12).
+  await page.goto('/');
+  const parts = id(page, 'dash-payments-breakdown');
+  await expect(parts).toContainText('Finance $');
+  const cents = (text: string) =>
+    [...text.matchAll(/\$([\d,]+)\.(\d\d)/g)].reduce(
+      (t, m) => t + Number(m[1]!.replace(/,/g, '') + m[2]!),
+      0,
+    );
+  expect(cents((await parts.textContent())!)).toBe(
+    cents((await id(page, 'dash-payments').textContent())!),
+  );
   await page.goto('/sales');
   await page.getByRole('link', { name: 'Finance to collect' }).click();
   const row = page.getByRole('row').filter({ hasText: 'E2E Finance Co' });

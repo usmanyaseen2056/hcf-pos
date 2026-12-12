@@ -6,6 +6,7 @@
 import nodemailer from 'nodemailer';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_TIME_ZONE, shopDate } from '../src/common/shop-time.js';
 import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { EmailService } from '../src/sales/email.service.js';
 import { SalesService } from '../src/sales/sales.service.js';
@@ -177,16 +178,13 @@ describe('Phase 05 — sale, sets, payments', () => {
     const text = (await extractText(doc, { mergePages: true })).text.replace(/\s+/g, ' ');
     const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: invoice184.id } });
     const due = inv.paymentDueDate.toISOString().slice(0, 10);
-    const issued = inv.issuedAt;
-    // Default Payment Due = invoice date + 30 days (Settings).
-    expect(
-      Math.round((new Date(due).getTime() - Date.parse(issued.toISOString().slice(0, 10))) / 864e5),
-    ).toBeGreaterThanOrEqual(29);
+    // Default Payment Due = the invoice date: "On receipt" (Settings, reviewer 2026-12-12).
+    expect(due).toBe(shopDate(inv.issuedAt, DEFAULT_TIME_ZONE));
     for (const words of [
       'INVOICE',
       'www.homecomfortfurniture.ca',
       'Invoice Number: 184',
-      'Payment Due:',
+      'Payment Due: On receipt',
       'Milano',
       'Oslo',
       'DELIVERY',
