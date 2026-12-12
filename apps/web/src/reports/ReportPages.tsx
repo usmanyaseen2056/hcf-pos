@@ -112,7 +112,7 @@ export function SalesReportPage() {
   });
   const r = q.data;
   return (
-    <div className="stack-lg">
+    <div className="stack-lg" data-testid="report" aria-busy={q.isPlaceholderData}>
       <BackLink />
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <PeriodPicker period={period} />
@@ -454,7 +454,7 @@ export function ProfitReportPage() {
   });
   const r = q.data;
   return (
-    <div className="stack-lg">
+    <div className="stack-lg" data-testid="report" aria-busy={q.isPlaceholderData}>
       <BackLink />
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <PeriodPicker period={period} options={['today', 'week', 'month', 'lastMonth', 'custom']} />
@@ -569,7 +569,7 @@ export function GstReportPage() {
   });
   const r = q.data;
   return (
-    <div className="stack-lg">
+    <div className="stack-lg" data-testid="report" aria-busy={q.isPlaceholderData}>
       <BackLink />
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <PeriodPicker period={period} options={['month', 'lastMonth', 'custom']} />
