@@ -75,6 +75,10 @@ function Psql-As-App([string]$database, [string]$sql) {
 # The superuser password: typed by the person installing; here it comes from the environment.
 $env:HCF_PG_SUPERPASSWORD = 'Ci-Super-' + [guid]::NewGuid().ToString('N')
 
+Step 'The runner before installing'
+Get-Service | Where-Object { $_.Name -like 'postgresql*' } | Format-Table Name, Status, StartType -AutoSize | Out-String | Write-Host
+Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Write-Host
+
 Step 'install.ps1 (unattended, real PostgreSQL 16)'
 Run-Script (Join-Path $Package 'scripts\windows\install.ps1') @(
   '-PackageDir', $Package, '-PostgreSQLInstaller', $PgInstaller,

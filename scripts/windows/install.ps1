@@ -95,7 +95,15 @@ if ([IO.Path]::GetExtension($PostgreSQLInstaller) -ine '.exe') {
 $pgInstallerExit = (Start-Process -FilePath $PostgreSQLInstaller -ArgumentList @('--mode', 'unattended',
   '--unattendedmodeui', 'none', "--superpassword=$superPassword", '--serverport=5432',
   '--prefix="C:\Program Files\PostgreSQL\16"', "--datadir=`"$PgDataDir`"") -Wait -PassThru).ExitCode
-if ($pgInstallerExit -ne 0) { throw "PostgreSQL installer exited with code $pgInstallerExit." }
+if ($pgInstallerExit -ne 0) {
+  # The PostgreSQL installer writes why into its own log in the TEMP folder: show the end of it.
+  Get-ChildItem $env:TEMP -Filter '*postgresql*.log' -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime | Select-Object -Last 2 | ForEach-Object {
+      Write-Host "--- $($_.FullName)" -ForegroundColor Yellow
+      Get-Content $_.FullName -Tail 40
+    }
+  throw "PostgreSQL installer exited with code $pgInstallerExit (see the log above)."
+}
 
 $pgBin = 'C:\Program Files\PostgreSQL\16\bin'
 if (-not (Test-Path (Join-Path $pgBin 'psql.exe'))) { throw "PostgreSQL 16 was not installed at $pgBin." }

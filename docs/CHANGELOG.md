@@ -1,5 +1,27 @@
 # Changelog
 
+## Before go-live: the client's invoice, database account, Windows install test (2026-12-12)
+
+- **Invoice = the client's own (Wave-style) invoice**: logo left; INVOICE, email, shop name,
+  address, phone, website right; Bill to; Invoice Number / Invoice Date / **Payment Due** / shaded
+  **Amount Due (CAD)**; items with the category in capitals, product + colour (+ code), set pieces
+  small; Discount column only when used; Delivery line; Subtotal, "GST 5% (GST no.)", Total,
+  "Payment on <date> using <method>", credit notes, Amount Due; Notes / Terms from Settings;
+  footer "Page 1 of 2 for INVOICE #184".
+- **Payment Due**: new invoice field (invoice date + Settings days, default 30; editable on the sale,
+  never before the invoice date; frozen once issued). Settings: website, payment-due days,
+  80 mm receipt option (off by default).
+- **Confirm & print invoice** prints the invoice with the payments so far; the payment receipt is
+  a button on the invoice.
+- **Database account**: the app, migrations and backups use `hcf_app` (not a superuser; owns only
+  `hcf_pos`, cannot open other databases or create accounts). The PostgreSQL superuser password is
+  typed at install and at restore only, never stored.
+- **CI**: a clean Windows runner installs the app with the real PostgreSQL 16 installer, checks
+  health, signs in over HTTP, backs up, upgrades and restores (`scripts/ci/windows-install-smoke.ps1`);
+  the 10,000-SKU speed test runs through the API on both systems.
+- `docs/ACCEPTANCE.md` (SRS §24 → tests), `docs/GO-LIVE-CHECKLIST.md` (printable). HANDOFF.md is
+  no longer in git.
+
 ## Before go-live: supplier page, Phase 11 check (2026-12-12)
 
 - **Supplier page**: "Add file" next to Edit details (upload dialog); tabs Ledger | Bills | Payments |

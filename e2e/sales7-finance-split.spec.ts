@@ -132,7 +132,9 @@ test('3. no customer → Confirm stays off; the server refuses a sale without on
   await page.getByRole('button', { name: 'Clear' }).click();
 });
 
-test('4. split $210.00 = $100.00 cash + $110.00 card → paid, one receipt', async ({ page }) => {
+test('4. split $210.00 = $100.00 cash + $110.00 card → paid; the invoice is printed', async ({
+  page,
+}) => {
   const sale = await cushionSale('DELIVERY', '154.01');
   expect(sale.total).toBe('210.00');
   await signIn(page, AYESHA);
@@ -149,7 +151,8 @@ test('4. split $210.00 = $100.00 cash + $110.00 card → paid, one receipt', asy
   await expect(id(page, 'pay-remaining')).toHaveText('$0.00');
   const pdf = page
     .context()
-    .waitForEvent('response', (r) => /\/api\/documents\/receipt\/[0-9a-f-]+\.pdf$/.test(r.url()));
+    // Client 2026-12-12: "Confirm & print" prints the invoice (with both payments), not a receipt.
+    .waitForEvent('response', (r) => /\/api\/documents\/invoice\/[0-9a-f-]+\.pdf$/.test(r.url()));
   await id(page, 'pay-confirm').click();
   expect((await pdf).headers()['content-type']).toBe('application/pdf');
   for (const p of page.context().pages()) if (p !== page) await p.close();
