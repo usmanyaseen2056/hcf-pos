@@ -1,15 +1,25 @@
 <# 
 Home Comfort POS - main-PC installer (Phase 11).
 Run once as administrator. This script does not change Windows user accounts or power settings.
+Works in the Windows PowerShell 5.1 that comes with Windows 11 (and in PowerShell 7):
+  powershell -ExecutionPolicy Bypass -File .\scripts\windows\install.ps1 ...
+(-ExecutionPolicy Bypass applies to this one run only; no Windows setting is changed.)
 #>
 param(
   [Parameter(Mandatory = $true)][string]$PackageDir,
   [Parameter(Mandatory = $true)][string]$PostgreSQLInstaller,
   [string]$AppDir = 'C:\HCF-POS',
   [string]$PgDataDir = 'C:\HCF-POS\PostgreSQL',
-  [ValidateRange(1, 999999999)][int]$StartingInvoiceNumber = 1,
+  # No default: the shop's first invoice number is never guessed (CLAUDE.md rule 5).
+  [Parameter(Mandatory = $true)][ValidateRange(1, 999999999)][int]$StartingInvoiceNumber,
   [string]$NodeInstaller = '',
-  [Parameter(Mandatory = $true)][string]$ShopLanCidrs
+  [Parameter(Mandatory = $true)][string]$ShopLanCidrs,
+  # Optional email (Phase 06). The SMTP password is asked for while installing (never typed on the
+  # command line) and goes only into the protected .env.
+  [string]$SmtpHost = '',
+  [int]$SmtpPort = 587,
+  [string]$SmtpUser = '',
+  [string]$SmtpFrom = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,8 +40,14 @@ if (-not (Test-Path -LiteralPath $PostgreSQLInstaller)) { throw "PostgreSQL inst
 function New-RandomPassword([int]$bytes = 32) {
   $b = New-Object byte[] $bytes
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
-  [Convert]::ToHexString($b).ToLowerInvariant()
+  # [Convert]::ToHexString does not exist in Windows PowerShell 5.1 (.NET Framework).
+  ([BitConverter]::ToString($b) -replace '-', '').ToLowerInvariant()
 }
+
+# The Windows service node-windows registers is named after "HCF-POS" without the dash, plus
+# ".exe" (its display name stays "HCF-POS"). Every sc.exe / Get-Service call uses this name.
+$serviceName = 'hcfpos.exe'
+$serviceAccount = "NT SERVICE\$serviceName"
 
 Write-Host 'Installing Home Comfort POS...' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $AppDir, $PgDataDir, (Join-Path $AppDir 'backups'), (Join-Path $AppDir 'usb') | Out-Null
@@ -40,6 +56,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not restrict the application folder duri
 
 if ($NodeInstaller -and -not (Get-Command node.exe -ErrorAction SilentlyContinue)) {
   Start-Process msiexec.exe -ArgumentList "/i `"$NodeInstaller`" /qn /norestart" -Wait
+  # The new PATH is in the registry, not in this PowerShell window yet.
+  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+    [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue)
 if (-not $node) { throw 'Node.js 22 is required. Pass -NodeInstaller C:\path\to\node.msi.' }
@@ -72,7 +91,17 @@ Start-Service -Name $pgService.Name
 )
 
 Copy-Item -Recurse -Force (Join-Path $PackageDir '*') $AppDir
-New-Item -ItemType Directory -Force -Path (Join-Path $AppDir 'data'), (Join-Path $AppDir 'secrets') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $AppDir 'data'), (Join-Path $AppDir 'secrets'),
+  (Join-Path $AppDir 'logs') | Out-Null
+
+$smtp = ''
+if ($SmtpHost) {
+  $secure = Read-Host "SMTP password for $SmtpUser (nothing is shown while typing)" -AsSecureString
+  $smtpPassword = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+    [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+  $smtp = "SMTP_HOST=$SmtpHost`nSMTP_PORT=$SmtpPort`nSMTP_USER=$SmtpUser`nSMTP_PASS=$smtpPassword`nSMTP_FROM=$SmtpFrom`n"
+  $smtpPassword = $null
+}
 
 $envFile = @"
 NODE_ENV=production
@@ -90,8 +119,11 @@ PLAYWRIGHT_BROWSERS_PATH=$AppDir\browsers
 JOBS_ENABLED=true
 ADDRESS_SUGGEST_URL=https://photon.komoot.io
 "@
-Set-Content -LiteralPath (Join-Path $AppDir '.env') -Value $envFile -Encoding utf8
+$envFile = $envFile + "`n" + $smtp
 $envPath = Join-Path $AppDir '.env'
+# UTF-8 WITHOUT a byte-order mark: Windows PowerShell 5.1's "Set-Content -Encoding utf8" adds one,
+# and Node then does not see the first line (NODE_ENV=production).
+[IO.File]::WriteAllText($envPath, $envFile, (New-Object Text.UTF8Encoding $false))
 & icacls.exe $envPath /inheritance:r /grant:r 'SYSTEM:(F)' 'BUILTIN\Administrators:(F)' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not protect the database password file.' }
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $AppDir 'browsers'
@@ -99,13 +131,12 @@ $playwrightCli = Join-Path $AppDir 'apps\api\node_modules\playwright-core\cli.js
 & $node.Source $playwrightCli install chromium
 if ($LASTEXITCODE -ne 0) { throw 'Installing Chromium for PDF printing failed.' }
 
-$serviceName = 'HCF-POS'
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
   throw "The $serviceName service already exists. Use the upgrade script instead of reinstalling."
 }
 & $node.Source (Join-Path $PSScriptRoot 'register-service.mjs') $AppDir
 if ($LASTEXITCODE -ne 0) { throw 'Registering the HCF-POS service failed.' }
-$null = & sc.exe config $serviceName obj= 'NT SERVICE\HCF-POS' password= '' start= auto
+$null = & sc.exe config $serviceName obj= $serviceAccount password= '' start= auto
 if ($LASTEXITCODE -ne 0) { throw 'Could not set the HCF-POS virtual service account.' }
 $null = & sc.exe config $serviceName depend= $pgService.Name
 if ($LASTEXITCODE -ne 0) { throw 'Could not order the API service after PostgreSQL.' }
@@ -133,13 +164,16 @@ $aclTargets = @(
   (Join-Path $AppDir 'secrets'),
   (Join-Path $AppDir 'data'),
   (Join-Path $AppDir 'backups'),
+  (Join-Path $AppDir 'logs'),
   $PgDataDir
 )
-$serviceAccount = 'NT SERVICE\HCF-POS'
 foreach ($target in $aclTargets) {
   if (Test-Path -LiteralPath $target) {
     $grant = if ($target -eq $PgDataDir) {
       @("$($pgService.StartName):(OI)(CI)(F)", 'SYSTEM:(OI)(CI)(F)', 'BUILTIN\Administrators:(OI)(CI)(F)')
+    } elseif (Test-Path -LiteralPath $target -PathType Leaf) {
+      # A file (.env): no folder inheritance flags.
+      @("${serviceAccount}:(R)", 'SYSTEM:(F)', 'BUILTIN\Administrators:(F)')
     } else {
       @("${serviceAccount}:(OI)(CI)(F)", 'SYSTEM:(OI)(CI)(F)', 'BUILTIN\Administrators:(OI)(CI)(F)')
     }
@@ -160,4 +194,5 @@ Start-Service -Name $serviceName
 Write-Host ''
 Write-Host 'Installation finished.' -ForegroundColor Green
 Write-Host "Open http://$(hostname):3000 and finish the first-run setup."
+Write-Host "Windows service: $serviceName (shown as HCF-POS in Services)"
 Write-Host 'Invoice sequence will start at:' $StartingInvoiceNumber

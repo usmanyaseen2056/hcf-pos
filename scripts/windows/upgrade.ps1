@@ -16,7 +16,8 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $upgradeDir = Join-Path $AppDir ("upgrade-backup-$stamp")
 $dataDir = Join-Path $AppDir 'data'
-$serviceName = 'HCF-POS'
+# node-windows names the service "hcfpos.exe" (display name HCF-POS); see install.ps1.
+$serviceName = 'hcfpos.exe'
 New-Item -ItemType Directory -Force -Path $upgradeDir | Out-Null
 
 $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
@@ -30,7 +31,8 @@ try {
   }
   $pgBin = $envMap['PG_BIN_DIR']
   $pgDump = Join-Path $pgBin 'pg_dump.exe'
-  $databaseUrl = $envMap['DATABASE_URL']
+  # Prisma's "?schema=public" is not a libpq setting: pg_dump refuses the URL with it.
+  $databaseUrl = ($envMap['DATABASE_URL'] -split '\?', 2)[0]
   $dumpFile = Join-Path $upgradeDir 'database.dump'
   & $pgDump "--dbname=$databaseUrl" '--format=custom' "--file=$dumpFile"
   if ($LASTEXITCODE -ne 0) { throw 'The upgrade backup database dump failed.' }
@@ -47,6 +49,9 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Base seed failed.' }
   Pop-Location
   Start-Service -Name $serviceName
+  Start-Sleep -Seconds 15
+  & (Join-Path $PSScriptRoot 'health.ps1')
+  if ($LASTEXITCODE -ne 0) { Write-Host "The app did not answer the health check yet (code $LASTEXITCODE). Wait a minute and run health.ps1 again." -ForegroundColor Yellow }
   Write-Host "Upgrade finished. Pre-upgrade backup: $upgradeDir" -ForegroundColor Green
 } catch {
   if ($service) { Start-Service -Name $serviceName -ErrorAction SilentlyContinue }

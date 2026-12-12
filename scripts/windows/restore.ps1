@@ -6,7 +6,7 @@
   "Home Comfort POS\Backups" folder in the Owner's Google Drive.
 
   Run in PowerShell as administrator, from the app folder:
-    .\scripts\windows\restore.ps1 -BackupFile "C:\HCF-POS\backups\daily\HCF-backup-2026-12-03-2100.hcfbak"
+    powershell -ExecutionPolicy Bypass -File .\scripts\windows\restore.ps1 -BackupFile "C:\HCF-POS\backups\daily\HCF-backup-2026-12-03-2100.hcfbak"
   Add -Replace to replace data that is already there (this deletes nothing: the old data folder is
   kept next to it as "data.before-restore-...").
 
@@ -17,7 +17,8 @@ param(
   [Parameter(Mandatory = $true)][string]$BackupFile,
   [switch]$Replace,
   # The app's Windows service (made by the installer in Phase 11). Empty = no service to stop.
-  [string]$ServiceName = 'HCF-POS'
+  # node-windows names it "hcfpos.exe" (display name HCF-POS).
+  [string]$ServiceName = 'hcfpos.exe'
 )
 
 $ErrorActionPreference = 'Stop'

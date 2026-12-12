@@ -13,7 +13,9 @@ const service = new Service({
   script: path.join(apiDir, 'dist', 'main.js'),
   execPath: process.execPath,
   workingDirectory: apiDir,
-  allowServiceLogon: true,
+  // The wrapper's logs go to C:\HCF-POS\logs (the service may write there; it rotates them itself).
+  logpath: path.join(appDir, 'logs'),
+  logmode: 'roll-by-size',
   wait: 2,
   grow: 0.5,
   maxRestarts: 5,

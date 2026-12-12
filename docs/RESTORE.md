@@ -34,7 +34,7 @@ You find backups in three places:
    ```
 4. Run (put your file's name):
    ```
-   .\scripts\windows\restore.ps1 -BackupFile "C:\Restore\HCF-backup-2026-12-03-2100.hcfbak" -Replace
+   powershell -ExecutionPolicy Bypass -File .\scripts\windows\restore.ps1 -BackupFile "C:\Restore\HCF-backup-2026-12-03-2100.hcfbak" -Replace
    ```
 5. Type `RESTORE`, then the **backup password** (nothing shows while you type) and press Enter.
 6. Wait for **"Restore finished"**. It stops the app, checks the whole file first, puts back the

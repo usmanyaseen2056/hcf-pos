@@ -200,9 +200,9 @@ Staff use the shop Wi-Fi; customers use guest Wi-Fi that cannot reach the main P
 Production service checks:
 
 ```powershell
-.\scripts\windows\health.ps1
-.\scripts\windows\rotate-logs.ps1
-.\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\health.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\rotate-logs.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
 ```
 
 Run the optional 10,000-SKU / 50,000-customer performance check with Docker running:

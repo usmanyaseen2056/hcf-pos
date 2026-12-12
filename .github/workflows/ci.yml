@@ -44,6 +44,21 @@ jobs:
       - name: Production build
         run: pnpm build
 
+      # The installer, upgrade, restore and health scripts run on the shop's main PC with the
+      # Windows PowerShell 5.1 that comes with Windows 11: they must at least parse there.
+      - name: Windows scripts parse in Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $failed = $false
+          foreach ($f in Get-ChildItem scripts\windows\*.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $failed = $true; $errors | ForEach-Object { Write-Host "$($f.Name): $($_.Message) (line $($_.Extent.StartLineNumber))" } }
+          }
+          if ($failed) { exit 1 }
+          Write-Host 'All Windows scripts parse.'
+
   # API and database tests on BOTH systems. PostgreSQL 16 is installed natively on the runner
   # (no Docker), the way it runs on the shop's main PC. The tests create their own throw-away
   # database (<name>_test) for every run.

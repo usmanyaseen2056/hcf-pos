@@ -17,11 +17,12 @@ needs internet access during setup; normal sales do not need internet access.
 
 ## 2. Install
 
-Open PowerShell **as administrator** and run:
+Open PowerShell **as administrator** and run (`-ExecutionPolicy Bypass` lets this one script run;
+it changes no Windows setting):
 
 ```powershell
 Set-Location C:\HCF-Install
-.\scripts\windows\install.ps1 `
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\install.ps1 `
   -PackageDir ".\HCF-POS" `
   -PostgreSQLInstaller "C:\Install\PostgreSQL-16.exe" `
   -NodeInstaller "C:\Install\node-v22.msi" `
@@ -32,7 +33,10 @@ Set-Location C:\HCF-Install
 The installer:
 
 - installs PostgreSQL 16, Node.js 22 and Chromium for PDF printing;
-- creates the `HCF-POS` Windows service;
+- creates the Windows service **hcfpos.exe** (shown as "HCF-POS" in the Services window), which
+  starts at boot after PostgreSQL;
+- asks nothing else unless you add email: `-SmtpHost smtp.example.com -SmtpUser shop@example.com
+  -SmtpFrom shop@example.com` — then it asks for the email password (not shown while typing);
 - applies database migrations and loads base-only data;
 - starts the app sequence at the starting invoice number;
 - creates the shop-LAN firewall rule restricted to the exact subnet you supplied;
@@ -93,8 +97,8 @@ printer.
 Run:
 
 ```powershell
-.\scripts\windows\health.ps1
-Get-Service HCF-POS
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\health.ps1
+Get-Service hcfpos.exe
 Get-Service | Where-Object Name -like 'postgresql-x64-16*'
 ```
 
@@ -109,7 +113,7 @@ As a normal Windows account, try to open `C:\HCF-POS\.env`, `C:\HCF-POS\secrets`
 Copy the new package to the PC and run:
 
 ```powershell
-.\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
 ```
 
 The upgrade stops the app, makes a database and data-folder backup, applies migrations, and starts

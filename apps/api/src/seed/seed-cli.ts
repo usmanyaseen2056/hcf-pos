@@ -14,7 +14,12 @@ if (!Number.isInteger(invoiceStart) || invoiceStart < 1)
 const prisma = createPrismaClient(loadConfig().DATABASE_URL);
 try {
   await seedBase(prisma, { counterStarts: { INVOICE: invoiceStart } });
-  console.log(`Base data ready. Invoice numbers start at ${invoiceStart}.`);
+  // On an upgrade (no --invoice-start) the existing counters are kept as they are.
+  console.log(
+    invoiceArg
+      ? `Base data ready. Invoice numbers start at ${invoiceStart}.`
+      : 'Base data ready. Existing invoice numbers are kept.',
+  );
 } finally {
   await prisma.$disconnect();
 }

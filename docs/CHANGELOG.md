@@ -1,5 +1,25 @@
 # Changelog
 
+## Before go-live: supplier page, Phase 11 check (2026-12-12)
+
+- **Supplier page**: "Add file" next to Edit details (upload dialog); tabs Ledger | Bills | Payments |
+  Files (n); after an upload the Files tab opens with the new file marked "New".
+- **Phase 11 fixes (Windows main PC)** — found by checking the Copilot-built installer against
+  `docs/prompts/phase-11.md`; none of these could have worked on a real Windows 11 PC:
+  - node-windows registers the service as `hcfpos.exe` (display name "HCF-POS"), so every
+    `sc.exe … HCF-POS` call failed. All scripts and the guide now use `hcfpos.exe`; the service runs
+    as the virtual account `NT SERVICE\hcfpos.exe`.
+  - The installer used `[Convert]::ToHexString` (not in the Windows PowerShell 5.1 that comes with
+    Windows 11) and wrote `.env` with a byte-order mark, so Node did not read `NODE_ENV=production`.
+  - Node installed by the installer was not on PATH in the same window; it is now.
+  - The upgrade's safety backup gave `pg_dump` Prisma's `?schema=public`, which pg_dump refuses.
+  - `.env` gets file permissions without folder flags; the service may only read it. The service
+    wrapper's logs go to `C:\HCF-POS\logs` (rotated by size).
+  - The starting invoice number must be typed (no default of 1). Optional email settings
+    (`-SmtpHost` …; the password is asked for, never typed on the command line).
+  - Scripts are started with `powershell -ExecutionPolicy Bypass -File …` (this run only).
+  - CI: every `scripts\windows\*.ps1` must parse in Windows PowerShell 5.1.
+
 ## Client changes: estimate, no walk-in, split payment, finance (2026-12-11)
 
 Database: migration `20261211100000_finance_split_estimates` (76 tables). Nothing is deleted.
