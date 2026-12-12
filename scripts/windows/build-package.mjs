@@ -9,10 +9,24 @@ await mkdir(out, { recursive: true });
 
 const deploy = spawnSync(
   'pnpm',
-  ['--filter', '@hcf/api', 'deploy', '--ignore-scripts', join(out, 'apps', 'api')],
+  // A flat node_modules of real folders ("hoisted"): pnpm's usual symlinks do not survive being
+  // copied to a USB stick and on to C:\HCF-POS (packages then miss their own dependencies).
+  [
+    '--config.node-linker=hoisted',
+    '--filter',
+    '@hcf/api',
+    'deploy',
+    '--ignore-scripts',
+    join(out, 'apps', 'api'),
+  ],
   { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' },
 );
 if (deploy.status !== 0) process.exit(deploy.status ?? 1);
+
+// pnpm deploy copies the whole apps/api folder: never ship this Mac's own data, backups or tests
+// to the shop (the main PC makes its own C:\HCF-POS\data and backups).
+for (const local of ['data', 'backups', 'e2e-data', 'e2e-backups', 'test', 'test-data', '.env'])
+  await rm(join(out, 'apps', 'api', local), { recursive: true, force: true });
 
 await cp(join(root, 'apps', 'web', 'dist'), join(out, 'apps', 'web', 'dist'), { recursive: true });
 await cp(join(root, 'scripts', 'windows'), join(out, 'scripts', 'windows'), { recursive: true });
