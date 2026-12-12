@@ -199,7 +199,9 @@ function PaymentForm({
 
   const done = async (r: { id: string; receipt: string; change: string }) => {
     await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
-    openPdf('receipt', r.id);
+    // Client 2026-12-12: print the INVOICE (with the payments so far), not the payment receipt.
+    // The receipt stays available from the invoice's "Print" menu.
+    openPdf('invoice', invoiceId);
     void navigate(
       `/sales/invoices/${invoiceId}?paid=${encodeURIComponent(r.receipt)}&change=${r.change}`,
     );
@@ -632,7 +634,7 @@ function PaymentForm({
           disabled={busy || (split ? !preview.result : !paying)}
           onClick={() => void (split ? submitSplit() : submit())}
         >
-          {busy ? 'Saving…' : 'Confirm & print receipt'}
+          {busy ? 'Saving…' : 'Confirm & print invoice'}
         </button>
       </div>
     </section>

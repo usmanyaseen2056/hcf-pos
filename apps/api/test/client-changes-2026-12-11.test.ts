@@ -349,11 +349,11 @@ describe('5. Finance', () => {
     expect(dash.body.financeToCollect).toMatchObject({ total: open.body.total });
     expect(Number(dash.body.financeToCollect.total)).toBeGreaterThanOrEqual(2000);
 
-    // Printed: "Paid by Finance (Company) $2,000.00 · Ref …".
+    // Printed (client 2026-12-12): "Payment on <date> using Finance (Company), ref …: $2,000.00".
     const docs = t.app.get(DocumentsService);
     const invoiceHtml = (await docs.html('invoice', s.id)).html;
-    expect(invoiceHtml).toContain(
-      'Paid by Finance (Prairie Finance (sample)) $2,000.00 · Ref PF-7781',
+    expect(invoiceHtml).toMatch(
+      /Payment on \w+ \d{1,2}, \d{4} using Finance \(Prairie Finance \(sample\)\), ref PF-7781:<\/td><td class="v">\$2,000\.00/,
     );
     const receiptHtml = (await docs.html('receipt', row.id)).html;
     expect(receiptHtml).toContain('Finance (Prairie Finance (sample))');

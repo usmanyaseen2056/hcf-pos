@@ -71,6 +71,7 @@ class ConvertDto extends zodDto(
       .default([]),
     delivery: ConfirmSchema.shape.delivery,
     notes: z.string().trim().max(1000).nullish(),
+    paymentDueDate: ConfirmSchema.shape.paymentDueDate,
   }),
 ) {}
 class QuoteStatusDto extends zodDto(

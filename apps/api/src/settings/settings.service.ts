@@ -25,6 +25,12 @@ export interface BusinessInput {
   returnWindowDays?: number;
   thankYouText: string | null;
   timeZone: string;
+  /** Printed in the invoice header. */
+  website?: string | null;
+  /** Invoice "Payment Due" = invoice date + this many days (default 30). */
+  paymentDueDays?: number;
+  /** Show the 80 mm receipt option (off by default; client 2026-12-12). */
+  thermalReceiptEnabled?: boolean;
 }
 
 const BUSINESS_FIELDS = [
@@ -40,6 +46,9 @@ const BUSINESS_FIELDS = [
   'returnWindowDays',
   'thankYouText',
   'timeZone',
+  'website',
+  'paymentDueDays',
+  'thermalReceiptEnabled',
 ] as const;
 
 const dateOnly = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -61,6 +70,8 @@ export class SettingsService {
       businessName: s?.businessName ?? 'Home Comfort Furniture',
       timeZone: s?.timeZone ?? DEFAULT_TIME_ZONE,
       hasLogo: !!s?.logoAssetId,
+      thermalReceiptEnabled: s?.thermalReceiptEnabled ?? false,
+      paymentDueDays: s?.paymentDueDays ?? 30,
     };
   }
 

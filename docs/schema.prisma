@@ -420,11 +420,14 @@ model BusinessSettings {
   phone               String?
   email               String?
   gstNumber           String? // printed on every document
+  website             String? // printed in the invoice header (client 2026-12-12)
   logoAssetId         String?            @db.Uuid // screens (SVG or PNG)
   printLogoAssetId    String?            @db.Uuid // printed documents (PNG/JPG); falls back to logoAssetId
   returnPolicyText    String
   thankYouText        String?
   returnWindowDays    Int                @default(14) // days from delivery or pickup (owner, 2026-12-02)
+  paymentDueDays      Int                @default(30) // invoice "Payment Due" = invoice date + N days (client 2026-12-12)
+  thermalReceiptEnabled Boolean          @default(false) // 80 mm receipt option shown on screens (client 2026-12-12)
   minProfitPct        Decimal            @default(15) @db.Decimal(5, 2)
   belowFloorAction    BelowFloorAction   @default(REQUIRE_PIN)
   belowFloorApprover  BelowFloorApprover @default(OWNER_ONLY)
@@ -1010,6 +1013,7 @@ model Invoice {
   id             String        @id @default(uuid()) @db.Uuid
   number         Int           @unique
   issuedAt       DateTime      @default(now()) @db.Timestamptz(3)
+  paymentDueDate DateTime      @db.Date // shop-local date; default invoice date + paymentDueDays (client 2026-12-12)
   customerId     String        @db.Uuid
   status         InvoiceStatus @default(ISSUED)
   createdById    String        @db.Uuid

@@ -4,6 +4,7 @@
  * (no stock → no invoice and no number used; walk-in balance; double payment of pending money).
  */
 import nodemailer from 'nodemailer';
+import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { EmailService } from '../src/sales/email.service.js';
@@ -163,6 +164,61 @@ describe('Phase 05 — sale, sets, payments', () => {
     expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
     const invoicePdf = await owner.get(`/api/documents/invoice/${invoice184.id}.pdf`).buffer(true);
     expect((invoicePdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('the invoice PDF matches the client’s invoice: items, payment lines, Payment Due, Amount Due, GST no.', async () => {
+    await t.prisma.businessSettings.update({
+      where: { id: 1 },
+      data: { gstNumber: '721806610 RT0001', website: 'www.homecomfortfurniture.ca' },
+    });
+    const pdf = await owner.get(`/api/documents/invoice/${invoice184.id}.pdf`).buffer(true);
+    expect(pdf.status).toBe(200);
+    const doc = await getDocumentProxy(new Uint8Array(pdf.body as Buffer));
+    const text = (await extractText(doc, { mergePages: true })).text.replace(/\s+/g, ' ');
+    const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: invoice184.id } });
+    const due = inv.paymentDueDate.toISOString().slice(0, 10);
+    const issued = inv.issuedAt;
+    // Default Payment Due = invoice date + 30 days (Settings).
+    expect(
+      Math.round((new Date(due).getTime() - Date.parse(issued.toISOString().slice(0, 10))) / 864e5),
+    ).toBeGreaterThanOrEqual(29);
+    for (const words of [
+      'INVOICE',
+      'www.homecomfortfurniture.ca',
+      'Invoice Number: 184',
+      'Payment Due:',
+      'Milano',
+      'Oslo',
+      'DELIVERY',
+      'Items Quantity Price Discount Amount', // a line has a discount
+      'Subtotal: $1,692.10',
+      'GST 5% (721806610 RT0001): $84.61',
+      'Total: $1,776.71',
+      'using card: $500.00',
+      'Amount Due (CAD): $1,276.71',
+      'Notes / Terms',
+      'for INVOICE #184',
+    ])
+      expect(text).toContain(words);
+    expect(text).toMatch(/Payment on [A-Z][a-z]+ \d{1,2}, \d{4} using card/);
+  });
+
+  it('Payment Due can be chosen on the sale, never before the invoice date', async () => {
+    const cart = {
+      customerId: ids.sarah,
+      lines: [item(ids.cushion, 1)],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const past = await post(ayesha, '/api/sales', { ...cart, paymentDueDate: '2020-01-01' });
+    expect(past.body.code).toBe('BAD_DATE');
+    const ok = await post(ayesha, '/api/sales', { ...cart, paymentDueDate: '2099-03-15' });
+    expect(ok.status).toBe(201);
+    const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: ok.body.id as string } });
+    expect(inv.paymentDueDate.toISOString().slice(0, 10)).toBe('2099-03-15');
+    const html = (await t.app.get(DocumentsService).html('invoice', inv.id)).html;
+    expect(html).toContain('March 15, 2099');
+    expect(html).not.toContain('<th class="num">Discount</th>'); // no discounted line
   });
 
   it('3. Modern Sofa Set without the sofa → 1,989.46, one set line with Loveseat and Chair (§5.2, §6.2)', async () => {

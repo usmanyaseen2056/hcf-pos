@@ -123,8 +123,13 @@ export function PosPage({ me }: { me: Me }) {
   );
   const [askPin, setAskPin] = useState(false);
   // Estimate: "valid until" (default today + 30 days, editable) — client 2026-12-11.
-  const timeZone = usePublicSettings().data?.timeZone;
+  const publicSettings = usePublicSettings().data;
+  const timeZone = publicSettings?.timeZone;
   const [validUntil, setValidUntil] = useState<string | null>(null);
+  // Invoice "Payment Due": invoice date + Settings days (default 30), editable (client 2026-12-12).
+  const [paymentDue, setPaymentDue] = useState('');
+  const today = shopToday(new Date(), timeZone);
+  const defaultDue = addDaysTo(today, publicSettings?.paymentDueDays ?? 30);
   const [hideProfit, setHideProfit] = useState(false);
   const [delivery, setDelivery] = useState({
     date: '',
@@ -214,6 +219,7 @@ export function PosPage({ me }: { me: Me }) {
     setCustomer(null);
     setApproval(null);
     setDelivery({ date: '', windowStart: '', windowEnd: '', deliveryPersonId: '' });
+    setPaymentDue('');
     sessionStorage.removeItem(ESTIMATE_KEY);
     setError(null);
     sessionStorage.removeItem(KEY);
@@ -261,6 +267,8 @@ export function PosPage({ me }: { me: Me }) {
         ? timeWindowProblem(delivery.windowStart, delivery.windowEnd)
         : null;
     if (badTimes) return setError(badTimes);
+    if (kind === 'sale' && paymentDue && paymentDue < today)
+      return setError('The payment due date cannot be before today.');
     setBusy(true);
     try {
       if (kind === 'sale') {
@@ -270,6 +278,7 @@ export function PosPage({ me }: { me: Me }) {
             ...cartWithCustomer,
             approvalToken: token,
             estimateId,
+            paymentDueDate: paymentDue || null,
             delivery:
               hasDelivery && (delivery.date || delivery.deliveryPersonId)
                 ? {
@@ -624,6 +633,20 @@ export function PosPage({ me }: { me: Me }) {
             <p className="alert alert--danger" role="alert">
               {error}
             </p>
+          )}
+          {cart.lines.length > 0 && (
+            <div className="field">
+              <label htmlFor="payment-due">Payment due (printed on the invoice)</label>
+              <input
+                id="payment-due"
+                type="date"
+                className="input"
+                data-testid="pos-payment-due"
+                min={today}
+                value={paymentDue || defaultDue}
+                onChange={(e) => setPaymentDue(e.target.value === defaultDue ? '' : e.target.value)}
+              />
+            </div>
           )}
           {!customer && cart.lines.length > 0 && (
             <p className="muted small" style={{ margin: 0 }} data-testid="pos-needs-customer">

@@ -21,6 +21,7 @@ function createInvoice(tx: Tx, number: number) {
   return tx.invoice.create({
     data: {
       number,
+      paymentDueDate: new Date('2099-01-01'),
       customerId,
       createdById: userId,
       itemsTotal: '1648.00',

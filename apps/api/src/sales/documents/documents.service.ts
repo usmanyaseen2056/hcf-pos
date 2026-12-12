@@ -1,6 +1,6 @@
 /** Loads a document's data, fills its template and renders the PDF (US Letter or 80 mm). */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { formatMoney, money, purchaseTotals, round2, taxRateOn } from '@hcf/core';
+import { money, purchaseTotals, round2, taxRateOn } from '@hcf/core';
 import { AppError } from '../../common/app-error.js';
 import { DEFAULT_TIME_ZONE, localParts, shopDate } from '../../common/shop-time.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -19,6 +19,7 @@ import {
   thermalHtml,
   type Business,
   type DocLine,
+  type InvoiceLineDoc,
 } from './templates.js';
 
 export type DocumentKind =
@@ -51,6 +52,9 @@ export class DocumentsService {
       b: {
         name: s.businessName,
         address: `${s.addressLine}, ${s.city}, ${s.province} ${s.postalCode}`,
+        addressLine: s.addressLine,
+        cityLine: `${s.city}, ${provinceName(s.province)} ${s.postalCode}`,
+        website: s.website,
         phone: s.phone,
         email: s.email,
         gstNumber: s.gstNumber,
@@ -73,14 +77,21 @@ export class DocumentsService {
 
   /** The PDF of a document, with the file name to save it as. */
   async pdfOf(kind: DocumentKind, id: string): Promise<{ bytes: Buffer; fileName: string }> {
-    const { html, fileName, paper } = await this.html(kind, id);
-    return { bytes: await this.pdf.render(html, paper), fileName };
+    const { html, fileName, paper, footer } = await this.html(kind, id);
+    return { bytes: await this.pdf.render(html, paper, footer), fileName };
   }
 
   async html(
     kind: DocumentKind,
     id: string,
-  ): Promise<{ html: string; fileName: string; paper: 'Letter' | '80mm'; title: string }> {
+  ): Promise<{
+    html: string;
+    fileName: string;
+    paper: 'Letter' | '80mm';
+    title: string;
+    /** Page footer: "Page 1 of 2 for INVOICE #1128". */
+    footer?: string;
+  }> {
     const { b, tz } = await this.business();
     switch (kind) {
       case 'invoice': {
@@ -89,44 +100,59 @@ export class DocumentsService {
           (d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY',
         );
         const address = i.customer.addresses.find((a) => a.isDefault) ?? i.customer.addresses[0];
+        const allocations = [...i.allocations].sort((a, c) => a.payment.number - c.payment.number);
+        const allocated = allocations.reduce((t, a) => t.plus(a.amount.toString()), money('0'));
+        const notes = [...i.creditNotes].sort((a, c) => a.number - c.number);
+        const noteSum = notes.reduce((t, c) => t.plus(c.total.toString()), money('0'));
+        // Each credit note on its own line when they add up to what the invoice was credited;
+        // otherwise one "Credits" line, so the totals always add up.
+        const credits = i.amountCredited.greaterThan(0)
+          ? noteSum.equals(i.amountCredited.toString())
+            ? notes.map((c) => ({
+                label: `Credit note CN-${c.number} on ${longDate(c.issuedAt, tz)}`,
+                amount: c.total.toFixed(2),
+              }))
+            : [{ label: 'Credits', amount: i.amountCredited.toFixed(2) }]
+          : [];
+        const refunded = round2(allocated.minus(i.amountPaid.toString()));
         return {
           paper: 'Letter',
           fileName: `invoice-${i.number}.pdf`,
           title: `Invoice #${i.number}`,
+          footer: `INVOICE #${i.number}`,
           html: invoiceHtml(b, {
             number: i.number,
-            date: this.date(i.issuedAt, tz),
-            servedBy: i.createdBy.fullName,
+            date: longDate(i.issuedAt, tz),
+            paymentDue: longDate(i.paymentDueDate, 'UTC'),
             customer: {
               name: customerName(i.customer),
-              address: address ? addressText(address) : null,
+              addressLines: address
+                ? [
+                    address.line1,
+                    address.line2,
+                    `${address.city}, ${provinceName(address.province)} ${address.postalCode}`,
+                    'Canada',
+                  ].filter((x): x is string => !!x)
+                : [],
               phone: i.customer.phone,
-              email: i.customer.email,
             },
-            deliverTo:
-              delivery?.addressText ??
-              (i.lines.some((l) => l.fulfilment === 'DELIVERY') ? 'Same as billing address' : null),
-            deliveryWhen: delivery?.scheduledDate
-              ? `${delivery.scheduledDate.toISOString().slice(0, 10)}${delivery.windowStart ? `, ${delivery.windowStart}–${delivery.windowEnd ?? ''}` : ''}`
-              : null,
-            deliveredBy: deliveredBy(delivery?.deliveryPerson),
-            lines: i.lines.map((l) => this.docLine(l)),
+            lines: i.lines.map((l) => this.invoiceLine(l)),
             deliveryCharge: i.deliveryCharge.toFixed(2),
-            payments: i.allocations
-              .sort((a, c) => a.payment.number - c.payment.number)
-              .map((a) =>
-                a.payment.method === 'FINANCE'
-                  ? // Client 2026-12-11: "Paid by Finance (Company) $2,000.00 · Ref …".
-                    `${this.date(a.payment.receivedAt, tz)} · Paid by ${paidByLabel(a.payment)} ${formatMoney(a.amount.toFixed(2))}${a.payment.reference ? ` · Ref ${a.payment.reference}` : ''} · R-${a.payment.number}`
-                  : `${this.date(a.payment.receivedAt, tz)} · ${methodLabel(a.payment.method)}${a.payment.reference ? ` · Ref ${a.payment.reference}` : ''} · R-${a.payment.number} · $${a.amount.toFixed(2)}`,
-              ),
+            hasDelivery: !!delivery,
+            deliveryWhen: delivery?.scheduledDate ? longDate(delivery.scheduledDate, 'UTC') : null,
+            deliveredBy: deliveredBy(delivery?.deliveryPerson),
             subtotal: i.subtotal.toFixed(2),
             taxRatePct: pct(i.taxRatePct),
             taxTotal: i.taxTotal.toFixed(2),
             total: i.total.toFixed(2),
-            paid: i.amountPaid.toFixed(2),
-            credited: i.amountCredited.toFixed(2),
-            balance: i.status === 'CANCELLED' ? '0.00' : invoiceOwing(i).toFixed(2),
+            payments: allocations.map((a) => ({
+              // A Finance payment keeps its reference (client 2026-12-11).
+              label: `Payment on ${longDate(a.payment.receivedAt, tz)} using ${paymentWord(a.payment)}${a.payment.method === 'FINANCE' && a.payment.reference ? `, ref ${a.payment.reference}` : ''}`,
+              amount: a.amount.toFixed(2),
+            })),
+            credits,
+            refunded: refunded.greaterThan(0) ? refunded.toFixed(2) : '0.00',
+            amountDue: i.status === 'CANCELLED' ? '0.00' : invoiceOwing(i).toFixed(2),
             cancelled: i.status === 'CANCELLED',
           }),
         };
@@ -567,10 +593,39 @@ export class DocumentsService {
         },
         allocations: { include: { payment: { include: { financeCompany: true } } } },
         deliveries: { include: { deliveryPerson: true } },
+        creditNotes: { select: { number: true, issuedAt: true, total: true } },
       },
     });
     if (!i) throw notFound('Invoice');
     return i;
+  }
+
+  /**
+   * An invoice line in the client's layout: category in capitals, then product name + colour
+   * (+ SKU code for a single item); a set lists its pieces in small text.
+   */
+  private invoiceLine(
+    l: Awaited<ReturnType<DocumentsService['invoice']>>['lines'][number],
+  ): InvoiceLineDoc {
+    const first = l.components[0];
+    const colour = first?.sku.variant.name ?? '';
+    const code = l.lineType === 'SET' ? null : (first?.sku.code ?? null);
+    const size = l.lineType === 'SET' || !first ? null : sizeOf(first.sku);
+    return {
+      category: first?.sku.product.category.name ?? (l.lineType === 'SET' ? 'Set' : 'Item'),
+      name: `${l.description}${colour ? ` — ${colour}` : ''}${size ? ` · ${size}` : ''}${code ? ` (${code})` : ''}${l.lineType === 'SET' && l.priceRule ? ' · pieces removed' : ''}`,
+      pieces:
+        l.lineType === 'SET'
+          ? l.components.map(
+              (c) =>
+                `${c.quantity / l.quantity} × ${c.pieceName} (${c.sku.code})${sizeOf(c.sku) ? ` · ${sizeOf(c.sku)}` : ''}`,
+            )
+          : [],
+      quantity: l.quantity,
+      unitPrice: l.unitPrice.toFixed(2),
+      discount: l.discountAmount.greaterThan(0) ? l.discountAmount.toFixed(2) : null,
+      amount: l.lineTotal.toFixed(2),
+    };
   }
 
   /** A sold line for print: sets as one line with their pieces under it. */
@@ -622,4 +677,57 @@ function paidByLabel(p: { method: string; financeCompany?: { name: string } | nu
   return p.method === 'FINANCE' && p.financeCompany
     ? `Finance (${p.financeCompany.name})`
     : methodLabel(p.method);
+}
+
+/** "card", "e-Transfer", "cash", "store credit", "Finance (Acme Financial)" — invoice payment lines. */
+export function paymentWord(p: { method: string; financeCompany?: { name: string } | null }) {
+  if (p.method === 'FINANCE')
+    return p.financeCompany ? `Finance (${p.financeCompany.name})` : 'Finance';
+  return (
+    { CARD: 'card', ETRANSFER: 'e-Transfer', CASH: 'cash', STORE_CREDIT: 'store credit' }[
+      p.method
+    ] ?? p.method
+  );
+}
+
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/** "November 8, 2026" in the shop's time zone (a DATE column: pass 'UTC'). */
+export function longDate(d: Date, tz: string): string {
+  const p = localParts(d, tz);
+  return `${MONTHS[p.month - 1]} ${p.day}, ${p.year}`;
+}
+
+const PROVINCES: Record<string, string> = {
+  AB: 'Alberta',
+  BC: 'British Columbia',
+  MB: 'Manitoba',
+  NB: 'New Brunswick',
+  NL: 'Newfoundland and Labrador',
+  NS: 'Nova Scotia',
+  NT: 'Northwest Territories',
+  NU: 'Nunavut',
+  ON: 'Ontario',
+  PE: 'Prince Edward Island',
+  QC: 'Quebec',
+  SK: 'Saskatchewan',
+  YT: 'Yukon',
+};
+
+/** "AB" → "Alberta" (as on the client's invoice); anything else unchanged. */
+export function provinceName(code: string): string {
+  return PROVINCES[code.toUpperCase()] ?? code;
 }

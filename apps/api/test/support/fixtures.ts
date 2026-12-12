@@ -28,6 +28,7 @@ export async function insertInvoice(
     taxRatePct: '5',
     taxTotal: '19.66',
     total: '412.76',
+    paymentDueDate: '2099-01-01',
     ...overrides,
   };
   const columns = Object.keys(row);

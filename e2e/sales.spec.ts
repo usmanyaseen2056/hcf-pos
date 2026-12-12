@@ -51,10 +51,12 @@ async function discount(page: Page, item: string, pct: string) {
 }
 
 /** The receipt / invoice PDF opens in a new tab (headless Chrome downloads it, so check the PDF itself). */
-async function expectPdfTab(page: Page, click: () => Promise<void>) {
+async function expectPdfTab(page: Page, click: () => Promise<void>, kind = '[\\w-]+') {
   const pdf = page
     .context()
-    .waitForEvent('response', (r) => /\/api\/documents\/[\w-]+\/[0-9a-f-]+\.pdf$/.test(r.url()));
+    .waitForEvent('response', (r) =>
+      new RegExp(`/api/documents/${kind}/[0-9a-f-]+\\.pdf$`).test(r.url()),
+    );
   await click();
   const res = await pdf;
   expect(res.status()).toBe(200);
@@ -99,13 +101,20 @@ test('05-1/2. Milano + Oslo 10% + $79 delivery → 1,776.71; $500 by card → ba
   await page.getByLabel('Card reference (optional)').fill('AUTH 004521');
   await expect(page.getByTestId('pay-remaining')).toHaveText('$1,276.71');
   await snap(page, 'payment');
-  await expectPdfTab(page, () =>
-    page.getByRole('button', { name: 'Confirm & print receipt' }).click(),
+  // Client 2026-12-12: "Confirm & print" prints the INVOICE, not the payment receipt.
+  await expectPdfTab(
+    page,
+    () => page.getByRole('button', { name: 'Confirm & print invoice' }).click(),
+    'invoice',
   );
   await expect(page.getByTestId('invoice-balance')).toHaveText('$1,276.71');
   await expect(page.getByText(/Payment saved — receipt R-312/)).toBeVisible();
   await snap(page, 'invoice-184', true);
   await savePdf(page, 'invoice', invoice184, 'invoice-184');
+  // The payment receipt is only in the invoice's buttons; the 80 mm option is off by default.
+  await expect(page.getByRole('button', { name: 'Payment receipt' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '80 mm receipt' })).toHaveCount(0);
+  await expect(page.getByTestId('invoice-payment-due')).toContainText('payment due 20');
   await savePdf(page, 'thermal', invoice184, 'thermal-184');
 });
 
@@ -180,8 +189,11 @@ test('05-5. cash sale of 361.19 → cash due 361.20, tendered 380 → change 18.
   await expect(page.getByRole('group', { name: 'How much' })).toContainText('cash due $361.20');
   await page.getByLabel('Cash tendered').fill('380');
   await expect(page.getByTestId('pay-change')).toHaveText('Change $18.80');
-  await expectPdfTab(page, () =>
-    page.getByRole('button', { name: 'Confirm & print receipt' }).click(),
+  // Client 2026-12-12: "Confirm & print" prints the INVOICE, not the payment receipt.
+  await expectPdfTab(
+    page,
+    () => page.getByRole('button', { name: 'Confirm & print invoice' }).click(),
+    'invoice',
   );
   await expect(page.getByTestId('invoice-balance')).toHaveText('$0.00');
   await expect(page.getByText(/change to give: \$18\.80/)).toBeVisible();

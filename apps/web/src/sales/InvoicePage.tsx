@@ -76,7 +76,8 @@ export function InvoicePage({ me }: { me: Me }) {
   const invoice = useInvoice(id);
   const [params] = useSearchParams();
   const [dialog, setDialog] = useState<'schedule' | 'cancel' | 'email' | null>(null);
-  const timeZone = usePublicSettings().data?.timeZone;
+  const publicSettings = usePublicSettings().data;
+  const timeZone = publicSettings?.timeZone;
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const i = invoice.data;
@@ -120,6 +121,9 @@ export function InvoicePage({ me }: { me: Me }) {
             {i.customer.name} · {formatLogTime(new Date(i.issuedAt), timeZone)} · served by{' '}
             {i.servedBy}
             {i.quotation ? ` · from ${i.quotation.label}` : ''}
+            {i.paymentDueDate ? (
+              <span data-testid="invoice-payment-due"> · payment due {i.paymentDueDate}</span>
+            ) : null}
           </p>
         </div>
         <span
@@ -399,12 +403,14 @@ export function InvoicePage({ me }: { me: Me }) {
                   className="btn"
                   onClick={() => openPdf('receipt', lastReceipt.id)}
                 >
-                  Last receipt
+                  Payment receipt
                 </button>
               )}
-              <button type="button" className="btn" onClick={() => openPdf('thermal', i.id)}>
-                80 mm receipt
-              </button>
+              {publicSettings?.thermalReceiptEnabled && (
+                <button type="button" className="btn" onClick={() => openPdf('thermal', i.id)}>
+                  80 mm receipt
+                </button>
+              )}
               <button type="button" className="btn" onClick={() => setDialog('email')}>
                 Email invoice
               </button>

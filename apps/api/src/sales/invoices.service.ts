@@ -332,6 +332,7 @@ export class InvoicesService {
       id: i.id,
       number: i.number,
       issuedAt: i.issuedAt.toISOString(),
+      paymentDueDate: i.paymentDueDate.toISOString().slice(0, 10),
       status: i.status,
       servedBy: i.createdBy.fullName,
       workstation: i.workstation?.name ?? null,

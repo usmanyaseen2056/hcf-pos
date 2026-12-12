@@ -173,6 +173,8 @@ export interface InvoiceDetail {
   id: string;
   number: number;
   issuedAt: string;
+  /** "2027-01-07" — printed as "Payment Due" (client 2026-12-12). */
+  paymentDueDate?: string;
   status: 'ISSUED' | 'PARTIALLY_FULFILLED' | 'COMPLETED' | 'CANCELLED';
   servedBy: string;
   workstation: string | null;

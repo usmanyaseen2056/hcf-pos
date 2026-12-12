@@ -118,6 +118,7 @@ export async function seedDemoSales(prisma: PrismaClient, env: NodeJS.ProcessEnv
         data: {
           number: inv.number,
           issuedAt,
+          paymentDueDate: new Date(issuedAt.getTime() + 30 * DAY),
           customerId: customer.id,
           status: 'COMPLETED',
           createdById: cashier.id,

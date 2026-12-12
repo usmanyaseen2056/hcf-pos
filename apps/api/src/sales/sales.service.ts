@@ -43,6 +43,8 @@ export const ConfirmSchema = CartSchema.extend({
   approvalToken: z.string().max(100).nullish(),
   notes: note,
   estimateId: z.uuid().nullish(),
+  /** "Payment Due" printed on the invoice; default invoice date + Settings days (client 2026-12-12). */
+  paymentDueDate: z.iso.date().nullish(),
   /** Optional: schedule the delivery of the "delivery" lines right away. */
   delivery: ScheduleSchema.omit({ items: true, type: true }).nullish(),
 });
@@ -200,11 +202,18 @@ export class SalesService {
       }
     }
 
+    const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
+    const paymentDue = input.paymentDueDate ?? addDays(today, settings.paymentDueDays);
+    if (paymentDue < today)
+      throw refuse('BAD_DATE', 'The payment due date cannot be before the invoice date.');
+
     const num = await nextNumber(tx, 'INVOICE');
     const t = priced.totals;
     const invoice = await tx.invoice.create({
       data: {
         number: num.number,
+        paymentDueDate: new Date(`${paymentDue}T00:00:00Z`),
         customerId: customer.id,
         createdById: by.userId,
         workstationId: by.workstationId,
@@ -692,6 +701,7 @@ export class SalesService {
       fulfilment: ('DELIVERY' | 'PICKUP')[];
       delivery?: ConfirmInput['delivery'];
       notes?: string | null;
+      paymentDueDate?: string | null;
     },
     by: AuthContext,
   ) {
@@ -705,6 +715,7 @@ export class SalesService {
       approvalToken: null,
       notes: input.notes ?? null,
       estimateId: null,
+      paymentDueDate: input.paymentDueDate ?? null,
       delivery: input.delivery ?? null,
     };
     const priced = await priceCart(this.prisma, cart, by, this.clock.now(), {
