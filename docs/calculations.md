@@ -39,8 +39,8 @@ up exactly to the bill discount. The same applies to §6 (rest to the next most 
 ```
 itemsTotal     = Σ lineGross of product lines
 discountTotal  = Σ discountAmount
-subtotal       = itemsTotal − discountTotal + deliveryCharge   (taxable base; exempt lines excluded)
-taxTotal       = round2(subtotal × ratePct / 100)              -- once per invoice
+subtotal       = itemsTotal − discountTotal + deliveryCharge
+taxTotal       = round2(taxable subtotal × ratePct / 100)      -- once per invoice; services without GST excluded (§20)
 total          = subtotal + taxTotal
 ```
 
@@ -52,8 +52,8 @@ total          = subtotal + taxTotal
 | 3.4 | rate changes to 6% from 2027-01-01; invoice dated 2026-12-31 | uses 5% |
 | 3.5 *(added 2026-12-05)* | 3 × "Test Bistro Set — Chair" sold alone at 129.00 (a set piece with "Can be sold alone") | items 387.00; GST 19.35; total 406.35 |
 
-*Phase 01:* tax-exempt lines are not supported yet (SRS open item #7): every line is taxable, and an
-exempt line is refused with a clear error until the accountant decides how exempt sales are handled.
+*Phase 01:* tax-exempt products are not supported yet (SRS open item #7): every product is taxable, and an
+exempt product is refused with a clear error until the accountant decides how exempt sales are handled.
 
 ## 4. Cash rounding (Canada, no pennies)
 
@@ -421,3 +421,39 @@ store credit** (an exchange: only to the new invoice) — never cash, card, e-Tr
 | 19.10 | balance 2,256.45: Finance 2,000.00 + Card 300.00 | refused: more than what is owed (PAYMENT_EXCEEDS_OWED) |
 | 19.11 | two Cash rows; Card 210.00 + Cash 5.00 on 210.00 | refused (one cash row; nothing left for the cash) |
 | 19.12 | return on an invoice paid partly by Finance | refused; with the Owner's PIN: store credit only (card / cash refund refused) |
+
+## 20. Service lines *(added 2026-12-13, client)*
+
+Services (Settings → Services: name, default price, taxable yes/no, active) are lines without stock and
+without cost, so their profit is their price. They have no discount of their own, and a bill discount
+(§2) is not spread on them. Only **Price adjustment** may be negative; that needs APPROVE_DISCOUNT.
+
+```
+service amount   = round2(quantity × price)                         (may be negative)
+itemsTotal       = Σ lineGross of product lines + Σ service amounts
+subtotal         = itemsTotal − discountTotal + deliveryCharge
+taxable subtotal = subtotal − Σ services without GST                (never below 0)
+taxTotal         = round2(taxable subtotal × ratePct / 100)         -- once per invoice
+refused when       itemsTotal − discountTotal < 0                   (the total cannot go below $0)
+```
+
+**Returns**: a service line cannot be returned; its amount and GST stay on the invoice (like a delivery
+charge that is not refunded, §7). Cancelling the whole order credits everything.
+
+**Price taken off and refunds**: a negative adjustment is shared over the product lines like a bill
+discount (§2, at most their total), only in `allocatedAmount` (§6). So a returned piece refunds what was
+really paid for it. The printed lines and the totals do not change. The minimum-profit check (§9) uses
+the price after this share.
+
+| # | Case (GST 5%) | Expected |
+|---|---|---|
+| 20.1 | Assembly 75.00 alone | GST **3.75**, total **78.75** |
+| 20.2 | Milano Sofa 1,299.00 + Assembly 75.00 | subtotal 1,374.00; GST **68.70**; total **1,442.70** |
+| 20.3 | as 20.2, Assembly without GST | taxable 1,299.00; GST **64.95**; total **1,438.95** |
+| 20.4 | Milano 1,299.00, Price adjustment −200.00 | subtotal 1,099.00; GST 54.95; total **1,153.95**; allocatedAmount 1,099.00 |
+| 20.5 | 20.4, the sofa is returned | amount 1,099.00, GST 54.95, total **1,153.95** (what was paid, not 1,353.95) |
+| 20.6 | 20.2, the sofa is returned | amount 1,299.00, GST 68.70 − 3.75 = 64.95, total **1,363.95**; Assembly 75.00 + 3.75 = **78.75** stays |
+| 20.7 | Milano 1,299.00 + Oslo 314.10, adjustment −200.00 | shares **161.06** and **38.94**; allocated 1,137.94 and 275.16 |
+| 20.8 | product 50.00 + Assembly 60.00, adjustment −100.00 | total before GST 10.00; the product takes 50.00 (allocated 0.00), 10.00 stays for the services |
+| 20.9 | product 50.00, adjustment −50.01 (also with a delivery charge) | refused (TOTAL_BELOW_ZERO) |
+| 20.10 | 20.2 cancelled before delivery | credit note = invoice: 1,374.00 + 68.70 = **1,442.70** |

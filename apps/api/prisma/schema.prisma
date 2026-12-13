@@ -92,6 +92,7 @@ enum LineType {
   ITEM
   SET
   DELIVERY_CHARGE
+  SERVICE // no stock, no cost (client 2026-12-13)
 }
 
 enum DiscountType {
@@ -1018,6 +1019,10 @@ model QuotationLine {
   discountValue     Decimal?      @db.Decimal(12, 2)
   discountAmount    Decimal       @default(0) @db.Decimal(12, 2)
   lineTotal         Decimal       @db.Decimal(12, 2)
+  serviceId         String?       @db.Uuid // SERVICE
+  isTaxable         Boolean       @default(true) // SERVICE: snapshot, GST or not
+  note              String? // SERVICE: "Sofa price difference"
+  service           Service?      @relation(fields: [serviceId], references: [id])
   quotation         Quotation     @relation(fields: [quotationId], references: [id])
   sku               Sku?          @relation("QuotationLine_skuId", fields: [skuId], references: [id])
   variant           Variant?      @relation("QuotationLine_variantId", fields: [variantId], references: [id])
@@ -1087,6 +1092,10 @@ model InvoiceLine {
   lineTotal      Decimal                @db.Decimal(12, 2) // quantity × unitPrice − discountAmount
   fulfilment     FulfilmentType?
   approvedById   String?                @db.Uuid // PIN approval (discount above limit / below floor)
+  serviceId      String?                @db.Uuid // SERVICE
+  isTaxable      Boolean                @default(true) // SERVICE: snapshot, GST or not
+  note           String? // SERVICE: "Sofa price difference"
+  service        Service?               @relation(fields: [serviceId], references: [id])
   invoice        Invoice                @relation(fields: [invoiceId], references: [id])
   components     InvoiceLineComponent[]
   variant        Variant?               @relation("InvoiceLine_variantId", fields: [variantId], references: [id])
@@ -1287,6 +1296,20 @@ model StoreCreditTransaction {
 }
 
 // ───────────────────────────── DELIVERIES ─────────────────────────────
+
+/// Services sold without stock: Assembly, Price adjustment … (client 2026-12-13). Never deleted.
+model Service {
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String          @unique
+  defaultPrice   Decimal         @db.Decimal(12, 2)
+  isTaxable      Boolean         @default(true)
+  /// Only the seeded "Price adjustment": its price may be negative (needs APPROVE_DISCOUNT).
+  allowNegative  Boolean         @default(false)
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  invoiceLines   InvoiceLine[]
+  quotationLines QuotationLine[]
+}
 
 /// Finance companies (client 2026-12-11), Settings → Finance companies. Deactivated, never deleted.
 model FinanceCompany {

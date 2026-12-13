@@ -14,6 +14,7 @@ import { PaymentsService } from './payments.service.js';
 import { ReturnsService } from './returns.service.js';
 import { SalesController } from './sales.controller.js';
 import { SalesService } from './sales.service.js';
+import { ServicesService } from './services.service.js';
 
 /** Phases 05–06: customers, the sale screen, payments, invoices, documents, deliveries, email. */
 @Module({
@@ -31,6 +32,7 @@ import { SalesService } from './sales.service.js';
     JobsService,
     ReturnsService,
     FinanceService,
+    ServicesService,
   ],
   exports: [EmailService, PdfService, DocumentsService, FinanceService],
 })

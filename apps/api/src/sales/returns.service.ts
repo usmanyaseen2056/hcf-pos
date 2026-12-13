@@ -40,6 +40,7 @@ import { customerName, invoiceOwing, methodLabel } from './customers.service.js'
 import { PaymentsService } from './payments.service.js';
 import { priceCart } from './pricing.js';
 import { ConfirmSchema, SalesService, type ConfirmInput } from './sales.service.js';
+import { invoiceServices } from './services.service.js';
 
 export const RETURN_REASONS = ['Changed mind', 'Wrong size / color', 'Defect', 'Other'] as const;
 
@@ -184,6 +185,10 @@ export class ReturnsService {
       deliveryAlreadyRefunded: this.deliveryRefunded(i),
       returnWindowDays: settings.returnWindowDays,
       pieces,
+      /** Service lines: shown, but they cannot be returned (client 2026-12-13). */
+      services: i.lines
+        .filter((l) => l.lineType === 'SERVICE')
+        .map((l) => ({ description: l.description, amount: l.lineTotal.toFixed(2) })),
       refundMethods: ReturnsService.isFinanceSale(i) ? [] : this.refundableByMethod(i),
       /** Paid (partly) by Finance: no returns; only the Owner may allow one, as store credit. */
       financeSale: ReturnsService.isFinanceSale(i),
@@ -249,11 +254,14 @@ export class ReturnsService {
       }
     }
     const deliveryAlreadyRefunded = this.deliveryRefunded(i);
+    const services = invoiceServices(i);
     const note = creditNote({
       invoice: {
         taxRatePct: i.taxRatePct.toString(),
         taxTotal: i.taxTotal.toFixed(2),
         deliveryCharge: i.deliveryCharge.toFixed(2),
+        // Services stay on the invoice with their GST (§20): they cannot be returned.
+        ...(services ? { services } : {}),
       },
       components: components.map((c) => ({
         allocatedAmount: c.allocatedAmount.toFixed(2),

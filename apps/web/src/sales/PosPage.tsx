@@ -30,6 +30,7 @@ import { CustomerDialog } from './CustomerDialog';
 import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
 import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 import { SetDialog, setChoice, type Taken } from './SetDialog';
+import { ServiceDialog, type ServiceLine } from './ServiceDialog';
 import { amountText, moneyProblem } from '../numbers';
 import { addDaysTo, shopToday } from '../time';
 import { PaymentDueField } from './PaymentDueField';
@@ -72,6 +73,7 @@ const discountText = (d: Discount) =>
 const REASON: Record<string, string> = {
   BELOW_PROFIT_FLOOR: 'below the minimum profit',
   OVER_DISCOUNT_LIMIT: 'more discount than your limit',
+  PRICE_TAKEN_OFF: 'money taken off the price',
 };
 
 /**
@@ -128,6 +130,8 @@ export function PosPage({ me }: { me: Me }) {
   const [setTile, setSetTile] = useState<Extract<CatalogTile, { kind: 'SET' }> | null>(null);
   const [photoOf, setPhotoOf] = useState<CatalogTile | null>(null);
   const [discountFor, setDiscountFor] = useState<number | 'bill' | null>(null);
+  /** "+ Add service": adding ('new') or changing the service on that cart line. */
+  const [serviceFor, setServiceFor] = useState<number | 'new' | null>(null);
   const [choosingCustomer, setChoosingCustomer] = useState(false);
   const [approval, setApproval] = useState<{ priceKey: string; token: string; by: string } | null>(
     null,
@@ -371,14 +375,25 @@ export function PosPage({ me }: { me: Me }) {
         <p className="muted" style={{ margin: 0 }}>
           Tap a product to add it. Prices are before GST.
         </p>
-        <input
-          className="input"
-          type="search"
-          aria-label="Search product by name, SKU or color"
-          placeholder="Search product by name, SKU or color"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <input
+            className="input"
+            type="search"
+            aria-label="Search product by name, SKU or color"
+            placeholder="Search product by name, SKU or color"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            style={{ whiteSpace: 'nowrap' }}
+            data-testid="pos-add-service"
+            onClick={() => setServiceFor('new')}
+          >
+            + Add service
+          </button>
+        </div>
         <div className="row filters" role="group" aria-label="Category">
           {categories.map((c) => (
             <button
@@ -556,6 +571,7 @@ export function PosPage({ me }: { me: Me }) {
                     : setLine(i, { quantity: q })
                 }
                 onDiscount={() => setDiscountFor(i)}
+                onService={() => setServiceFor(i)}
                 onRemove={() => update({ lines: cart.lines.filter((_, k) => k !== i) })}
               />
             );
@@ -785,6 +801,31 @@ export function PosPage({ me }: { me: Me }) {
           }}
         />
       )}
+      {serviceFor !== null && (
+        <ServiceDialog
+          line={
+            serviceFor === 'new' ? undefined : (cart.lines[serviceFor] as ServiceLine | undefined)
+          }
+          onClose={() => setServiceFor(null)}
+          onSave={(chosen) => {
+            if (serviceFor === 'new')
+              update({
+                lines: [
+                  ...cart.lines,
+                  {
+                    kind: 'SERVICE',
+                    ...chosen,
+                    quantity: 1,
+                    discount: null,
+                    fulfilment: saleFulfilment,
+                  },
+                ],
+              });
+            else setLine(serviceFor, chosen);
+            setServiceFor(null);
+          }}
+        />
+      )}
       {discountFor !== null && (
         <DiscountDialog
           title={
@@ -795,6 +836,7 @@ export function PosPage({ me }: { me: Me }) {
           base={
             discountFor === 'bill'
               ? (p?.lines
+                  .filter((l) => l.kind !== 'SERVICE')
                   .reduce(
                     (t, l) => t.plus(l.lineGross).minus(l.discountAmount).plus(l.billShare),
                     money('0'),
@@ -888,6 +930,7 @@ function CartRow({
   approvedBy,
   onQty,
   onDiscount,
+  onService,
   onRemove,
 }: {
   line: CartLine;
@@ -901,6 +944,8 @@ function CartRow({
   approvedBy: string | null;
   onQty: (q: number) => void;
   onDiscount: () => void;
+  /** Change a service's price or note. */
+  onService: () => void;
   onRemove: () => void;
 }) {
   const label = priced?.description ?? '…';
@@ -937,7 +982,8 @@ function CartRow({
           </button>
         </span>
         <span className="muted small">
-          × {priced ? formatMoney(priced.unitPrice) : ''} · Discount {discountText(line.discount)}
+          × {priced ? formatMoney(priced.unitPrice) : ''}
+          {line.kind === 'SERVICE' ? '' : ` · Discount ${discountText(line.discount)}`}
           {priced && money(priced.billShare).greaterThan(0)
             ? ` (+${formatMoney(priced.billShare)} bill)`
             : ''}
@@ -952,9 +998,15 @@ function CartRow({
         />
       )}
       <div className="row small">
-        <button type="button" className="link-button" onClick={onDiscount}>
-          Edit discount
-        </button>
+        {line.kind === 'SERVICE' ? (
+          <button type="button" className="link-button" onClick={onService}>
+            Edit price or note
+          </button>
+        ) : (
+          <button type="button" className="link-button" onClick={onDiscount}>
+            Edit discount
+          </button>
+        )}
         <button type="button" className="link-button" onClick={onRemove}>
           Remove
         </button>
@@ -978,8 +1030,10 @@ function CartRow({
       {showProfit && priced?.owner && (
         <div className="owner-box">
           Cost {formatMoney(priced.owner.cost)} · Profit {formatMoney(priced.owner.profit)}
-          {priced.owner.marginPct ? ` (${priced.owner.marginPct}%)` : ''} · Lowest allowed price{' '}
-          {formatMoney(priced.owner.lowestAllowedPrice)}
+          {priced.owner.marginPct ? ` (${priced.owner.marginPct}%)` : ''}
+          {line.kind === 'SERVICE'
+            ? ''
+            : ` · Lowest allowed price ${formatMoney(priced.owner.lowestAllowedPrice)}`}
         </div>
       )}
     </div>
@@ -1077,7 +1131,12 @@ function Totals({ p, lines, showProfit }: { p: PricedCart; lines: number; showPr
         <span data-testid="sale-subtotal">{formatMoney(t.subtotal)}</span>
       </div>
       <div className="sum-row">
-        <span>GST {money(t.taxRatePct).toString()}% (on subtotal)</span>
+        <span>
+          GST {money(t.taxRatePct).toString()}%{' '}
+          {money(t.taxableBase).equals(t.subtotal)
+            ? '(on subtotal)'
+            : `(on ${formatMoney(t.taxableBase)})`}
+        </span>
         <span data-testid="sale-gst">{formatMoney(t.taxTotal)}</span>
       </div>
       <div className="sum-row sum-row--total">
@@ -1229,7 +1288,9 @@ function ApprovalDialog({
     <Dialog title="Discount needs approval" onClose={onClose}>
       {lines.map((l) => (
         <p key={l.index} style={{ margin: 0 }}>
-          <strong>{l.description}</strong> · {l.detail}: {formatMoney(l.lineGross)} →{' '}
+          <strong>{l.description}</strong>
+          {l.detail ? ` · ${l.detail}` : ''}:{' '}
+          {l.kind === 'SERVICE' ? '' : `${formatMoney(l.lineGross)} → `}
           {formatMoney(l.lineTotal)} ({l.check.reasons.map((r) => REASON[r]).join(', ')})
         </p>
       ))}

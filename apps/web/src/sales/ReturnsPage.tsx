@@ -36,6 +36,8 @@ interface Returnable {
     lastReturnDay: string | null;
     windowPassed: boolean;
   }[];
+  /** Services on the invoice (Assembly …): they cannot be returned. */
+  services?: { description: string; amount: string }[];
   refundMethods: { method: Exclude<Method, 'STORE_CREDIT'>; label: string; available: string }[];
   /** Any Finance payment: no returns; the Owner (PIN) may allow store credit only. */
   financeSale?: boolean;
@@ -437,6 +439,12 @@ function ReturnForm({
           <p className="alert alert--danger" data-testid="finance-no-returns">
             Finance sale — no returns. Only the Owner (with PIN) can allow a return, and the money
             goes to store credit only.
+          </p>
+        )}
+        {!!r.services?.length && (
+          <p className="alert alert--warn" data-testid="services-not-returnable">
+            Services cannot be returned and are not refunded:{' '}
+            {r.services.map((s) => `${s.description} (${formatMoney(s.amount)})`).join(', ')}.
           </p>
         )}
         {anyNotDelivered && (

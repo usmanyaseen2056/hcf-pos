@@ -5,6 +5,7 @@ import { AppError } from '../../common/app-error.js';
 import { DEFAULT_TIME_ZONE, localParts, shopDate } from '../../common/shop-time.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SettingsService } from '../../settings/settings.service.js';
+import { serviceDetail } from '../sales.service.js';
 import { quoteLabel, quoteName } from '../doc-labels.js';
 import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
 import { PdfService } from './pdf.service.js';
@@ -364,7 +365,10 @@ export class DocumentsService {
               address: address ? addressText(address) : null,
             },
             lines: q.lines.map((l) => {
-              const [name, sub] = l.description.split(' — ');
+              const [name, sub] =
+                l.lineType === 'SERVICE'
+                  ? [l.description, serviceDetail(l)]
+                  : l.description.split(' — ');
               return {
                 description: name ?? l.description,
                 sub: sub ?? '',
@@ -616,6 +620,16 @@ export class DocumentsService {
   private invoiceLine(
     l: Awaited<ReturnType<DocumentsService['invoice']>>['lines'][number],
   ): InvoiceLineDoc {
+    if (l.lineType === 'SERVICE')
+      return {
+        category: 'Service',
+        name: [l.description, serviceDetail(l)].filter(Boolean).join(' — '),
+        pieces: [],
+        quantity: l.quantity,
+        unitPrice: l.unitPrice.toFixed(2),
+        discount: null,
+        amount: l.lineTotal.toFixed(2),
+      };
     const first = l.components[0];
     const colour = first?.sku.variant.name ?? '';
     const code = l.lineType === 'SET' ? null : (first?.sku.code ?? null);

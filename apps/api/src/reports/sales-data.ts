@@ -11,6 +11,7 @@ import { money, round2, sum, type MoneyInput } from '@hcf/core';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { PaymentMethod } from '../generated/prisma/enums.js';
 import type { Tx } from '../db/transaction.js';
+import { SERVICE_PREFIX } from '../sales/services.service.js';
 import { dayOf, utcRange, type Period } from './period.js';
 
 type Decimal = ReturnType<typeof money>;
@@ -180,7 +181,11 @@ export async function loadSales(
         quantity: l.quantity,
         amount: l.amount.toFixed(2),
         unitCost: l.component ? l.component.unitCost.toFixed(4) : '0',
-        category: l.component ? l.component.sku.product.category.name : null,
+        category: l.component
+          ? l.component.sku.product.category.name
+          : l.description.startsWith(SERVICE_PREFIX)
+            ? 'Services'
+            : null,
       })),
     })),
     payments: payments.map((p) => ({

@@ -18,7 +18,7 @@ the API is bypassed (run SQL directly in the test).
 | ReturnRecord | `"appliedToBalance" >= 0 AND refunded >= 0` |
 | Refund | `"cashRounding" = 0 OR method = 'CASH'`; `abs("cashRounding") <= 0.02` |
 | Sku | `price >= 0 AND "avgCost" >= 0 AND "lowStockLevel" >= 0 AND "restockLevel" >= 0` |
-| InvoiceLine | `quantity > 0`, `"discountAmount" >= 0`, `"lineTotal" >= 0`, `"lineTotal" = round(quantity * "unitPrice", 2) - "discountAmount"` |
+| InvoiceLine | `quantity > 0`, `"discountAmount" >= 0`, `"lineTotal" >= 0` (except a SERVICE line: price taken off, 2026-12-13), `serviceId` set only and always on a SERVICE line, `"lineTotal" = round(quantity * "unitPrice", 2) - "discountAmount"` |
 | InvoiceLineComponent | `quantity > 0`, `"deliveredQty" BETWEEN 0 AND quantity`, `"returnedQty" BETWEEN 0 AND quantity` (a delivered piece can later be returned, so the two are not added together) |
 | Invoice | `subtotal = "itemsTotal" - "discountTotal" + "deliveryCharge"`, `total = subtotal + "taxTotal"`, `"amountPaid" >= 0`, `"amountCredited" >= 0`, `"amountPaid" + "amountCredited" <= total` (overpayment goes to store credit, never onto the invoice) |
 | CreditNote | `total = subtotal + "taxTotal"`, `total > 0` |
@@ -49,6 +49,7 @@ the API is bypassed (run SQL directly in the test).
 4c. **Supplier bills are entered once** *(Phase 08)* — `BEFORE UPDATE` on `SupplierBill`: only `status`, `amountPaid`, `amountCredited`, `dueDate` may change (void and enter again). `GoodsReceipt` and `GoodsReceiptLine` never change (append-only).
 4d. **No deletes** *(Phase 08)* — also `SupplierPaymentAllocation`, `SupplierReturn`, `SupplierReturnLine`, `SupplierCreditAllocation`.
 4e. **Supplier files are never deleted** *(client request 2026-12-08)* — `SupplierFile`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception. A file is deactivated (`isActive`, `deactivatedAt`, `deactivatedById`) and can be shown again; the file itself stays in `DATA_DIR` (in backups).
+4g. **Services are never deleted** *(2026-12-13)* — `Service`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception (set inactive instead); `"defaultPrice" >= 0`.
 4f. **Finance companies are never deleted** *(2026-12-11)* — `FinanceCompany`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception (set inactive instead).
 5. **Store credit never negative** — after insert on `StoreCreditTransaction`: Σ amount for the customer ≥ 0.
 6. **Set availability is never stored** — no trigger needed; document only.

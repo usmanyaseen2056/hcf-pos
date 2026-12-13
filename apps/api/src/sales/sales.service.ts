@@ -227,6 +227,8 @@ export class SalesService {
         total: t.total,
         notes: input.notes ?? null,
         quotationId: from.quotationId ?? null,
+        // Only services: nothing to deliver or pick up.
+        ...(skuIds.length ? {} : { status: 'COMPLETED' as const }),
       },
     });
     const componentIds: { lineNo: number; componentId: string; skuId: string; quantity: number }[] =
@@ -246,7 +248,10 @@ export class SalesService {
           discountValue: l.discount ? money(l.discount.value).toFixed(2) : null,
           discountAmount: l.discountAmount,
           lineTotal: l.lineTotal,
-          fulfilment: l.fulfilment,
+          fulfilment: l.service ? null : l.fulfilment,
+          serviceId: l.service?.id ?? null,
+          isTaxable: l.service?.taxable ?? true,
+          note: l.service?.note ?? null,
           approvedById: l.check.result === 'needsPin' ? approvedBy : null,
         },
       });
@@ -286,7 +291,7 @@ export class SalesService {
     // Delivery lines can be scheduled right away (Phase 06 flow). A company chosen without a date
     // still makes the delivery ("no date yet"; the date is set later) — owner request A, 2026-12-08.
     let deliveryId: string | null = null;
-    const deliveryLines = priced.lines.filter((l) => l.fulfilment === 'DELIVERY');
+    const deliveryLines = priced.lines.filter((l) => !l.service && l.fulfilment === 'DELIVERY');
     if ((input.delivery?.date || input.delivery?.deliveryPersonId) && deliveryLines.length) {
       const items = componentIds.filter((c) => deliveryLines.some((l) => l.index + 1 === c.lineNo));
       const d = await this.deliveries.scheduleInTx(
@@ -315,9 +320,9 @@ export class SalesService {
           total: t.total,
           lines: priced.lines.map(
             (l) =>
-              `${l.quantity} × ${l.description} (${l.detail})${
-                money(l.discountAmount).greaterThan(0) ? ` −${l.discountAmount}` : ''
-              }`,
+              `${l.quantity} × ${l.description}${l.detail ? ` (${l.detail})` : ''}${
+                l.service ? ` ${l.lineTotal}` : ''
+              }${money(l.discountAmount).greaterThan(0) ? ` −${l.discountAmount}` : ''}`,
           ),
           ...(approvedBy ? { discountApprovedBy: approvedBy } : {}),
           ...(from.quotationId ? { fromQuotation: true } : {}),
@@ -457,7 +462,7 @@ export class SalesService {
         email: q.customer.email,
       },
       lines: q.lines.map((l) => ({
-        description: l.description,
+        description: [l.description, serviceDetail(l)].filter(Boolean).join(' — '),
         quantity: l.quantity,
         unitPrice: l.unitPrice.toFixed(2),
         discountAmount: l.discountAmount.toFixed(2),
@@ -600,7 +605,7 @@ export class SalesService {
     for (const pricedLine of priced.lines) {
       if (pricedLine.kind !== 'SET') continue;
       const variant = await tx.variant.findUnique({
-        where: { id: pricedLine.variantId },
+        where: { id: pricedLine.variantId! },
         include: {
           product: {
             include: {
@@ -624,7 +629,7 @@ export class SalesService {
             ]
           : [];
       });
-      setSnapshots.set(pricedLine.variantId, snapshot);
+      setSnapshots.set(pricedLine.variantId!, snapshot);
     }
     return priced.lines.map((l) => {
       const line = input.lines[l.index]!;
@@ -632,7 +637,10 @@ export class SalesService {
       return {
         lineNo: l.index + 1,
         lineType: l.kind,
-        description: `${l.description} — ${l.detail}`,
+        description: l.service ? l.description : `${l.description} — ${l.detail}`,
+        serviceId: l.service?.id ?? null,
+        isTaxable: l.service?.taxable ?? true,
+        note: l.service?.note ?? null,
         skuId: line.kind === 'ITEM' ? line.skuId : null,
         variantId: line.kind === 'SET' ? line.variantId : null,
         removedItemIds: line.kind === 'SET' ? line.removedSetItemIds : [],
@@ -835,6 +843,7 @@ export class SalesService {
         const discount = l.discountType
           ? { type: l.discountType, value: l.discountValue!.toFixed(2) }
           : null;
+        if (l.lineType === 'SERVICE') return serviceCartLine(l, 'PICKUP');
         return l.lineType === 'SET'
           ? {
               kind: 'SET' as const,
@@ -987,6 +996,15 @@ export class SalesService {
     const fixed: FixedPrice[] = [];
     let billShares = round2('0');
     const lines: Cart['lines'] = q.lines.map((l, i) => {
+      const fulfilment = fulfilments[i] ?? 'PICKUP';
+      if (l.lineType === 'SERVICE') {
+        fixed.push({
+          unitPrice: l.unitPrice.toFixed(2),
+          discount: null,
+          service: { name: l.description, taxable: l.isTaxable },
+        });
+        return serviceCartLine(l, fulfilment);
+      }
       const discount = l.discountType
         ? { type: l.discountType, value: l.discountValue!.toFixed(2) }
         : null;
@@ -1001,7 +1019,6 @@ export class SalesService {
           ? (l.setSnapshot as unknown as SetSnapshotItem[])
           : null;
       fixed.push({ unitPrice: l.unitPrice.toFixed(2), discount, setSnapshot });
-      const fulfilment = fulfilments[i] ?? 'PICKUP';
       return l.lineType === 'SET'
         ? {
             kind: 'SET' as const,
@@ -1172,6 +1189,33 @@ function savedCart(input: z.output<typeof QuotationSchema>): Prisma.InputJsonVal
 function cartFulfilment(cart: Prisma.JsonValue | null): ('DELIVERY' | 'PICKUP')[] {
   const lines = (cart as { lines?: { fulfilment?: string }[] } | null)?.lines ?? [];
   return lines.map((l) => (l.fulfilment === 'DELIVERY' ? 'DELIVERY' : 'PICKUP'));
+}
+
+/** "Sofa price difference · No GST" under a service's name ('' for other lines). */
+export const serviceDetail = (l: { lineType: string; note: string | null; isTaxable: boolean }) =>
+  l.lineType === 'SERVICE'
+    ? [l.note, l.isTaxable ? null : 'No GST'].filter(Boolean).join(' · ')
+    : '';
+
+/** An estimate's service line as a cart line. */
+function serviceCartLine(
+  l: {
+    serviceId: string | null;
+    unitPrice: { toFixed(n: number): string };
+    note: string | null;
+    quantity: number;
+  },
+  fulfilment: 'DELIVERY' | 'PICKUP',
+) {
+  return {
+    kind: 'SERVICE' as const,
+    serviceId: l.serviceId!,
+    price: l.unitPrice.toFixed(2),
+    note: l.note,
+    quantity: l.quantity,
+    discount: null,
+    fulfilment,
+  };
 }
 
 /** QuotationLine.setItemQuantities as the cart's shape. */

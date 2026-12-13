@@ -34,6 +34,7 @@ import { DocumentsService, type DocumentKind } from './documents/documents.servi
 import { EmailSchema, EmailService } from './email.service.js';
 import { CancelSchema, InvoicesService, type ListFilter } from './invoices.service.js';
 import { PaymentSchema, PaymentsService, SplitSchema } from './payments.service.js';
+import { ServiceSchema, ServicesService } from './services.service.js';
 import { FinanceCompanySchema, FinanceReceivedSchema, FinanceService } from './finance.service.js';
 import { ExchangeSchema, PreviewSchema, ReturnSchema, ReturnsService } from './returns.service.js';
 import { CartSchema } from './pricing.js';
@@ -61,6 +62,7 @@ class SplitDto extends zodDto(
 ) {}
 class CancelDto extends zodDto(CancelSchema) {}
 class FinanceCompanyDto extends zodDto(FinanceCompanySchema) {}
+class ServiceDto extends zodDto(ServiceSchema) {}
 class FinanceReceivedDto extends zodDto(FinanceReceivedSchema) {}
 class ScheduleDto extends zodDto(ScheduleSchema) {}
 class UpdateDeliveryDto extends zodDto(UpdateDeliverySchema) {}
@@ -132,6 +134,7 @@ export class SalesController {
     private readonly email: EmailService,
     private readonly returns: ReturnsService,
     private readonly finance: FinanceService,
+    private readonly services: ServicesService,
     private readonly prisma: PrismaService,
     private readonly config: AppConfigService,
     private readonly clock: Clock,
@@ -354,6 +357,37 @@ export class SalesController {
   ) {
     const { takeNow, ...split } = body;
     return this.deliveries.payAndTakeNow(id, split, takeNow, auth);
+  }
+
+  // ── Services (client 2026-12-13) ──────────────────────────────────────────
+  /** Active services for "+ Add service" on the sale screen. */
+  @RequirePermission('SALE_CREATE')
+  @Get('sales/services')
+  activeServices() {
+    return this.services.list(true);
+  }
+
+  /** Settings → Services: all of them, active first. */
+  @RequirePermission('SETTINGS_MANAGE')
+  @Get('settings/services')
+  allServices() {
+    return this.services.list(false);
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Post('settings/services')
+  addService(@Body() body: ServiceDto, @Auth() auth: AuthContext) {
+    return this.services.save(null, body, auth);
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Put('settings/services/:id')
+  saveService(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ServiceDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.services.save(id, body, auth);
   }
 
   // ── Finance (client 2026-12-11) ───────────────────────────────────────────

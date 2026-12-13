@@ -17,6 +17,16 @@ export type CartLine =
       quantity: number;
       discount: Discount;
       fulfilment: Fulfilment;
+    }
+  /** A service: no stock, no discount; the price may be negative for "Price adjustment". */
+  | {
+      kind: 'SERVICE';
+      serviceId: string;
+      price: string;
+      note: string | null;
+      quantity: number;
+      discount: null;
+      fulfilment: Fulfilment;
     };
 
 export interface Cart {
@@ -28,7 +38,7 @@ export interface Cart {
 
 export interface PricedLine {
   index: number;
-  kind: 'ITEM' | 'SET';
+  kind: 'ITEM' | 'SET' | 'SERVICE';
   description: string;
   detail: string;
   quantity: number;
@@ -52,7 +62,7 @@ export interface PricedLine {
   enoughStock: boolean;
   check: {
     result: 'ok' | 'needsPin' | 'blocked';
-    reasons: ('BELOW_PROFIT_FLOOR' | 'OVER_DISCOUNT_LIMIT')[];
+    reasons: ('BELOW_PROFIT_FLOOR' | 'OVER_DISCOUNT_LIMIT' | 'PRICE_TAKEN_OFF')[];
   };
   owner?: { cost: string; profit: string; marginPct: string | null; lowestAllowedPrice: string };
 }
@@ -65,6 +75,8 @@ export interface PricedCart {
     discountTotal: string;
     deliveryCharge: string;
     subtotal: string;
+    /** What GST is charged on (less than the subtotal when a service has no GST). */
+    taxableBase: string;
     taxRatePct: string;
     taxTotal: string;
     total: string;
@@ -190,8 +202,10 @@ export interface InvoiceDetail {
   };
   lines: {
     lineNo: number;
-    kind: 'ITEM' | 'SET';
+    kind: 'ITEM' | 'SET' | 'SERVICE';
     description: string;
+    /** SERVICE: its note and "No GST". */
+    note?: string | null;
     quantity: number;
     unitPrice: string;
     discountAmount: string;

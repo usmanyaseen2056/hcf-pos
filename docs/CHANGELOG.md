@@ -1,5 +1,19 @@
 # Changelog
 
+## Service lines (2026-12-13)
+
+- **Settings → Services** (Settings permission): name, default price, taxable yes/no, active. Ready
+  from the start: Assembly ($75.00) and Price adjustment. Never deleted, only set inactive.
+- **"+ Add service"** on the sale screen (sale and estimate): price editable, optional printed note.
+  No stock and no cost, so profit = price. GST stays once per invoice, on the taxable subtotal.
+- Only **Price adjustment** may take money off. People without APPROVE_DISCOUNT need a Manager or
+  Owner PIN, and the items cannot go below $0.
+- Printed like an item line; converting an estimate keeps price, note and GST as quoted.
+- **Returns**: a service cannot be returned. Money taken off is shared over the products, so a refund
+  is never more than what was paid. Cancelling a whole undelivered order credits the services too.
+- Monthly report: "Services" is its own category, so the categories still add up.
+- calculations §20; migration `20261213100000_services`.
+
 ## The client's Terms & Conditions (2026-12-12)
 
 - The client's text, word for word, is the default in Settings → Business & invoice, in the sample

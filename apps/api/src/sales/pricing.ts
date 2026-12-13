@@ -2,7 +2,8 @@
  * The price of a sale (cart), worked out on the server with packages/core, exactly the same way for
  * the sale screen (POST /sales/price) and for the invoice itself (POST /sales):
  *   §1 line amounts → §2 bill discount spread → §3 totals and GST → §5 set price when pieces are
- *   removed → §6 allocation of each line to its pieces → §9 profit floor and discount limit.
+ *   removed → §6 allocation of each line to its pieces → §9 profit floor and discount limit;
+ *   service lines (§20) have no stock, cost or discount.
  * A set is built from single items (§18): its pieces are those items' SKUs, weighted by their
  * price in the set (normal price − piece discount, saved with the set).
  */
@@ -15,7 +16,9 @@ import {
   lineAmounts,
   money,
   percentOf,
+  priceReductionShares,
   round2,
+  serviceAmount,
   setPrice,
   spreadBillDiscount,
   sum,
@@ -34,6 +37,12 @@ const moneyText = z
   .string()
   .trim()
   .regex(/^\d{1,8}(\.\d{1,2})?$/, 'Use an amount like 49 or 49.00');
+/** A service's price: only "Price adjustment" may go below 0 (checked in priceCart). */
+const signedMoney = z
+  .string()
+  .trim()
+  .regex(/^-?\d{1,8}(\.\d{1,2})?$/, 'Use an amount like 75 or -75.00')
+  .transform((v) => (money(v).isZero() ? '0' : v));
 const DiscountSchema = z
   .object({ type: z.enum(['PERCENT', 'AMOUNT']), value: moneyText })
   .nullish()
@@ -67,6 +76,24 @@ export const CartLineSchema = z.discriminatedUnion('kind', [
     discount: DiscountSchema,
     fulfilment,
   }),
+  /** A service (client 2026-12-13): no stock, no cost, its own price and an optional note. */
+  z.object({
+    kind: z.literal('SERVICE'),
+    serviceId: z.uuid(),
+    price: signedMoney,
+    note: z
+      .string()
+      .trim()
+      .max(200)
+      .nullish()
+      .transform((v) => v || null),
+    quantity: qty.default(1),
+    discount: z
+      .null()
+      .optional()
+      .transform(() => null),
+    fulfilment,
+  }),
 ]);
 
 export const CartSchema = z.object({
@@ -90,14 +117,20 @@ export interface PricedComponent {
   allocatedAmount: string;
 }
 
+/** A price taken off with a service needs someone with APPROVE_DISCOUNT. */
+export type PriceReason = PriceCheckReason | 'PRICE_TAKEN_OFF';
+
 export interface PricedLine {
   index: number;
-  kind: 'ITEM' | 'SET';
+  kind: 'ITEM' | 'SET' | 'SERVICE';
   description: string;
   /** "Grey · MIL-3-GRY" / "Grey · Set: Loveseat + Chair". */
   detail: string;
-  productId: string;
-  variantId: string;
+  /** Null for a service. */
+  productId: string | null;
+  variantId: string | null;
+  /** SERVICE: which one, its note, and whether GST applies. */
+  service?: { id: string; note: string | null; taxable: boolean };
   removedSetItemIds: string[];
   priceRule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES' | null;
   /**
@@ -118,7 +151,7 @@ export interface PricedLine {
   /** Units that can still be sold, per piece (lowest set count for sets). */
   available: number;
   enoughStock: boolean;
-  check: { result: 'ok' | 'needsPin' | 'blocked'; reasons: PriceCheckReason[] };
+  check: { result: 'ok' | 'needsPin' | 'blocked'; reasons: PriceReason[] };
   /** Purchase cost and profit: only for SEE_COST_PROFIT. */
   owner?: { cost: string; profit: string; marginPct: string | null; lowestAllowedPrice: string };
 }
@@ -132,6 +165,8 @@ export interface PricedCart {
     discountTotal: string;
     deliveryCharge: string;
     subtotal: string;
+    /** What GST is charged on: less than the subtotal when a service has no GST. */
+    taxableBase: string;
     taxRatePct: string;
     taxTotal: string;
     total: string;
@@ -157,6 +192,8 @@ export interface FixedPrice {
   unitPrice: string;
   discount: Discount | null;
   setSnapshot?: SetSnapshotItem[] | null;
+  /** SERVICE: its name and GST choice as quoted. */
+  service?: { name: string; taxable: boolean } | null;
 }
 
 /** Set composition saved with a quotation, so later set edits cannot alter it on conversion. */
@@ -211,6 +248,10 @@ export async function priceCart(
         },
       })
     : [];
+  const serviceIds = cart.lines.flatMap((l) => (l.kind === 'SERVICE' ? [l.serviceId] : []));
+  const services = serviceIds.length
+    ? await db.service.findMany({ where: { id: { in: serviceIds } } })
+    : [];
   const fixedSnapshotSkuIds =
     options.fixed?.flatMap((fixed) => fixed.setSnapshot?.map((item) => item.skuId) ?? []) ?? [];
   const pieceSkuIds = setVariants
@@ -247,8 +288,9 @@ export async function priceCart(
     line: CartLine;
     description: string;
     detail: string;
-    productId: string;
-    variantId: string;
+    productId: string | null;
+    variantId: string | null;
+    service?: { id: string; note: string | null; taxable: boolean };
     priceRule: PricedLine['priceRule'];
     priceNote: string | null;
     unitPrice: string;
@@ -285,6 +327,30 @@ export async function priceCart(
           },
         ],
         cost: money(sku.avgCost.toString()).times(line.quantity).toFixed(4),
+      };
+    }
+    if (line.kind === 'SERVICE') {
+      const service = services.find((s) => s.id === line.serviceId);
+      if (!service) throw fail('NOT_FOUND', 'One of the services does not exist any more.');
+      if (!service.isActive && !fixed)
+        throw fail('NOT_FOR_SALE', `${service.name} is not offered any more.`);
+      const unitPrice = money(fixed?.unitPrice ?? line.price);
+      if (unitPrice.isNegative() && !service.allowNegative)
+        throw fail('NEGATIVE_PRICE', `${service.name}: the price cannot be below $0.`);
+      const taxable = fixed?.service?.taxable ?? service.isTaxable;
+      return {
+        line,
+        description: fixed?.service?.name ?? service.name,
+        detail: [line.note, taxable ? null : 'No GST'].filter(Boolean).join(' · '),
+        productId: null,
+        variantId: null,
+        service: { id: service.id, note: line.note, taxable },
+        priceRule: null,
+        priceNote: null,
+        unitPrice: unitPrice.toFixed(2),
+        discount: null,
+        components: [],
+        cost: '0',
       };
     }
     const variant = setVariants.find((v) => v.id === line.variantId);
@@ -479,10 +545,22 @@ export async function priceCart(
   });
 
   // ── §1 line amounts, §2 bill discount ────────────────────────────────────
-  const amounts = drafts.map((d) =>
-    lineAmounts({ quantity: d.line.quantity, unitPrice: d.unitPrice, discount: d.discount }),
+  const amounts = drafts.map((d) => {
+    if (!d.service)
+      return lineAmounts({
+        quantity: d.line.quantity,
+        unitPrice: d.unitPrice,
+        discount: d.discount,
+      });
+    const amount = serviceAmount(d.line.quantity, d.unitPrice);
+    return { lineGross: amount, discountAmount: round2('0'), lineTotal: amount };
+  });
+  // Services (§20) take no discount: a bill discount is for the products only.
+  const productIndexes = drafts.flatMap((d, i) => (d.service ? [] : [i]));
+  const serviceAmounts = drafts.flatMap((d, i) =>
+    d.service ? [{ amount: amounts[i]!.lineTotal, taxable: d.service.taxable }] : [],
   );
-  const afterOwn = amounts.map((a) => a.lineTotal);
+  const afterOwn = productIndexes.map((i) => amounts[i]!.lineTotal);
   let billDiscountAmount = round2('0');
   if (options.billDiscountAmount !== undefined) {
     billDiscountAmount = round2(options.billDiscountAmount);
@@ -493,14 +571,32 @@ export async function priceCart(
         ? percentOf(base, cart.billDiscount.value)
         : round2(cart.billDiscount.value);
   }
-  const shares = spreadBillDiscount(afterOwn, billDiscountAmount);
+  if (!productIndexes.length && cart.billDiscount && money(cart.billDiscount.value).greaterThan(0))
+    throw fail('NO_PRODUCTS', 'A bill discount is for products: add one, or remove the discount.');
+  /** Product shares back on every line of the cart (0 for services). */
+  const perLine = (values: ReturnType<typeof spreadBillDiscount>) =>
+    drafts.map((_, i) => {
+      const k = productIndexes.indexOf(i);
+      return k < 0 ? round2('0') : values[k]!;
+    });
+  const shares = perLine(
+    productIndexes.length ? spreadBillDiscount(afterOwn, billDiscountAmount) : [],
+  );
+  // §20: a price taken off lowers what each product's pieces are worth (refunds, lowest price).
+  const takenOff = perLine(
+    priceReductionShares(
+      productIndexes.map((i) => amounts[i]!.lineTotal.minus(shares[i]!)),
+      serviceAmounts,
+    ),
+  );
 
   // ── §3 totals and GST ────────────────────────────────────────────────────
   const totals = documentTotals({
-    lines: amounts.map((a, i) => ({
-      lineGross: a.lineGross,
-      discountAmount: a.discountAmount.plus(shares[i]!),
+    lines: productIndexes.map((i) => ({
+      lineGross: amounts[i]!.lineGross,
+      discountAmount: amounts[i]!.discountAmount.plus(shares[i]!),
     })),
+    services: serviceAmounts,
     deliveryCharge: cart.deliveryCharge,
     taxRatePct,
   });
@@ -517,22 +613,35 @@ export async function priceCart(
     const discountAmount = a.discountAmount.plus(share);
     const lineTotal = a.lineGross.minus(discountAmount);
     // §6: share the line between its pieces.
-    const allocation = allocateSetLine(
-      lineTotal,
-      d.components.map((c) => ({ individualPrice: c.individualPrice, quantity: c.quantity })),
-    );
-    const check = a.lineGross.greaterThan(0)
-      ? checkLinePrice({
-          lineGross: a.lineGross,
-          totalDiscount: discountAmount,
-          cost: round2(d.cost),
-          minProfitPct: settings.minProfitPct.toString(),
-          belowFloorAction: settings.belowFloorAction,
-          discountLimitPct: options.skipLimitCheck ? '100' : discountLimit,
-        })
-      : null;
+    const allocation = d.service
+      ? []
+      : allocateSetLine(
+          lineTotal.minus(takenOff[index]!),
+          d.components.map((c) => ({ individualPrice: c.individualPrice, quantity: c.quantity })),
+        );
+    const priceCheck = (totalDiscount: typeof discountAmount) =>
+      checkLinePrice({
+        lineGross: a.lineGross,
+        totalDiscount,
+        cost: round2(d.cost),
+        minProfitPct: settings.minProfitPct.toString(),
+        belowFloorAction: settings.belowFloorAction,
+        discountLimitPct: options.skipLimitCheck ? '100' : discountLimit,
+      });
+    // The lowest allowed price also counts a price taken off (§20); the person's own discount
+    // limit is about discounts only (a price taken off needs APPROVE_DISCOUNT instead).
+    const checked = !d.service && a.lineGross.greaterThan(0);
+    const check = checked ? priceCheck(discountAmount.plus(takenOff[index]!)) : null;
+    const overLimit = checked && priceCheck(discountAmount).reasons.includes('OVER_DISCOUNT_LIMIT');
+    const found: PriceReason[] = [
+      ...(check?.reasons.includes('BELOW_PROFIT_FLOOR') ? (['BELOW_PROFIT_FLOOR'] as const) : []),
+      ...(overLimit ? (['OVER_DISCOUNT_LIMIT'] as const) : []),
+      ...(d.service && lineTotal.isNegative() && !viewer.permissions.has('APPROVE_DISCOUNT')
+        ? (['PRICE_TAKEN_OFF'] as const)
+        : []),
+    ];
     // A valid quotation's prices were approved when it was made: no PIN again when converting.
-    const reasons = options.skipLimitCheck ? [] : (check?.reasons ?? []);
+    const reasons = options.skipLimitCheck ? [] : found;
     const result: PricedLine['check']['result'] =
       check?.result === 'blocked' ? 'blocked' : reasons.length ? 'needsPin' : 'ok';
     if (result === 'blocked')
@@ -552,14 +661,16 @@ export async function priceCart(
         `${d.description} (${d.detail.split(' · ')[0]}): only ${Math.max(0, short.free)} ${short.c.pieceName} available, ${short.needed} needed.`,
       );
     }
-    const available = Math.max(
-      0,
-      Math.min(
-        ...d.components.map((c) =>
-          Math.floor(availableOf(c.skuId) / (c.quantity / d.line.quantity)),
-        ),
-      ),
-    );
+    const available = d.service
+      ? 1000 // a service never runs out
+      : Math.max(
+          0,
+          Math.min(
+            ...d.components.map((c) =>
+              Math.floor(availableOf(c.skuId) / (c.quantity / d.line.quantity)),
+            ),
+          ),
+        );
     const profit = lineTotal.minus(round2(d.cost));
     return {
       index,
@@ -568,6 +679,7 @@ export async function priceCart(
       detail: d.detail,
       productId: d.productId,
       variantId: d.variantId,
+      ...(d.service ? { service: d.service } : {}),
       removedSetItemIds: d.line.kind === 'SET' ? d.line.removedSetItemIds : [],
       priceRule: d.priceRule,
       priceNote: d.priceNote,
@@ -601,7 +713,7 @@ export async function priceCart(
     };
   });
 
-  const productsTotal = sum(lines.map((l) => l.lineTotal));
+  const itemsNet = sum(lines.map((l) => l.lineTotal));
   const profit = sum(lines.map((l) => money(l.lineTotal).minus(round2(drafts[l.index]!.cost))));
   const priceKey = createHash('sha256')
     .update(
@@ -612,6 +724,7 @@ export async function priceCart(
           l.components.map((c) => [c.skuId, c.quantity]),
           l.unitPrice,
           l.discountAmount,
+          ...(l.service ? [l.service.id, l.quantity, l.service.taxable] : []),
         ]),
         d: totals.deliveryCharge.toFixed(2),
       }),
@@ -628,6 +741,7 @@ export async function priceCart(
       discountTotal: totals.discountTotal.toFixed(2),
       deliveryCharge: totals.deliveryCharge.toFixed(2),
       subtotal: totals.subtotal.toFixed(2),
+      taxableBase: totals.taxableBase.toFixed(2),
       taxRatePct: taxRatePct.toFixed(4),
       taxTotal: totals.taxTotal.toFixed(2),
       total: totals.total.toFixed(2),
@@ -644,8 +758,8 @@ export async function priceCart(
       ? {
           owner: {
             profit: round2(profit).toFixed(2),
-            marginPct: productsTotal.greaterThan(0)
-              ? round2(profit.dividedBy(productsTotal).times(100)).toFixed(1)
+            marginPct: itemsNet.greaterThan(0)
+              ? round2(profit.dividedBy(itemsNet).times(100)).toFixed(1)
               : null,
             minProfitPct: settings.minProfitPct.toFixed(0),
           },

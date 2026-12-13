@@ -185,13 +185,16 @@ export function InvoicePage({ me }: { me: Me }) {
                       <td>
                         <span className="strong">{l.description}</span>
                         <span className="muted small block">
-                          {l.kind === 'SET'
-                            ? l.components
-                                .map(
-                                  (c) => `${c.quantity / l.quantity} × ${c.pieceName} (${c.code})`,
-                                )
-                                .join(' · ')
-                            : `${l.components[0]?.colour ?? ''} · ${l.components[0]?.code ?? ''}`}
+                          {l.kind === 'SERVICE'
+                            ? ['Service', l.note].filter(Boolean).join(' · ')
+                            : l.kind === 'SET'
+                              ? l.components
+                                  .map(
+                                    (c) =>
+                                      `${c.quantity / l.quantity} × ${c.pieceName} (${c.code})`,
+                                  )
+                                  .join(' · ')
+                              : `${l.components[0]?.colour ?? ''} · ${l.components[0]?.code ?? ''}`}
                           {l.discountLabel ? ` · ${l.discountLabel}` : ''}
                           {l.fulfilment
                             ? ` · ${l.fulfilment === 'DELIVERY' ? 'Delivery' : 'Pickup'}`
@@ -201,13 +204,15 @@ export function InvoicePage({ me }: { me: Me }) {
                       </td>
                       <td className="num">{l.quantity}</td>
                       <td>
-                        {done
-                          ? 'Yes'
-                          : some
-                            ? 'Partly'
-                            : i.status === 'CANCELLED'
-                              ? '—'
-                              : 'Not yet'}
+                        {l.kind === 'SERVICE'
+                          ? '—'
+                          : done
+                            ? 'Yes'
+                            : some
+                              ? 'Partly'
+                              : i.status === 'CANCELLED'
+                                ? '—'
+                                : 'Not yet'}
                       </td>
                       <td className="num">{formatMoney(l.lineTotal)}</td>
                     </tr>

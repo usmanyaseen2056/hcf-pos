@@ -19,6 +19,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { customerName, invoiceOwing, methodLabel } from './customers.service.js';
 import { DeliveriesService, STATUS_LABEL } from './deliveries.service.js';
 import { quoteLabel, quoteName } from './doc-labels.js';
+import { serviceDetail } from './sales.service.js';
+import { invoiceServices, serviceCreditLines } from './services.service.js';
 
 export const CancelSchema = z.object({
   reason: z.enum(['Customer changed mind', 'Item not available', 'Price disagreement', 'Other']),
@@ -369,6 +371,8 @@ export class InvoicesService {
               : null,
         lineTotal: l.lineTotal.toFixed(2),
         fulfilment: l.fulfilment,
+        /** SERVICE: its note and "No GST". */
+        note: serviceDetail(l) || null,
         approvedBy: l.approvedBy?.fullName ?? null,
         components: l.components.map((c) => ({
           id: c.id,
@@ -532,11 +536,13 @@ export class InvoicesService {
 
       // calculations §7: every piece comes back and the delivery charge is refunded → the credit
       // note equals the invoice (last-return rule: GST = the invoice's GST).
+      const services = invoiceServices(i);
       const note = creditNote({
         invoice: {
           taxRatePct: i.taxRatePct.toString(),
           taxTotal: i.taxTotal.toFixed(2),
           deliveryCharge: i.deliveryCharge.toFixed(2),
+          ...(services ? { services } : {}),
         },
         components: components.map((c) => ({
           allocatedAmount: c.allocatedAmount.toFixed(2),
@@ -548,6 +554,7 @@ export class InvoicesService {
         taxAlreadyCredited: '0',
         deliveryAlreadyRefunded: false,
         refundDelivery: true,
+        refundServices: true,
       });
       const num = await nextNumber(tx, 'CREDIT_NOTE');
       const paid = round2(i.amountPaid.toString());
@@ -571,6 +578,7 @@ export class InvoicesService {
                 amount: note.componentAmounts[k]!.toFixed(2),
                 taxAmount: '0',
               })),
+              ...(services ? serviceCreditLines(i, services.amount.toFixed(2)) : []),
               ...(note.deliveryRefund.greaterThan(0)
                 ? [
                     {
