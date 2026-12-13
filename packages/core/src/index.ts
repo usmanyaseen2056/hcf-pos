@@ -19,3 +19,4 @@ export * from './purchasing.js';
 export * from './product.js';
 export * from './address.js';
 export * from './reports.js';
+export * from './terms.js';

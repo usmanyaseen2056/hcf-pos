@@ -63,6 +63,10 @@ const STYLE = `
   .sign { display: flex; gap: 24px; margin-top: 28px; }
   .guarantee { margin: 10px 0 0; padding: 8px 12px; border: 1px solid #b8913a; font-size: 12px; letter-spacing: 0.02em; }
   .sign div { flex: 1; border-top: 1px solid #141414; padding-top: 4px; font-size: 10px; color: #555; }
+  .terms { margin-top: 22px; color: #444; page-break-inside: avoid; }
+  .terms h3 { font-size: 12px; margin: 0 0 4px; color: #444; }
+  .terms p { margin: 0 0 4px; font-size: 10px; line-height: 1.4; white-space: pre-line; }
+  .terms .thanks { margin-top: 8px; font-size: 11.5px; }
   .box { width: 14px; height: 14px; border: 1px solid #141414; display: inline-block; }
 `;
 
@@ -119,9 +123,18 @@ export function totalsTable(rows: [string, string, string?][]): string {
     .join('')}</tbody></table>`;
 }
 
-export function policy(b: Business): string {
-  return `<div class="foot"><p><strong>Return &amp; exchange policy:</strong> ${esc(b.returnPolicy)}</p>
-    <p>${esc(b.thankYou ?? `Thank you for shopping at ${b.name}.`)} Prices in Canadian dollars.</p></div>`;
+/**
+ * Notes / Terms at the end of the invoice and the estimate: the text of Settings → Business &
+ * invoice as written. A first line followed by an empty line is its heading (bold).
+ */
+export function termsHtml(b: Business, withThanks = false): string {
+  const text = b.returnPolicy.replace(/\r\n/g, '\n').trim();
+  const [, heading, rest] = /^([^\n]+)\n[ \t]*\n([\s\S]+)$/.exec(text) ?? [];
+  return `<div class="terms"><h3>Notes / Terms</h3>${
+    heading ? `<p class="heading"><strong>${esc(heading)}</strong></p>` : ''
+  }<p>${esc((rest ?? text).trim())}</p>${
+    withThanks && b.thankYou ? `<p class="thanks">${esc(b.thankYou)}</p>` : ''
+  }</div>`;
 }
 
 // ── Invoice (client 2026-12-12: the client's own Wave-style invoice) ──────────
@@ -198,9 +211,6 @@ const INVOICE_STYLE = `
   .tot td.v { width: 110px; white-space: nowrap; }
   .tot tr.b td { font-weight: bold; }
   .tot tr.line td { border-top: 2px solid #ddd; }
-  .terms { margin-top: 28px; color: #555; page-break-inside: avoid; }
-  .terms h3 { font-size: 12px; margin: 0 0 4px; color: #444; }
-  .terms p { margin: 0 0 4px; white-space: pre-line; }
 `;
 
 export function invoiceHtml(b: Business, d: InvoiceDoc): string {
@@ -277,9 +287,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
       )
       .join('')}</tbody></table>
     <table class="tot"><tbody>${rows.join('')}</tbody></table>
-    <div class="terms"><h3>Notes / Terms</h3><p>${esc(b.returnPolicy)}</p>${
-      b.thankYou ? `<p>${esc(b.thankYou)}</p>` : ''
-    }</div>
+    ${termsHtml(b, true)}
   </body></html>`;
 }
 
@@ -384,7 +392,7 @@ export function thermalHtml(b: Business, d: ThermalDoc): string {
         ? `${d.cash.rounding !== '0.00' ? row('Cash rounding', d.cash.rounding.startsWith('-') ? d.cash.rounding : `+${d.cash.rounding}`) : ''}${row('TOTAL CASH', $(d.cash.due), true)}${row('Cash tendered', n(d.cash.tendered))}${row('Change', n(d.cash.change))}`
         : `${row('Paid', n(d.paid))}${row('Balance', n(d.balance), true)}`
     }
-    <hr><div class="c">${esc(b.returnPolicy)}<br>${esc(b.thankYou ?? 'Thank you for shopping with us!')}</div>
+    <hr><div class="c"><div style="white-space:pre-line">${esc(b.returnPolicy)}</div>${esc(b.thankYou ?? 'Thank you for shopping with us!')}</div>
   </body></html>`;
 }
 
@@ -428,7 +436,8 @@ export function estimateHtml(b: Business, e: EstimateDoc): string {
       [`Estimated GST ${e.taxRatePct}%`, `≈ ${n(e.taxTotal)}`],
       ['Estimated total', `≈ ${$(e.total)}`, 'grand'],
     ])}
-    <div class="foot"><p>Estimate — the price may change. A quotation gives a fixed price.</p></div>`,
+    <div class="foot"><p>Estimate — the price may change. A quotation gives a fixed price.</p></div>
+    ${termsHtml(b)}`,
   );
 }
 
@@ -515,7 +524,8 @@ function estimateDocHtml(b: Business, q: QuotationDoc, lines: DocLine[]): string
     ])}
     <p style="margin-top:16px">I accept this estimate at the prices above.</p>
     <div class="sign"><div>Customer signature</div><div>Print name</div><div>Date</div></div>
-    <div class="foot"><p>Estimate ${label} — fixed price until ${esc(q.validUntil)}. Not an invoice.</p></div>`,
+    <div class="foot"><p>Estimate ${label} — fixed price until ${esc(q.validUntil)}. Not an invoice.</p></div>
+    ${termsHtml(b)}`,
   );
 }
 

@@ -1,4 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { DEFAULT_TERMS_TEXT } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DUE_DAYS, dueLabel } from '../sales/PaymentDueField';
 import { useEffect, useState } from 'react';
@@ -82,6 +83,7 @@ export function BusinessTab() {
         province: 'AB',
         timeZone: 'America/Edmonton',
         city: 'Calgary',
+        returnPolicyText: DEFAULT_TERMS_TEXT,
         returnWindowDays: '14',
         paymentDueDays: '0',
         thermalReceiptEnabled: false,
@@ -158,14 +160,14 @@ export function BusinessTab() {
             </select>
           </FormField>
           <FormField
-            label="Return & exchange policy (printed as Notes / Terms on the invoice)"
+            label="Terms & conditions (printed as Notes / Terms on invoices and estimates)"
             htmlFor="b-policy"
             error={e.returnPolicyText}
           >
             <textarea
               id="b-policy"
               className="input textarea"
-              rows={3}
+              rows={12}
               {...reg('returnPolicyText')}
             />
           </FormField>

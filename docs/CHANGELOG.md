@@ -1,5 +1,13 @@
 # Changelog
 
+## The client's Terms & Conditions (2026-12-12)
+
+- The client's text, word for word, is the default in Settings → Business & invoice, in the sample
+  data and on a new install; the Owner can edit it. It replaces only the old sample text (migration
+  `20261212230000_terms_and_conditions`).
+- Printed under Notes / Terms at the end of the invoice and (new) the estimate, with a bold heading.
+- Text only: returns, exchanges, cancellations, payments and deliveries work exactly as before.
+
 ## Reviewer's browser test (2026-12-12)
 
 - **Split with cash**: typing the exact amount left as cash (569.83) is accepted as "cash pays the

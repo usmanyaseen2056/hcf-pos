@@ -3,6 +3,7 @@
  * Values in [square brackets] are placeholders for real details the Owner fills in later.
  * Costs not shown on any screen are marked "sample" below.
  */
+import { DEFAULT_TERMS_TEXT } from '@hcf/core';
 import type { PermissionCode } from './base.js';
 
 export const DEMO_COUNTER_STARTS = {
@@ -22,8 +23,7 @@ export const DEMO_BUSINESS = {
   province: 'AB',
   postalCode: '[Postal code]',
   gstNumber: '[GST number]',
-  returnPolicyText:
-    'Returns and exchanges are accepted within 14 days of delivery or pickup. Refunds go to the original payment method or store credit. [Owner to confirm final wording]',
+  returnPolicyText: DEFAULT_TERMS_TEXT,
   thankYouText: 'Thank you for shopping at Home Comfort Furniture.',
 };
 
