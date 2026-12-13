@@ -120,28 +120,60 @@ export function stockState(available: number, lowStockLevel: number): StockState
   return 'ok';
 }
 
-const skuInclude = {
-  stockLevels: { include: { location: true } },
-  variant: true,
-  product: true,
-} satisfies Prisma.SkuInclude;
+// Only the columns the rows need: with 10,000 products, every extra relation or column is read
+// 10,000 times (speed limits in SRS §15). Location names are read once, in loadInventory.
+const skuSelect = {
+  id: true,
+  code: true,
+  variantId: true,
+  price: true,
+  avgCost: true,
+  lowStockLevel: true,
+  restockLevel: true,
+  isActive: true,
+  stockLevels: { select: { locationId: true, onHand: true, damaged: true } },
+} satisfies Prisma.SkuSelect;
 
-const productInclude = {
-  category: true,
-  supplier: true,
-  pieces: { orderBy: { sortOrder: 'asc' } },
-  variants: { orderBy: { name: 'asc' } },
-  skus: { include: skuInclude },
+const productSelect = {
+  id: true,
+  name: true,
+  mainImageId: true,
+  isActive: true,
+  sellAs: true,
+  allowPieceRemoval: true,
+  pieceRemovalRule: true,
+  category: { select: { name: true } },
+  supplier: { select: { name: true } },
+  pieces: { select: { id: true, name: true }, orderBy: { sortOrder: 'asc' } },
+  variants: {
+    select: { id: true, name: true, isActive: true, setPrice: true },
+    orderBy: { name: 'asc' },
+  },
+  skus: { select: skuSelect },
   setItems: {
     orderBy: { sortOrder: 'asc' },
-    include: { item: true, skus: { include: { sku: { include: skuInclude } } } },
+    include: {
+      item: { select: { name: true } },
+      // A set's piece is another product's SKU: its colour and product are needed too.
+      skus: {
+        include: {
+          sku: {
+            select: {
+              ...skuSelect,
+              variant: { select: { name: true, isActive: true } },
+              product: { select: { isActive: true } },
+            },
+          },
+        },
+      },
+    },
   },
-} satisfies Prisma.ProductInclude;
+} satisfies Prisma.ProductSelect;
 
-type LoadedSku = Prisma.SkuGetPayload<{ include: typeof skuInclude }>;
+type LoadedSku = Prisma.SkuGetPayload<{ select: typeof skuSelect }>;
 
-function locations(s: LoadedSku) {
-  const at = (name: string) => s.stockLevels.find((l) => l.location.name === name);
+function locations(s: LoadedSku, locationName: Map<string, string>) {
+  const at = (name: string) => s.stockLevels.find((l) => locationName.get(l.locationId) === name);
   return {
     showroom: at('Showroom')?.onHand ?? 0,
     warehouse: at('Warehouse')?.onHand ?? 0,
@@ -177,10 +209,13 @@ export async function loadInventory(
 ): Promise<InventoryRow[]> {
   const products = await db.product.findMany({
     where,
-    include: productInclude,
+    select: productSelect,
     orderBy: { name: 'asc' },
     take,
   });
+  const locationName = new Map(
+    (await db.location.findMany({ select: { id: true, name: true } })).map((l) => [l.id, l.name]),
+  );
   const skuIds = [
     ...new Set(
       products.flatMap((p) => [
@@ -189,17 +224,20 @@ export async function loadInventory(
       ]),
     ),
   ];
+  // For the whole shop, read every open reservation and set piece instead of sending thousands of
+  // SKU ids to the database; the rows below only look up their own SKUs.
+  const ofTheseSkus = skuIds.length > 1000 ? {} : { skuId: { in: skuIds } };
   const [reservations, uses] = skuIds.length
     ? await Promise.all([
         db.stockReservation.groupBy({
           by: ['skuId'],
-          where: { skuId: { in: skuIds }, status: 'ACTIVE' },
+          where: { ...ofTheseSkus, status: 'ACTIVE' },
           _sum: { quantity: true },
         }),
         // Every active set colour version that uses one of these SKUs.
         db.setItemSku.findMany({
           where: {
-            skuId: { in: skuIds },
+            ...ofTheseSkus,
             variant: { isActive: true },
             setItem: { set: { isActive: true } },
           },
@@ -208,15 +246,15 @@ export async function loadInventory(
       ])
     : [[], []];
   const reservedBy = new Map(reservations.map((r) => [r.skuId, r._sum.quantity ?? 0]));
+  const usesBySku = new Map<string, typeof uses>();
+  for (const u of uses) usesBySku.set(u.skuId, [...(usesBySku.get(u.skuId) ?? []), u]);
   const inSetsOf = (skuId: string): SkuInSet[] =>
-    uses
-      .filter((u) => u.skuId === skuId)
-      .map((u) => ({
-        setId: u.setItem.setId,
-        set: u.setItem.set.name,
-        variant: u.variant.name,
-        quantity: u.setItem.quantity,
-      }));
+    (usesBySku.get(skuId) ?? []).map((u) => ({
+      setId: u.setItem.setId,
+      set: u.setItem.set.name,
+      variant: u.variant.name,
+      quantity: u.setItem.quantity,
+    }));
 
   const rows: InventoryRow[] = [];
   for (const p of products) {
@@ -236,7 +274,7 @@ export async function loadInventory(
         const s = p.skus.find((x) => x.variantId === v.id);
         if (!s || !piece) continue;
         const reserved = reservedBy.get(s.id) ?? 0;
-        const at = locations(s);
+        const at = locations(s, locationName);
         const available = availableQuantity([at.showroom, at.warehouse], reserved);
         const inSets = inSetsOf(s.id);
         const sku: SkuStock = {
@@ -285,7 +323,7 @@ export async function loadInventory(
         const link = item.skus.find((x) => x.variantId === v.id);
         if (!link) return [];
         const s = link.sku;
-        const at = locations(s);
+        const at = locations(s, locationName);
         const reserved = reservedBy.get(s.id) ?? 0;
         return [
           {

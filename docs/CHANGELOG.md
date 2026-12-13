@@ -1,5 +1,10 @@
 # Changelog
 
+## Product lists load twice as fast (2026-12-13)
+
+- Opening the sale screen, the Inventory cards, Re-stock and the stock report read only the columns
+  they need. Same figures. Found because the Windows speed check went over its 2-second limit.
+
 ## Service lines (2026-12-13)
 
 - **Settings → Services** (Settings permission): name, default price, taxable yes/no, active. Ready
