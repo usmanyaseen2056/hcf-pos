@@ -238,6 +238,9 @@ export class ReturnsService {
     refundDelivery: boolean,
   ) {
     const components = i.lines.flatMap((l) => l.components);
+    // Each row is checked against what can still be returned, so a piece may be listed only once.
+    if (new Set(items.map((it) => it.componentId)).size !== items.length)
+      throw refuse('DUPLICATE_LINE', 'Each piece once, please.');
     for (const it of items) {
       const c = components.find((x) => x.id === it.componentId);
       if (!c) throw refuse('BAD_ITEM', 'A piece is not on this invoice.');

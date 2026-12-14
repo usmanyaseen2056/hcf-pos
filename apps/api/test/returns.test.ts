@@ -391,4 +391,66 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
       cashRounding: '-0.02',
     });
   });
+
+  it('the same piece listed twice in one return is refused, and nothing is saved', async () => {
+    const sale = await finishedSale([pickup(ids.osloWalnut)]);
+    const item = {
+      componentId: sale.comps[0]!.id,
+      quantity: 1,
+      locationId: ids.showroom,
+    };
+    const twice = await post(ayesha, '/api/returns', {
+      invoiceId: sale.id,
+      items: [item, { ...item, condition: 'DAMAGED' }],
+      reason: 'Changed mind',
+      refundMethod: 'CARD',
+      approvalToken: await approval(sale.id),
+    });
+    expect(twice.status).toBe(409);
+    expect(twice.body.code).toBe('DUPLICATE_LINE');
+    expect(await t.prisma.creditNote.count({ where: { invoiceId: sale.id } })).toBe(0);
+  });
+
+  it('cash rounding (§4): the exact balance in cash, and a cash refund when an order is cancelled', async () => {
+    const make = async (off: string) => {
+      const s = await post(ayesha, '/api/sales', {
+        customerId: ids.sarah,
+        lines: [pickup(ids.osloWalnut, { type: 'AMOUNT', value: off })],
+        billDiscount: null,
+        deliveryCharge: '0',
+      });
+      expect(s.status, JSON.stringify(s.body)).toBe(201);
+      return s.body as { id: string; total: string };
+    };
+    // 348.99 + 17.45 = 366.44 → cash due 366.45 (+0.01).
+    const up = await make('0.01');
+    expect(up.total).toBe('366.44');
+    const short = await post(ayesha, `/api/invoices/${up.id}/payments`, {
+      method: 'CASH',
+      amount: '366.44',
+      tendered: '366.44',
+    });
+    expect(short.body.code).toBe('NOT_ENOUGH_CASH');
+    const paid = await post(ayesha, `/api/invoices/${up.id}/payments`, {
+      method: 'CASH',
+      amount: '366.44',
+      tendered: '370',
+    });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+    const p = await t.prisma.payment.findFirstOrThrow({ where: { forInvoiceId: up.id } });
+    expect([p.cashRounding.toFixed(2), p.changeGiven!.toFixed(2)]).toEqual(['0.01', '3.55']);
+
+    const cancel = await post(owner, `/api/invoices/${up.id}/cancel`, {
+      reason: 'Customer changed mind',
+      advance: 'REFUND',
+      refundMethod: 'CASH',
+      approverId: ids.maria,
+      pin: '2468',
+    });
+    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+    const r = await t.prisma.refund.findFirstOrThrow({
+      where: { creditNote: { invoiceId: up.id } },
+    });
+    expect([r.amount.toFixed(2), r.cashRounding.toFixed(2)]).toEqual(['366.45', '0.01']);
+  });
 });

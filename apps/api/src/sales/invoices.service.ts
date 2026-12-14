@@ -5,7 +5,7 @@
  * advance refunded or kept as store credit. Nothing is deleted.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { creditNote, formatMoney, money, round2, columnDay } from '@hcf/core';
+import { creditNote, formatMoney, money, round2, roundToNickel, columnDay } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -593,15 +593,20 @@ export class InvoicesService {
           },
         },
       });
+      let cashRounding = round2('0');
       // Money already paid leaves the invoice: refunded, or kept as the customer's store credit.
       if (paid.greaterThan(0)) {
         if (input.advance === 'REFUND') {
+          // Cash handed back is rounded to 5¢ like a return's, with the rounding kept apart (§4).
+          cashRounding =
+            input.refundMethod === 'CASH' ? roundToNickel(paid).minus(paid) : round2('0');
           await tx.refund.create({
             data: {
               customerId: i.customerId,
               creditNoteId: cn.id,
               method: input.refundMethod!,
-              amount: paid.toFixed(2),
+              amount: paid.plus(cashRounding).toFixed(2),
+              cashRounding: cashRounding.toFixed(2),
               processedById: by.userId,
             },
           });
@@ -643,7 +648,7 @@ export class InvoicesService {
               ? {
                   advance:
                     input.advance === 'REFUND'
-                      ? `${paid.toFixed(2)} refunded (${methodLabel(input.refundMethod!)})`
+                      ? `${paid.plus(cashRounding).toFixed(2)} refunded (${methodLabel(input.refundMethod!)})`
                       : `${paid.toFixed(2)} kept as store credit`,
                 }
               : {}),

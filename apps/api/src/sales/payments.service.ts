@@ -136,7 +136,8 @@ export class PaymentsService {
     if (input.method === 'CASH') {
       const cashDue = settings.cashRoundingEnabled ? roundToNickel(balance) : balance;
       const handed = round2(input.tendered ?? input.amount);
-      if (amount.greaterThanOrEqualTo(cashDue)) {
+      // Also when exactly the balance was typed and the cash due is 1-2¢ more (361.19 → 361.20).
+      if (amount.greaterThanOrEqualTo(cashDue) || amount.greaterThanOrEqualTo(balance)) {
         // Cash settles the balance: round to 5¢ (calculations §4).
         const r = takePayment({
           method: 'CASH',
