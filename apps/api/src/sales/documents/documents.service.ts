@@ -1,6 +1,7 @@
 /** Loads a document's data, fills its template and renders the PDF (US Letter or 80 mm). */
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
+  formatMoney,
   money,
   purchaseTotals,
   round2,
@@ -56,6 +57,25 @@ export class DocumentsService {
     private readonly pdf: PdfService,
     private readonly clock: Clock,
   ) {}
+
+  /**
+   * The store credit a credit note gave, and the customer's balance right after it. A later reprint
+   * shows the same balance, whatever was spent since.
+   */
+  private async creditGiven(creditNoteId: string) {
+    const given = await this.prisma.storeCreditTransaction.findFirst({
+      where: { sourceId: creditNoteId, source: 'CREDIT_NOTE' },
+    });
+    if (!given) return null;
+    const upTo = await this.prisma.storeCreditTransaction.aggregate({
+      where: { customerId: given.customerId, at: { lte: given.at } },
+      _sum: { amount: true },
+    });
+    return {
+      amount: given.amount.toFixed(2),
+      balance: (upTo._sum.amount ?? given.amount).toFixed(2),
+    };
+  }
 
   async business(): Promise<{ b: Business; tz: string }> {
     const s = await requireBusiness(this.prisma);
@@ -415,17 +435,23 @@ export class DocumentsService {
             label: `Refunded: ${methodLabel(f.method)}${f.cashRounding.isZero() ? '' : ` (cash rounding ${f.cashRounding.toFixed(2)})`}${f.reference ? ` · Ref ${f.reference}` : ''}`,
             amount: f.amount.toFixed(2),
           });
-        const refundedOut = cn.refunds.reduce(
-          (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
-          money('0'),
-        );
-        const toCredit = r ? money(r.refunded.toString()).minus(refundedOut) : money('0');
-        if (toCredit.greaterThan(0))
+        const credit = await this.creditGiven(cn.id);
+        if (cn.exchange) {
+          const refundedOut = cn.refunds.reduce(
+            (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
+            money('0'),
+          );
+          const used = money(r?.refunded.toString() ?? '0').minus(refundedOut);
+          if (used.greaterThan(0))
+            settled.push({
+              label: `Used on the new invoice #${cn.exchange.newInvoice.number} (exchange)`,
+              amount: round2(used).toFixed(2),
+            });
+        } else if (credit)
+          // The customer's proof (owner 2026-12-14), for returns and cancelled orders.
           settled.push({
-            label: cn.exchange
-              ? `Used on the new invoice #${cn.exchange.newInvoice.number} (exchange)`
-              : 'Store credit',
-            amount: round2(toCredit).toFixed(2),
+            label: `Store credit ${formatMoney(credit.amount)} — balance now ${formatMoney(credit.balance)}`,
+            amount: credit.amount,
           });
         if (!r && cn.reason === 'CANCELLATION')
           settled.push({ label: 'Order cancelled', amount: cn.total.toFixed(2) });

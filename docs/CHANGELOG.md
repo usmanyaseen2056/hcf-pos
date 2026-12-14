@@ -9,6 +9,8 @@
 - The Owner (PIN) may choose "All to store credit" instead.
 - The cancel screen shows the split before you confirm, and the Activity log keeps it. If a payment
   changed meanwhile, the server asks you to check the refund again.
+- The **credit note** (print / PDF) also shows the store credit part, for cancelled orders and returns:
+  "Store credit $150.00 — balance now $150.00". A reprint shows the balance as it was that day.
 - The greyed-out "Keep advance (non-refundable)" button is gone.
 
 ## Fixes from the audit before go-live (2026-12-13)

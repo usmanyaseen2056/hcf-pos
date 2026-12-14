@@ -10,7 +10,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DocumentsService } from '../src/sales/documents/documents.service.js';
-import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
+import { APP_HEADER, MINUTE, signIn, startTestApp, type TestApp } from './support/app.js';
 import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
 
 const sharedDatabase = testDatabaseUrl();
@@ -593,6 +593,37 @@ describe('cancelled order: the money goes back the way it was paid (2026-12-14, 
       kind: 'CANCEL',
       refund: 'Store credit 210.03',
     });
+  });
+
+  it('the credit note prints the store credit and the balance after it; a reprint says the same', async () => {
+    const customer = await t.prisma.customer.create({
+      data: { firstName: 'Nora', lastName: 'Proof', phone: '(403) 555-7099' },
+    });
+    const printed = async (invoiceId: string) => {
+      const cn = await t.prisma.creditNote.findFirstOrThrow({ where: { invoiceId } });
+      return (await t.app.get(DocumentsService).html('credit-note', cn.id)).html;
+    };
+    const cancelled = async (amount: string) => {
+      const s = await sale([line(ids.cushion, 'DELIVERY')], '154.01', customer.id);
+      await post(ayesha, `/api/invoices/${s.id}/payments`, { method: 'CARD', amount });
+      const done = await cancel(s.id, 'owner', { advance: 'STORE_CREDIT' });
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      return s.id;
+    };
+    const first = await cancelled('150.00');
+    expect(await printed(first)).toContain('Store credit $150.00 — balance now $150.00');
+    t.clock.advance(MINUTE);
+    const second = await cancelled('60.00');
+    expect(await printed(second)).toContain('Store credit $60.00 — balance now $210.00');
+    expect(await printed(first)).toContain('Store credit $150.00 — balance now $150.00');
+
+    // Nothing became store credit: no such line.
+    const s = await sale210();
+    await post(ayesha, `/api/invoices/${s.id}/payments`, { method: 'CARD', amount: '60.00' });
+    expect((await cancel(s.id, 'maria')).status).toBe(200);
+    const html = await printed(s.id);
+    expect(html).toContain('Refunded: Card');
+    expect(html).not.toContain('Store credit $');
   });
 
   it('all to store credit: only with the Owner’s PIN (21.7)', async () => {

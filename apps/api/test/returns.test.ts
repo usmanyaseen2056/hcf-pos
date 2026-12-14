@@ -5,6 +5,7 @@
 import { roundToNickel } from '@hcf/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemoSales } from '../src/seed/demo-sales.js';
+import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
 import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
 
@@ -232,6 +233,12 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
     expect(first.status).toBe(201);
     expect(first.body).toMatchObject({ total: '329.81', refunded: '329.81' });
     expect((await ayesha.get(`/api/customers/${ids.sarah}`)).body.storeCredit).toBe('329.81');
+    // The printed credit note is the customer's proof (owner 2026-12-14).
+    const note = await t.prisma.creditNote.findFirstOrThrow({
+      where: { invoiceId: sample183 },
+    });
+    const printed = await t.app.get(DocumentsService).html('credit-note', note.id);
+    expect(printed.html).toContain('Store credit $329.81 — balance now $329.81');
 
     const second = await post(ayesha, '/api/returns', {
       invoiceId: sample183,
