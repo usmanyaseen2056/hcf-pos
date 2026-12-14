@@ -1,4 +1,12 @@
-import { formatMoney, money, roundToNickel } from '@hcf/core';
+import {
+  formatMoney,
+  money,
+  roundToNickel,
+  addDays,
+  dayColumn,
+  shopDate,
+  weekdayIndex,
+} from '@hcf/core';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -11,24 +19,10 @@ import { SALE_LISTS, openPdf, useDeliveryPeople, type DeliveryRow } from './api'
 import { amountText, moneyProblem } from '../numbers';
 import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 
-/** "Today" in the shop's time zone, as YYYY-MM-DD. */
-function shopToday(timeZone: string | undefined) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: timeZone ?? 'America/Edmonton',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
-}
-const addDays = (date: string, n: number) => {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-};
 const dayName = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString('en-CA', { weekday: 'short', timeZone: 'UTC' });
+  dayColumn(date).toLocaleDateString('en-CA', { weekday: 'short', timeZone: 'UTC' });
 const longDay = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString('en-CA', {
+  dayColumn(date).toLocaleDateString('en-CA', {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
@@ -40,9 +34,9 @@ const timeWindow = (d: DeliveryRow) =>
 /** Deliveries (docs/screens/Deliveries.dc.html): the schedule by day, drivers, notes. */
 export function DeliveriesPage() {
   const timeZone = usePublicSettings().data?.timeZone;
-  const today = shopToday(timeZone);
+  const today = shopDate(new Date(), timeZone);
   const [day, setDay] = useState(today);
-  const start = addDays(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() + 7) % 7));
+  const start = addDays(day, -((weekdayIndex(day) + 1) % 7)); // Sunday
   const days = Array.from({ length: 7 }, (_, k) => addDays(start, k));
   const week = useQuery({
     queryKey: ['deliveries', 'week', start],

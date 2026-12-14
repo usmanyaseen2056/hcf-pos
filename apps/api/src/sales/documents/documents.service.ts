@@ -1,8 +1,18 @@
 /** Loads a document's data, fills its template and renders the PDF (US Letter or 80 mm). */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, purchaseTotals, round2, taxRateOn } from '@hcf/core';
+import {
+  money,
+  purchaseTotals,
+  round2,
+  taxRateOn,
+  DEFAULT_TIME_ZONE,
+  columnDay,
+  localParts,
+  shopDate,
+  shopDateTime,
+} from '@hcf/core';
 import { AppError } from '../../common/app-error.js';
-import { DEFAULT_TIME_ZONE, localParts, shopDate } from '../../common/shop-time.js';
+import { Clock } from '../../common/clock.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SettingsService } from '../../settings/settings.service.js';
 import { serviceDetail } from '../sales.service.js';
@@ -43,6 +53,7 @@ export class DocumentsService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly pdf: PdfService,
+    private readonly clock: Clock,
   ) {}
 
   async business(): Promise<{ b: Business; tz: string }> {
@@ -64,16 +75,6 @@ export class DocumentsService {
         thankYou: s.thankYouText,
       },
     };
-  }
-
-  private date(d: Date, tz: string) {
-    const p = localParts(d, tz);
-    return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
-  }
-
-  private dateTime(d: Date, tz: string) {
-    const p = localParts(d, tz);
-    return `${this.date(d, tz)} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
   }
 
   /** The PDF of a document, with the file name to save it as. */
@@ -126,7 +127,7 @@ export class DocumentsService {
             date: longDate(i.issuedAt, tz),
             // Due the day of the invoice = "On receipt" (as on the client's Wave invoices).
             paymentDue:
-              i.paymentDueDate.toISOString().slice(0, 10) === this.date(i.issuedAt, tz)
+              columnDay(i.paymentDueDate) === shopDate(i.issuedAt, tz)
                 ? 'On receipt'
                 : longDate(i.paymentDueDate, 'UTC'),
             fromEstimate: i.quotation
@@ -177,7 +178,7 @@ export class DocumentsService {
           title: `Receipt #${i.number}`,
           html: thermalHtml(b, {
             invoiceNumber: i.number,
-            dateTime: this.dateTime(i.issuedAt, tz),
+            dateTime: shopDateTime(i.issuedAt, tz),
             cashier: i.createdBy.fullName,
             workstation: i.workstation?.name ?? null,
             customer: customerName(i.customer),
@@ -265,8 +266,8 @@ export class DocumentsService {
           title: `Receipt R-${first.number}`,
           html: receiptHtml(b, {
             receipt: `R-${first.number}`,
-            dateTime: this.dateTime(first.receivedAt, tz),
-            date: this.date(first.receivedAt, tz),
+            dateTime: shopDateTime(first.receivedAt, tz),
+            date: shopDate(first.receivedAt, tz),
             receivedBy: p.receivedBy.fullName,
             customer: { name: customerName(p.customer), phone: p.customer.phone },
             invoiceNumber: invoice?.number ?? null,
@@ -285,7 +286,7 @@ export class DocumentsService {
             paidBefore: before.toFixed(2),
             balanceAfter: (after.isNegative() ? round2('0') : after).toFixed(2),
             dueNote: after.greaterThan(0)
-              ? `Remaining balance of $${after.toFixed(2)} is due${next ? ` on delivery (${next.scheduledDate!.toISOString().slice(0, 10)})` : ''}.`
+              ? `Remaining balance of $${after.toFixed(2)} is due${next ? ` on delivery (${columnDay(next.scheduledDate!)})` : ''}.`
               : null,
           }),
         };
@@ -308,7 +309,7 @@ export class DocumentsService {
           title: `Estimate E-${e.number}`,
           html: estimateHtml(b, {
             number: e.number,
-            date: this.date(e.issuedAt, tz),
+            date: shopDate(e.issuedAt, tz),
             preparedBy: e.createdBy.fullName,
             customer: e.customer
               ? {
@@ -355,9 +356,9 @@ export class DocumentsService {
           html: quotationHtml(b, {
             kind: q.kind,
             number: q.number,
-            date: this.date(q.issuedAt, tz),
-            revised: q.revisedAt ? this.date(q.revisedAt, tz) : null,
-            validUntil: q.validUntil.toISOString().slice(0, 10),
+            date: shopDate(q.issuedAt, tz),
+            revised: q.revisedAt ? shopDate(q.revisedAt, tz) : null,
+            validUntil: columnDay(q.validUntil),
             preparedBy: q.createdBy.fullName,
             customer: {
               name: customerName(q.customer),
@@ -433,7 +434,7 @@ export class DocumentsService {
           title: `Credit note CN-${cn.number}`,
           html: creditNoteHtml(b, {
             label: `CN-${cn.number}`,
-            date: this.date(cn.issuedAt, tz),
+            date: shopDate(cn.issuedAt, tz),
             invoiceNumber: cn.invoice.number,
             processedBy: cn.createdBy.fullName,
             approvedBy: cn.approvedBy?.fullName ?? null,
@@ -487,10 +488,10 @@ export class DocumentsService {
         const gstPct = taxRateOn(
           rates.map((r) => ({
             ratePct: r.ratePct.toString(),
-            effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
-            effectiveTo: r.effectiveTo?.toISOString().slice(0, 10) ?? null,
+            effectiveFrom: columnDay(r.effectiveFrom),
+            effectiveTo: columnDay(r.effectiveTo),
           })),
-          shopDate(new Date(), tz),
+          shopDate(this.clock.now(), tz),
         ).toString();
         const t = purchaseTotals(
           o.lines.map((l) => ({ quantity: l.quantity, unitCost: l.unitCost.toString() })),
@@ -503,8 +504,8 @@ export class DocumentsService {
           title: `Purchase order ${label}`,
           html: purchaseOrderHtml(b, {
             label,
-            date: o.orderedAt?.toISOString().slice(0, 10) ?? null,
-            expectedAt: o.expectedAt?.toISOString().slice(0, 10) ?? null,
+            date: columnDay(o.orderedAt),
+            expectedAt: columnDay(o.expectedAt),
             status: o.status,
             orderedBy: o.createdBy.fullName,
             supplier: {
@@ -565,7 +566,7 @@ export class DocumentsService {
             label: `DN-${d.number}`,
             pickup: d.type === 'PICKUP',
             when: d.scheduledDate
-              ? `${d.scheduledDate.toISOString().slice(0, 10)}${d.windowStart ? `, ${d.windowStart}–${d.windowEnd ?? ''}` : ''}`
+              ? `${columnDay(d.scheduledDate)}${d.windowStart ? `, ${d.windowStart}–${d.windowEnd ?? ''}` : ''}`
               : 'to be arranged',
             invoiceNumber: d.invoice.number,
             customer: { name: customerName(d.invoice.customer), phone: d.invoice.customer.phone },

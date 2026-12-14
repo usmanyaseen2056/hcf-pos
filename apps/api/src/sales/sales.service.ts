@@ -6,7 +6,17 @@
  * activity log and an outbox event. If anything fails, nothing is kept and no number is used.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { lineAmounts, money, phoneDigits, round2, sum } from '@hcf/core';
+import {
+  lineAmounts,
+  money,
+  phoneDigits,
+  round2,
+  sum,
+  columnDay,
+  dayColumn,
+  shopDate,
+  addDays,
+} from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -15,7 +25,6 @@ import { Prisma } from '../generated/prisma/client.js';
 import type { DocStatus } from '../generated/prisma/enums.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -204,7 +213,7 @@ export class SalesService {
     }
 
     const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-    const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
+    const today = shopDate(this.clock.now(), settings.timeZone);
     const paymentDue = input.paymentDueDate ?? addDays(today, settings.paymentDueDays);
     if (paymentDue < today)
       throw refuse('BAD_DATE', 'The payment due date cannot be before the invoice date.');
@@ -214,7 +223,7 @@ export class SalesService {
     const invoice = await tx.invoice.create({
       data: {
         number: num.number,
-        paymentDueDate: new Date(`${paymentDue}T00:00:00Z`),
+        paymentDueDate: dayColumn(paymentDue),
         customerId: customer.id,
         createdById: by.userId,
         workstationId: by.workstationId,
@@ -414,7 +423,7 @@ export class SalesService {
   /** Today in the shop's time zone ("2026-12-12"). */
   private async shopToday(db: Pick<Tx, 'businessSettings'> = this.prisma) {
     const settings = await db.businessSettings.findUnique({ where: { id: 1 } });
-    return shopDate(this.clock.now(), settings?.timeZone || DEFAULT_TIME_ZONE);
+    return shopDate(this.clock.now(), settings?.timeZone);
   }
 
   async quotationDetail(id: string) {
@@ -440,7 +449,7 @@ export class SalesService {
     });
     if (!q) throw new AppError('NOT_FOUND', 'Estimate not found.', HttpStatus.NOT_FOUND);
     const today = await this.shopToday();
-    const validUntil = q.validUntil.toISOString().slice(0, 10);
+    const validUntil = columnDay(q.validUntil);
     const status = estimateStatus(q, today);
     const step = (at: Date | null, by: { fullName: string } | null) =>
       at ? { at: at.toISOString(), by: by?.fullName ?? '' } : null;
@@ -558,7 +567,7 @@ export class SalesService {
         kind: 'ESTIMATE',
         ...statusWhere[query.filter],
         // Past its valid-until date it counts as expired (shown under All only).
-        ...(query.filter === 'all' ? {} : { validUntil: { gte: new Date(`${today}T00:00:00Z`) } }),
+        ...(query.filter === 'all' ? {} : { validUntil: { gte: dayColumn(today) } }),
         ...(q
           ? {
               OR: [
@@ -588,7 +597,7 @@ export class SalesService {
         issuedAt: x.issuedAt.toISOString(),
         customer: customerName(x.customer),
         total: x.total.toFixed(2),
-        validUntil: x.validUntil.toISOString().slice(0, 10),
+        validUntil: columnDay(x.validUntil),
         status: estimateStatus(x, today),
       })),
       hasMore: rows.length > ESTIMATE_PAGE,
@@ -687,7 +696,7 @@ export class SalesService {
           kind: 'ESTIMATE',
           number: num.number,
           customerId: customer.id,
-          validUntil: new Date(`${validUntil}T00:00:00Z`),
+          validUntil: dayColumn(validUntil),
           itemsTotal: t.itemsTotal,
           discountTotal: t.discountTotal,
           deliveryCharge: t.deliveryCharge,
@@ -748,7 +757,7 @@ export class SalesService {
       const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
       if (!customer?.isActive) throw refuse('NO_CUSTOMER', 'Choose an active customer.');
       const today = await this.shopToday(tx);
-      const validUntil = input.validUntil ?? q.validUntil.toISOString().slice(0, 10);
+      const validUntil = input.validUntil ?? columnDay(q.validUntil);
       if (validUntil < today)
         throw refuse('BAD_DATE', 'The valid-until date is in the past: choose a new one.');
       const before = await tx.quotationLine.findMany({
@@ -761,7 +770,7 @@ export class SalesService {
         where: { id },
         data: {
           customerId: customer.id,
-          validUntil: new Date(`${validUntil}T00:00:00Z`),
+          validUntil: dayColumn(validUntil),
           itemsTotal: t.itemsTotal,
           discountTotal: t.discountTotal,
           deliveryCharge: t.deliveryCharge,
@@ -869,7 +878,7 @@ export class SalesService {
       quotationId: q.id,
       label: quoteLabel(q),
       customerId: q.customerId,
-      validUntil: q.validUntil.toISOString().slice(0, 10),
+      validUntil: columnDay(q.validUntil),
       cart,
     };
   }
@@ -882,7 +891,7 @@ export class SalesService {
     if (estimateStatus(q, today) === 'EXPIRED')
       throw refuse(
         'QUOTATION_EXPIRED',
-        `${quoteLabel(q)} was valid until ${q.validUntil.toISOString().slice(0, 10)}. Change the valid-until date first.`,
+        `${quoteLabel(q)} was valid until ${columnDay(q.validUntil)}. Change the valid-until date first.`,
       );
   }
 
@@ -952,7 +961,7 @@ export class SalesService {
                 : 'DRAFT';
       await tx.quotation.update({
         where: { id },
-        data: { validUntil: new Date(`${date}T00:00:00Z`), status },
+        data: { validUntil: dayColumn(date), status },
       });
       await this.activity.log(
         {
@@ -963,7 +972,7 @@ export class SalesService {
           entityId: id,
           details: {
             estimate: quoteLabel(q),
-            from: q.validUntil.toISOString().slice(0, 10),
+            from: columnDay(q.validUntil),
             to: date,
             ...(status !== q.status ? { status } : {}),
           },
@@ -1097,7 +1106,7 @@ export class SalesService {
     const today = await this.shopToday();
     const r = await this.prisma.quotation.updateMany({
       where: {
-        validUntil: { lt: new Date(`${today}T00:00:00Z`) },
+        validUntil: { lt: dayColumn(today) },
         status: { in: ['DRAFT', 'APPROVED', 'SENT', 'ACCEPTED'] },
       },
       data: { status: 'EXPIRED' },
@@ -1171,9 +1180,7 @@ export function estimateStatus(
   today: string,
 ): DocStatus {
   const open: DocStatus[] = ['DRAFT', 'APPROVED', 'SENT', 'ACCEPTED'];
-  return open.includes(q.status) && q.validUntil.toISOString().slice(0, 10) < today
-    ? 'EXPIRED'
-    : q.status;
+  return open.includes(q.status) && columnDay(q.validUntil) < today ? 'EXPIRED' : q.status;
 }
 
 /** The sale-screen cart kept with an estimate (for "Edit estimate"). */
@@ -1225,11 +1232,4 @@ function pieceQuantities(
   return Array.isArray(value)
     ? (value as unknown as { setItemId: string; quantity: number }[])
     : [];
-}
-
-/** "2026-11-20" + 7 → "2026-11-27". */
-export function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }

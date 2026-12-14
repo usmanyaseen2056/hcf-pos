@@ -3,8 +3,7 @@
  * files uploaded to the Owner's Google Drive (Phase 10).
  */
 import { Injectable } from '@nestjs/common';
-import { formatMoney } from '@hcf/core';
-import { localParts } from '../common/shop-time.js';
+import { formatMoney, shopDateTime } from '@hcf/core';
 import { Clock } from '../common/clock.js';
 import { PdfService } from '../sales/documents/pdf.service.js';
 import { DocumentsService } from '../sales/documents/documents.service.js';
@@ -45,9 +44,7 @@ export class ReportFilesService {
   /** "Made 2026-12-03 14:05 by Owner" in the shop's time. */
   async made(by: string): Promise<string> {
     const tz = await this.reports.timeZone();
-    const p = localParts(this.clock.now(), tz);
-    const two = (x: number) => String(x).padStart(2, '0');
-    return `Made ${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)} ${by}`;
+    return `Made ${shopDateTime(this.clock.now(), tz)} ${by}`;
   }
 
   async doc(req: ReportRequest, viewer: Viewer, by: string): Promise<ReportDoc> {

@@ -1,10 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
-import { changePct, round2, sharePct, sum } from '@hcf/core';
+import { changePct, round2, sharePct, sum, addDays, monthOf, weekOf } from '@hcf/core';
 import { RequirePermission, SignedIn } from '../auth/access.js';
 import { Auth, type AuthContext } from '../auth/auth-context.js';
 import { RestockService } from '../inventory/restock.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { addDays, monthOf, periodLabel, utcRange, weekOf } from '../reports/period.js';
+import { periodLabel, utcRange } from '../reports/period.js';
 import { ReportsService } from '../reports/reports.service.js';
 import { invoiceOwing } from '../sales/customers.service.js';
 import { FinanceService } from '../sales/finance.service.js';

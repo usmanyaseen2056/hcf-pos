@@ -1,13 +1,13 @@
+import { shopDateTime, addDays } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
-import type { Me } from '../api/session';
+import { usePublicSettings, type Me } from '../api/session';
 import { Dialog } from '../components/Dialog';
 import { ListTable } from '../components/ListTable';
 import { useToday } from '../reports/common';
 import { LoadState } from '../settings/common';
-import { formatLogTime } from '../time';
 
 export interface TaskRow {
   id: string;
@@ -40,10 +40,7 @@ export function dueText(t: TaskRow, today: string) {
   if (!t.dueDate) return '';
   if (t.dueToday) return 'due today';
   if (t.overdue) return `overdue · ${t.dueDate}`;
-  const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000)
-    .toISOString()
-    .slice(0, 10);
-  return t.dueDate === tomorrow ? 'due tomorrow' : `due ${t.dueDate}`;
+  return t.dueDate === addDays(today, 1) ? 'due tomorrow' : `due ${t.dueDate}`;
 }
 
 /** Tasks & instructions (docs/screens/Tasks.dc.html): Owner → Manager → Cashier. */
@@ -261,6 +258,7 @@ interface TaskDetail extends TaskRow {
 }
 
 function TaskDialog({ id, onClose }: { id: string; onClose: () => void }) {
+  const timeZone = usePublicSettings().data?.timeZone;
   const qc = useQueryClient();
   const q = useQuery({
     queryKey: ['tasks', 'one', id],
@@ -348,7 +346,7 @@ function TaskDialog({ id, onClose }: { id: string; onClose: () => void }) {
             {t.commentList.map((c) => (
               <li key={c.id} className="list__row" style={{ display: 'block' }}>
                 <span className="strong">{c.by}</span>{' '}
-                <span className="muted small">{formatLogTime(new Date(c.at))}</span>
+                <span className="muted small">{shopDateTime(new Date(c.at), timeZone)}</span>
                 <span className="block">{c.body}</span>
               </li>
             ))}

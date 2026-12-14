@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { money, round2, sum } from '@hcf/core';
+import { money, round2, sum, shopDateTime } from '@hcf/core';
 import ExcelJS from 'exceljs';
 import type { AuthContext } from '../auth/auth-context.js';
 import { Clock } from '../common/clock.js';
@@ -88,10 +88,14 @@ export class StockReportService {
   async excel(viewer: AuthContext): Promise<Buffer> {
     const r = await this.report(viewer);
     const seeCost = viewer.permissions.has('SEE_COST_PROFIT');
+    const settings = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Home Comfort POS';
     const sheet = wb.addWorksheet('Stock value');
-    sheet.addRow(['Stock value & low stock', `As of ${r.asOf.slice(0, 16).replace('T', ' ')} UTC`]);
+    sheet.addRow([
+      'Stock value & low stock',
+      `As of ${shopDateTime(new Date(r.asOf), settings?.timeZone)}`,
+    ]);
     sheet.addRow([]);
     const head = [
       'Category',

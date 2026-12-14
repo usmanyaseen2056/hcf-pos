@@ -7,9 +7,17 @@
  * Also: the owner's checklist 1–5, expenses (GST, void, receipt, link), tasks, dashboards,
  * PDF/Excel exports and who may see what.
  */
-import { gstReport, money, profitReport, roundToNickel, round2, sum } from '@hcf/core';
+import {
+  gstReport,
+  money,
+  profitReport,
+  roundToNickel,
+  round2,
+  sum,
+  dayColumn,
+  shopDate,
+} from '@hcf/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { shopDate } from '../src/common/shop-time.js';
 import { seedDemoOffice } from '../src/seed/demo-office.js';
 import { APP_HEADER, signIn, startTestApp, TestClock, type TestApp } from './support/app.js';
 import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
@@ -356,7 +364,7 @@ async function expectedProfit(from: string, to: string) {
     await t.prisma.creditNote.findMany({ include: { lines: { include: { component: true } } } })
   ).filter((n) => inPeriod(n.issuedAt));
   const expenses = await t.prisma.expense.findMany({
-    where: { date: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) } },
+    where: { date: { gte: dayColumn(from), lte: dayColumn(to) } },
   });
   return profitReport({
     invoices: invoices.map((i) => ({

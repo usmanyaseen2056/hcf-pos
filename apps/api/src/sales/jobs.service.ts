@@ -3,6 +3,7 @@
  * quotations every night. The jobs live in the shop's own PostgreSQL (schema "pgboss"), so they
  * survive a restart of the main PC. Turned off in tests (JOBS_ENABLED).
  */
+import { DEFAULT_TIME_ZONE } from '@hcf/core';
 import {
   Injectable,
   Logger,
@@ -31,7 +32,7 @@ export class JobsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (!this.config.values.JOBS_ENABLED) return;
     try {
       const settings = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
-      const tz = settings?.timeZone ?? 'America/Edmonton';
+      const tz = settings?.timeZone || DEFAULT_TIME_ZONE;
       const boss = new PgBoss({
         connectionString: this.config.values.DATABASE_URL,
         schema: 'pgboss',

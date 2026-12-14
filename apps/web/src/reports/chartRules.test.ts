@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays } from './common';
+import { addDays } from '@hcf/core';
 import { axisTicks, changeBadge, chartBars, compactMoney, shownLabels } from './chartRules';
 
 const days = (from: string, n: number, sales = '10.00') =>

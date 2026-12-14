@@ -6,6 +6,7 @@
  * longer each time (1, 2, 4 … up to 30 minutes) and "Upload now" tries again at once. The same
  * place in Drive is always the same file: uploading a report again replaces it (DriveFile).
  */
+import { DEFAULT_TIME_ZONE } from '@hcf/core';
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { rm, stat } from 'node:fs/promises';
 import { ActivityService } from '../activity/activity.service.js';
@@ -355,8 +356,8 @@ export class DriveService {
   /** In Drive too: the 30 newest daily backups and 7 years of monthly ones. */
   private async pruneBackups(files: DriveFiles) {
     const tz =
-      (await this.prisma.businessSettings.findUnique({ where: { id: 1 } }))?.timeZone ??
-      'America/Edmonton';
+      (await this.prisma.businessSettings.findUnique({ where: { id: 1 } }))?.timeZone ||
+      DEFAULT_TIME_ZONE;
     const rows = await this.prisma.driveFile.findMany({
       where: { path: { startsWith: `${DRIVE_BACKUPS}/` } },
     });

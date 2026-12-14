@@ -6,6 +6,7 @@
  * then is anything replaced. The old data folder is kept next to it ("…before-restore-<time>"),
  * never deleted.
  */
+import { shopDateTime } from '@hcf/core';
 import { mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import pg from 'pg';
@@ -58,7 +59,7 @@ export async function restoreBackup(opts: {
     say('Checking the backup file and the password…');
     const manifest = await readBackup(opts.file, opts.password, work);
     say(
-      `Backup made ${manifest.createdAt} (app ${manifest.app}): database + ${manifest.dataFiles} data files.`,
+      `Backup made ${shopDateTime(new Date(manifest.createdAt), manifest.timeZone)} (app ${manifest.app}): database + ${manifest.dataFiles} data files.`,
     );
 
     // 2. Is the target empty? Refuse to overwrite unless asked to.
@@ -87,7 +88,7 @@ export async function restoreBackup(opts: {
     // 4. Data folder: keep the old one, put the backup's in its place.
     say('Restoring the data folder (photos, logos)…');
     if (!dataEmpty) {
-      const stamp = (opts.now ?? new Date()).toISOString().replace(/[:.]/g, '-');
+      const stamp = shopDateTime(opts.now ?? new Date(), manifest.timeZone).replace(/[ :]/g, '-');
       const keep = join(parent, `${basename(opts.dataDir)}.before-restore-${stamp}`);
       await rename(opts.dataDir, keep);
       say(`The old data folder is kept as ${keep}.`);

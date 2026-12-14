@@ -1,5 +1,5 @@
 import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test';
-import { AYESHA, MARIA, signIn } from './helpers.js';
+import { AYESHA, MARIA, signIn, shopDate } from './helpers.js';
 
 /**
  * Phase 07 — returns, exchanges and store credit, clicked through as a person would. Runs after
@@ -83,7 +83,7 @@ async function finishedSale(codes: { code: string; pct?: string }[]) {
   const locations = await get<{ id: string; name: string }[]>('/api/inventory/locations');
   const d = await post<{ id: string }>(`/api/invoices/${sale.id}/deliveries`, {
     type: 'PICKUP',
-    date: new Date().toISOString().slice(0, 10),
+    date: shopDate(new Date()),
     items,
   });
   await post(`/api/deliveries/${d.id}/done`, {

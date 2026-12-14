@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { AYESHA, MARIA, mainMenu, OWNER, signIn, signOut } from './helpers.js';
+import { addDays, AYESHA, MARIA, mainMenu, OWNER, shopDate, signIn, signOut } from './helpers.js';
 
 /**
  * Phases 05 and 06 — the owner's checklists, clicked through as a person would
@@ -294,14 +294,9 @@ test('06-1. estimate, the Wave steps: create → approve → send → edit (back
   await expect(page.getByTestId('pos-estimate')).toBeDisabled();
   await chooseCustomer(page, 'Sarah Thompson');
   await page.getByTestId('pos-estimate').click();
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(
-    new Date(),
-  );
-  const plus30 = new Date(`${today}T12:00:00Z`);
-  plus30.setUTCDate(plus30.getUTCDate() + 30);
-  await expect(page.getByLabel('Price guaranteed until')).toHaveValue(
-    plus30.toISOString().slice(0, 10),
-  );
+  const today = shopDate(new Date());
+  const plus30 = addDays(today, 30);
+  await expect(page.getByLabel('Price guaranteed until')).toHaveValue(plus30);
   await page.getByTestId('estimate-save').click();
   const heading = page.getByRole('heading', { name: /^Estimate E-\d+$/ });
   await expect(heading).toBeVisible();
@@ -309,9 +304,7 @@ test('06-1. estimate, the Wave steps: create → approve → send → edit (back
   const id = page.url().split('/').pop()!;
   const status = page.getByTestId('estimate-status');
   await expect(status).toHaveText('Draft');
-  await expect(page.getByTestId('estimate-valid-until')).toHaveText(
-    plus30.toISOString().slice(0, 10),
-  );
+  await expect(page.getByTestId('estimate-valid-until')).toHaveText(plus30);
   // Each button only at its step; Convert only after Accepted (the server refuses it too).
   await expect(page.getByTestId('estimate-approve')).toBeEnabled();
   for (const b of ['estimate-send', 'estimate-mark-sent', 'estimate-accept', 'estimate-convert'])
@@ -389,9 +382,7 @@ test('06-2/3. schedule invoice 184 with Ali R. ($60); delivered collecting 1,276
   await page.getByRole('button', { name: 'Schedule delivery or pickup' }).click();
   const dialog = page.getByRole('dialog');
   // Today in the shop's time zone: the Deliveries page opens on today.
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(
-    new Date(),
-  );
+  const today = shopDate(new Date());
   // Same Date | Time window block as on the sale screen.
   await expect(dialog.getByLabel('Time window')).toBeDisabled();
   await dialog.getByLabel('Date').fill(today);

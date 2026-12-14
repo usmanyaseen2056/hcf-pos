@@ -1,10 +1,9 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, round2, sum } from '@hcf/core';
+import { money, round2, sum, shopDate } from '@hcf/core';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
-import { shopDate } from '../common/shop-time.js';
 import { Clock } from '../common/clock.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
@@ -646,10 +645,8 @@ export class InventoryService {
           countedQty: l.countedQty,
         }))
         .filter((l) => l.countedQty !== l.systemQty);
-      const { timeZone } = (await tx.businessSettings.findUnique({ where: { id: 1 } })) ?? {
-        timeZone: 'America/Edmonton',
-      };
-      const reason = `Stock count ${shopDate(this.clock.now(), timeZone)}`;
+      const settings = await tx.businessSettings.findUnique({ where: { id: 1 } });
+      const reason = `Stock count ${shopDate(this.clock.now(), settings?.timeZone)}`;
       let adjustmentId: string | null = null;
       if (diffs.length) {
         const adjustment = await tx.stockAdjustment.create({

@@ -1,8 +1,8 @@
 /** Client changes (2026-12-11): split payment preview and the estimate's guarantee date. */
+import { addDays } from '@hcf/core';
 import { describe, expect, it } from 'vitest';
 import { overpaymentNote, splitPreview, type SplitRow } from './PaymentPage';
 import { paymentBreakdown } from '../pages/DashboardPage';
-import { addDaysTo } from '../time';
 
 const row = (method: SplitRow['method'], amount: string): SplitRow => ({
   method,
@@ -80,7 +80,7 @@ describe('split payment preview (calculations §19)', () => {
 
 describe('estimate guarantee date', () => {
   it('defaults to 30 days after today, across month and year ends', () => {
-    expect(addDaysTo('2026-12-11', 30)).toBe('2027-01-10');
-    expect(addDaysTo('2026-02-01', 30)).toBe('2026-03-03');
+    expect(addDays('2026-12-11', 30)).toBe('2027-01-10');
+    expect(addDays('2026-02-01', 30)).toBe('2026-03-03');
   });
 });

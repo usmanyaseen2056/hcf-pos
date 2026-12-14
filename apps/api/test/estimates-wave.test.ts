@@ -6,9 +6,9 @@
  * stock or the sales reports; the invoice keeps the estimate's prices, discounts, pieces and
  * delivery, says "From estimate E-…" and is due "On receipt".
  */
+import { columnDay, shopDate } from '@hcf/core';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_TIME_ZONE, shopDate } from '../src/common/shop-time.js';
 import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { SalesService } from '../src/sales/sales.service.js';
 import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
@@ -65,7 +65,7 @@ beforeAll(async () => {
     data: { onHand: { increment: 10 } },
   });
   const settings = await t.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-  today = shopDate(new Date(), settings.timeZone || DEFAULT_TIME_ZONE);
+  today = shopDate(new Date(), settings.timeZone);
 });
 afterAll(async () => {
   await t.close();
@@ -224,7 +224,7 @@ describe('Estimates — the Wave flow (client 2026-12-12)', () => {
     expect(chairs.quantity).toBe(3);
     expect(invoice.lines.every((l) => l.fulfilment === 'DELIVERY')).toBe(true);
     // Payment due "On receipt" = the invoice date.
-    expect(invoice.paymentDueDate.toISOString().slice(0, 10)).toBe(today);
+    expect(columnDay(invoice.paymentDueDate)).toBe(today);
     const text = await pdfText('invoice', invoice.id);
     expect(text).toContain('On receipt');
     expect(text).toContain(`From estimate: E-${made.body.number as number}`);
@@ -326,7 +326,7 @@ describe('Estimates — the Wave flow (client 2026-12-12)', () => {
     });
     expect(inv.status).toBe(201);
     const invoice = await t.prisma.invoice.findUniqueOrThrow({ where: { id: inv.body.id } });
-    expect(invoice.paymentDueDate.toISOString().slice(0, 10)).toBe('2099-01-31');
+    expect(columnDay(invoice.paymentDueDate)).toBe('2099-01-31');
   });
 
   it('expired: the steps wait for a new valid-until date, which brings back the last step', async () => {

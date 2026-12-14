@@ -1,4 +1,4 @@
-import { formatMoney, purchaseTotals } from '@hcf/core';
+import { formatMoney, purchaseTotals, shopDateTime } from '@hcf/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, NavLink, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -8,7 +8,6 @@ import { ListTable } from '../components/ListTable';
 import { useLocations } from '../inventory/api';
 import { amountText, wholeNumber } from '../numbers';
 import { LoadState } from '../settings/common';
-import { formatLogTime } from '../time';
 import { usePublicSettings } from '../api/session';
 import {
   PURCHASING_LISTS,
@@ -719,7 +718,7 @@ function OrderForm({ order }: { order: OrderDetail | null }) {
 
 function ShopTime({ iso }: { iso: string }) {
   const tz = usePublicSettings().data?.timeZone;
-  return <>{formatLogTime(new Date(iso), tz)}</>;
+  return <>{shopDateTime(new Date(iso), tz)}</>;
 }
 
 function SpecialOrderPicker({

@@ -1,10 +1,10 @@
+import { DEFAULT_TIME_ZONE, columnDay, dayColumn, shopDate, addDays } from '@hcf/core';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ActivityService, changedFields } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { readAsset, saveAsset } from '../assets/asset-store.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { checkLogo } from './logo.js';
@@ -50,8 +50,6 @@ const BUSINESS_FIELDS = [
   'paymentDueDays',
   'thermalReceiptEnabled',
 ] as const;
-
-const dateOnly = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
 /** Settings screens. Every change writes the activity log with before → after. */
 @Injectable()
@@ -191,8 +189,8 @@ export class SettingsService {
       id: r.id,
       code: r.code,
       ratePct: r.ratePct.toFixed(4),
-      effectiveFrom: dateOnly(r.effectiveFrom),
-      effectiveTo: dateOnly(r.effectiveTo),
+      effectiveFrom: columnDay(r.effectiveFrom),
+      effectiveTo: columnDay(r.effectiveTo),
     }));
   }
 
@@ -214,15 +212,15 @@ export class SettingsService {
       where: { code: 'GST' },
       orderBy: { effectiveFrom: 'desc' },
     });
-    if (latest && dateOnly(latest.effectiveFrom)! >= input.effectiveFrom) {
+    if (latest && columnDay(latest.effectiveFrom) >= input.effectiveFrom) {
       throw new AppError(
         'RATE_NOT_AFTER_LATEST',
         'The new rate must start after the current one.',
         HttpStatus.BAD_REQUEST,
       );
     }
-    const start = new Date(`${input.effectiveFrom}T00:00:00Z`);
-    const dayBefore = new Date(start.getTime() - 24 * 3600 * 1000);
+    const start = dayColumn(input.effectiveFrom);
+    const dayBefore = dayColumn(addDays(input.effectiveFrom, -1));
     await this.prisma.$transaction(async (tx) => {
       if (latest)
         await tx.taxRate.update({ where: { id: latest.id }, data: { effectiveTo: dayBefore } });
@@ -239,7 +237,7 @@ export class SettingsService {
             ratePct: input.ratePct,
             effectiveFrom: input.effectiveFrom,
             previous: latest
-              ? { ratePct: latest.ratePct.toFixed(4), endsOn: dateOnly(dayBefore) }
+              ? { ratePct: latest.ratePct.toFixed(4), endsOn: columnDay(dayBefore) }
               : null,
           },
         },

@@ -4,7 +4,7 @@
  * Mark as accepted / Mark as rejected → Convert to invoice. Each button works only at its step;
  * the server checks the same rules.
  */
-import { formatMoney, money } from '@hcf/core';
+import { formatMoney, money, shopDate, shopDateTime } from '@hcf/core';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -12,7 +12,6 @@ import { api, errorMessage } from '../api/client';
 import { usePublicSettings } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
-import { formatLogTime, shopToday } from '../time';
 import { SALE_LISTS, openPdf } from './api';
 import { EmailDialog, EmailStatus } from './InvoicePage';
 import { PaymentDueField } from './PaymentDueField';
@@ -142,9 +141,9 @@ export function QuotationPage() {
         <LoadState query={q} />
       </section>
     );
-  const today = shopToday(new Date(), timeZone);
+  const today = shopDate(new Date(), timeZone);
   const when = (x: Done | null, verb: string) =>
-    x ? `${verb} ${formatLogTime(new Date(x.at), timeZone)} by ${x.by}` : '';
+    x ? `${verb} ${shopDateTime(new Date(x.at), timeZone)} by ${x.by}` : '';
   const older = d.kind === 'QUOTATION';
   const s = d.status;
   const refresh = () =>

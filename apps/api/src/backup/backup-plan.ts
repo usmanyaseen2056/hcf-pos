@@ -6,7 +6,7 @@
  * ("catch-up"). Kept: the 30 newest daily backups, and the first good backup of every month for
  * 7 years (CRA: six years).
  */
-import { localParts, zonedTimeToUtc } from '../common/shop-time.js';
+import { localParts, zonedTimeToUtc } from '@hcf/core';
 import { BACKUP_EXTENSION } from './backup-file.js';
 
 export const KEEP_DAILY = 30;

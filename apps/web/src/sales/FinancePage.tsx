@@ -1,4 +1,4 @@
-import { formatMoney } from '@hcf/core';
+import { formatMoney, shopDate } from '@hcf/core';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -7,7 +7,6 @@ import { usePublicSettings } from '../api/session';
 import { Dialog } from '../components/Dialog';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
-import { formatLogTime, shopToday } from '../time';
 
 export interface FinanceRow {
   id: string;
@@ -89,7 +88,7 @@ export function FinanceToCollectPage() {
           >
             {list.data.rows.map((r) => (
               <tr key={r.id} data-testid={`finance-row-${r.invoice?.label ?? r.id}`}>
-                <td>{formatLogTime(new Date(r.date), timeZone).slice(0, 10)}</td>
+                <td>{shopDate(new Date(r.date), timeZone)}</td>
                 <td>{r.company}</td>
                 <td>
                   {r.invoice ? (
@@ -118,7 +117,7 @@ export function FinanceToCollectPage() {
       {marking && (
         <MarkReceivedDialog
           row={marking}
-          today={shopToday(new Date(), timeZone)}
+          today={shopDate(new Date(), timeZone)}
           onClose={() => setMarking(null)}
         />
       )}

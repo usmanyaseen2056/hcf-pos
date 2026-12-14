@@ -8,15 +8,14 @@
  * Each file says when it was made. The same name is the same Drive file: it is replaced, never
  * copied. Made with the Owner's view (cost and profit), because only the Owner's Drive gets them.
  */
+import { localParts, monthOf, weekOf } from '@hcf/core';
 import { Injectable } from '@nestjs/common';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AuthContext } from '../auth/auth-context.js';
 import { Clock } from '../common/clock.js';
-import { localParts } from '../common/shop-time.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RestockService } from '../inventory/restock.service.js';
-import { monthOf, weekOf } from '../reports/period.js';
 import { ReportFilesService, type ReportRequest } from '../reports/report-files.service.js';
 import type { ReportDoc } from '../reports/report-document.js';
 import { ReportsService } from '../reports/reports.service.js';

@@ -1,4 +1,4 @@
-import { formatMoney, money } from '@hcf/core';
+import { formatMoney, money, shopDate, shopDateTime } from '@hcf/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -7,7 +7,6 @@ import { usePublicSettings, type Me } from '../api/session';
 import { Dialog } from '../components/Dialog';
 import { LoadState } from '../settings/common';
 import { describeDetails } from '../settings/ActivityTab';
-import { formatLogTime } from '../time';
 import {
   SALE_LISTS,
   openPdf,
@@ -61,13 +60,13 @@ export function historyWho(h: HistoryLine): string {
 }
 
 /** The details, without the approver's id or the refund already shown on its own line. */
-export function historyDetails(h: HistoryLine): string {
+export function historyDetails(h: HistoryLine, timeZone?: string): string {
   if (!h.details || typeof h.details !== 'object') return '';
   const d = { ...(h.details as Record<string, unknown>) };
   delete d.approvedBy;
   if (h.action === 'ORDER_CANCELLED') delete d.advance;
   if (h.action === 'REFUND_GIVEN') return typeof d.refund === 'string' ? d.refund : '';
-  return describeDetails(d);
+  return describeDetails(d, timeZone);
 }
 
 /** Order / invoice detail (docs/screens/OrderDetail.dc.html). */
@@ -118,7 +117,7 @@ export function InvoicePage({ me }: { me: Me }) {
             Invoice #{i.number}
           </h2>
           <p className="muted" style={{ margin: 0 }}>
-            {i.customer.name} · {formatLogTime(new Date(i.issuedAt), timeZone)} · served by{' '}
+            {i.customer.name} · {shopDateTime(new Date(i.issuedAt), timeZone)} · served by{' '}
             {i.servedBy}
             {i.quotation ? (
               <span data-testid="invoice-from-estimate">
@@ -129,7 +128,7 @@ export function InvoicePage({ me }: { me: Me }) {
             {i.paymentDueDate ? (
               <span data-testid="invoice-payment-due">
                 {' · payment due '}
-                {formatLogTime(new Date(i.issuedAt), timeZone).slice(0, 10) === i.paymentDueDate
+                {shopDate(new Date(i.issuedAt), timeZone) === i.paymentDueDate
                   ? 'on receipt'
                   : i.paymentDueDate}
               </span>
@@ -308,9 +307,9 @@ export function InvoicePage({ me }: { me: Me }) {
                 <li key={k} data-testid="history-line">
                   <span className="strong">{historyTitle(h)}</span>
                   <span className="muted small block">
-                    {formatLogTime(new Date(h.at), timeZone)}
+                    {shopDateTime(new Date(h.at), timeZone)}
                     {historyWho(h)}
-                    {historyDetails(h) ? ` · ${historyDetails(h)}` : ''}
+                    {historyDetails(h, timeZone) ? ` · ${historyDetails(h, timeZone)}` : ''}
                   </span>
                 </li>
               ))}
@@ -372,7 +371,7 @@ export function InvoicePage({ me }: { me: Me }) {
             </div>
             {i.payments.map((p) => (
               <div key={p.id} className="small">
-                {p.receipt} · {formatLogTime(new Date(p.at), timeZone)} · {p.method}
+                {p.receipt} · {shopDateTime(new Date(p.at), timeZone)} · {p.method}
                 {p.financeCompany ? ` (${p.financeCompany})` : ''} {formatMoney(p.amount)}
                 {p.reference ? ` · Ref ${p.reference}` : ''}
                 {p.status === 'PENDING_VERIFICATION' && (

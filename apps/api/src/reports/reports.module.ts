@@ -1,3 +1,4 @@
+import { monthOf, weekOf } from '@hcf/core';
 import { Controller, Get, HttpStatus, Module, Param, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { RequirePermission } from '../auth/access.js';
@@ -5,7 +6,7 @@ import { Auth, type AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { InventoryModule } from '../inventory/inventory.module.js';
 import { SalesModule } from '../sales/sales.module.js';
-import { monthOf, parsePeriod, weekOf, type Period } from './period.js';
+import { parsePeriod, type Period } from './period.js';
 import { m, reportExcel, reportHtml, type ReportDoc } from './report-document.js';
 import { ReportFilesService, type ReportKind } from './report-files.service.js';
 import { ReportsService, viewerOf } from './reports.service.js';
@@ -135,7 +136,7 @@ export class ReportsController {
     return {
       title: 'Stock value & low stock',
       period: 'As of today',
-      made: `${r.asOf.slice(0, 16).replace('T', ' ')} UTC ${by}`,
+      made: await this.files.made(by),
       kpis: [
         ...(cost ? [{ label: 'Stock value (at cost)', value: m(t.valueAtCost!) }] : []),
         { label: 'At selling price', value: m(t.valueAtPrice) },

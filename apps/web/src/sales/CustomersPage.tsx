@@ -1,4 +1,4 @@
-import { formatMoney, normalizePostalCode } from '@hcf/core';
+import { formatMoney, normalizePostalCode, shopDate } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -6,7 +6,6 @@ import { api, errorMessage } from '../api/client';
 import { usePublicSettings, type Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
-import { formatLogTime } from '../time';
 import {
   SALE_LISTS,
   customerTypeLabel,
@@ -168,7 +167,7 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
             {c.name}
           </h2>
           <span className="muted small">
-            Customer since {formatLogTime(new Date(c.since), timeZone).slice(0, 10)}
+            Customer since {shopDate(new Date(c.since), timeZone)}
           </span>
         </div>
         <Link className="btn btn--primary btn--small" to={`/pos?customer=${c.id}`}>
@@ -190,7 +189,7 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
           <p className="stat__value" data-testid="customer-credit">
             {formatMoney(c.storeCredit)}
           </p>
-          <StoreCreditHistory customerId={c.id} timeZone={timeZone ?? 'America/Edmonton'} />
+          <StoreCreditHistory customerId={c.id} timeZone={timeZone} />
         </div>
         <div className="card">
           <p className="stat__label muted">Total purchases</p>
@@ -365,7 +364,7 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
           )}
           {c.history.map((h) => (
             <tr key={`${h.kind}${h.id}`}>
-              <td className="nowrap">{formatLogTime(new Date(h.at), timeZone).slice(0, 10)}</td>
+              <td className="nowrap">{shopDate(new Date(h.at), timeZone)}</td>
               <td>
                 {h.kind === 'INVOICE' ? (
                   <Link to={`/sales/invoices/${h.id}`}>{h.label}</Link>
@@ -395,7 +394,13 @@ const CREDIT_SOURCE: Record<string, string> = {
 };
 
 /** Every change to the customer's store credit (Phase 07): returns add, payments use it. */
-function StoreCreditHistory({ customerId, timeZone }: { customerId: string; timeZone: string }) {
+function StoreCreditHistory({
+  customerId,
+  timeZone,
+}: {
+  customerId: string;
+  timeZone: string | undefined;
+}) {
   const [open, setOpen] = useState(false);
   const rows = useQuery({
     queryKey: ['customer', customerId, 'store-credit'],
@@ -418,7 +423,7 @@ function StoreCreditHistory({ customerId, timeZone }: { customerId: string; time
             <tbody>
               {rows.data?.map((r) => (
                 <tr key={r.id}>
-                  <td>{formatLogTime(new Date(r.at), timeZone).slice(0, 10)}</td>
+                  <td>{shopDate(new Date(r.at), timeZone)}</td>
                   <td>
                     {CREDIT_SOURCE[r.source] ?? r.source}
                     {r.note ? <span className="cell-sub">{r.note}</span> : null}

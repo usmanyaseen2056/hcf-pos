@@ -1,9 +1,9 @@
-import { formatMoney, money } from '@hcf/core';
+import { formatMoney, money, shopDate } from '@hcf/core';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
-import type { Me } from '../api/session';
+import { usePublicSettings, type Me } from '../api/session';
 import { useLocations } from '../inventory/api';
 import { LoadState } from '../settings/common';
 import { SALE_LISTS, openPdf, useCatalog, usePrice, type CartLine, type Fulfilment } from './api';
@@ -97,6 +97,7 @@ export function ReturnsPage({ me }: { me: Me }) {
 }
 
 function FindInvoice({ onPick }: { onPick: (id: string) => void }) {
+  const timeZone = usePublicSettings().data?.timeZone;
   const [search, setSearch] = useState('');
   const q = search.trim();
   const list = useQuery({
@@ -146,7 +147,7 @@ function FindInvoice({ onPick }: { onPick: (id: string) => void }) {
             {rows.map((r) => (
               <tr key={r.id}>
                 <td className="strong">{r.label}</td>
-                <td>{r.at.slice(0, 10)}</td>
+                <td>{shopDate(new Date(r.at), timeZone)}</td>
                 <td>{r.customer}</td>
                 <td className="num">{formatMoney(r.total)}</td>
                 <td>{r.status}</td>

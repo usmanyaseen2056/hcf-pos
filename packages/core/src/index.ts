@@ -21,3 +21,4 @@ export * from './address.js';
 export * from './reports.js';
 export * from './terms.js';
 export * from './services.js';
+export * from './shopTime.js';

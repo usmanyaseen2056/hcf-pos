@@ -7,6 +7,7 @@
  *  - only cell values are read: formulas are never run (their last saved result is used), links,
  *    pictures and macros are ignored; every value becomes plain text of at most 500 characters.
  */
+import { columnDay } from '@hcf/core';
 import { inflateRawSync } from 'node:zlib';
 import { HttpStatus } from '@nestjs/common';
 import ExcelJS from 'exceljs';
@@ -180,7 +181,7 @@ export function cellText(value: ExcelJS.CellValue): string {
   else if (typeof value === 'string') text = value;
   else if (typeof value === 'number') text = Number.isFinite(value) ? String(value) : '';
   else if (typeof value === 'boolean') text = value ? 'Yes' : 'No';
-  else if (value instanceof Date) text = value.toISOString().slice(0, 10);
+  else if (value instanceof Date) text = columnDay(value);
   else if ('richText' in value) text = value.richText.map((r) => r.text).join('');
   else if ('formula' in value || 'sharedFormula' in value) {
     const result = (value as { result?: ExcelJS.CellValue }).result;

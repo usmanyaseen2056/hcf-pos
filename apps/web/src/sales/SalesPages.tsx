@@ -1,4 +1,4 @@
-import { formatMoney } from '@hcf/core';
+import { formatMoney, shopDate } from '@hcf/core';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
@@ -6,7 +6,6 @@ import { api } from '../api/client';
 import { can, useMe, usePublicSettings } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
-import { formatLogTime } from '../time';
 import { openPdf, type EstimateDetail } from './api';
 import { EmailDialog, EmailStatus } from './InvoicePage';
 
@@ -150,7 +149,7 @@ export function SalesListPage() {
                 <td>
                   <Link to={link(r)}>{r.label}</Link>
                 </td>
-                <td className="nowrap">{formatLogTime(new Date(r.at), timeZone).slice(0, 10)}</td>
+                <td className="nowrap">{shopDate(new Date(r.at), timeZone)}</td>
                 <td>{r.customer}</td>
                 <td className="num">
                   {r.total.startsWith('≈')

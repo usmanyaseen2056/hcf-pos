@@ -1,5 +1,16 @@
 # Changelog
 
+## Dates always follow the shop's day (2026-12-13)
+
+- Fixed: between about 6 pm and midnight a finance payment taken that day could not be marked
+  received the same day. The check used the UTC date, which is already tomorrow in the evening.
+- One shared helper (`packages/core/src/shopTime.ts`) now works out every date on the server and on
+  the screens. The old private copies are gone, and the lint check refuses new ones.
+- Also corrected: the date column when looking up an invoice for a return; "As of … UTC" on the
+  Re-stock and Stock value lists (now shop time); times inside the activity log's details; the time
+  of task comments; the name of the folder kept by a restore; the dates of the sample data.
+- Tested at 11:30 pm shop time with the server, its database and the browser in other time zones.
+
 ## Reports: readable "Sales by day" chart (2026-12-13)
 
 - No amounts on the bars; the exact amount and number of sales show when pointing at a bar, with

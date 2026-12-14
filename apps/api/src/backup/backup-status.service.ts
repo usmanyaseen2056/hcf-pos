@@ -3,10 +3,10 @@
  * a missed or failed backup, no backup password, Drive not connected or uploads stuck, little
  * free disk space, and the database having stopped (written by the monitor in jobs.service.ts).
  */
+import { localParts, shopDate, addDays } from '@hcf/core';
 import { Injectable } from '@nestjs/common';
 import { formatBytes } from './format.js';
 import { Clock } from '../common/clock.js';
-import { localParts, shopDate } from '../common/shop-time.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { backupDue } from './backup-plan.js';
 import { BackupService, freeBytes } from './backup.service.js';
@@ -28,7 +28,7 @@ export function whenText(at: Date, now: Date, tz: string): string {
   const time = `${h}:${String(p.minute).padStart(2, '0')} ${p.hour < 12 ? 'am' : 'pm'}`;
   const day = shopDate(at, tz);
   if (day === shopDate(now, tz)) return `today ${time}`;
-  if (day === shopDate(new Date(now.getTime() - 24 * HOUR), tz)) return `yesterday ${time}`;
+  if (day === addDays(shopDate(now, tz), -1)) return `yesterday ${time}`;
   const month = new Date(Date.UTC(p.year, p.month - 1, 1)).toLocaleString('en-CA', {
     month: 'short',
     timeZone: 'UTC',

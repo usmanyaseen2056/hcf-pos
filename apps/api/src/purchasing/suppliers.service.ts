@@ -17,13 +17,16 @@ import {
   round2,
   sum,
   supplierBalance,
+  DEFAULT_TIME_ZONE,
+  columnDay,
+  dayColumn,
+  shopDate,
 } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import type { SupplierPayMethod } from '../generated/prisma/enums.js';
@@ -108,8 +111,6 @@ export const METHOD_LABEL: Record<SupplierPayMethod, string> = {
 const notFound = (what: string) =>
   new AppError('NOT_FOUND', `${what} not found.`, HttpStatus.NOT_FOUND);
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
-const day = (d: Date) => d.toISOString().slice(0, 10);
-const dateOnly = (d: string) => new Date(`${d}T00:00:00Z`);
 const s2 = (v: { toString(): string }) => money(v.toString()).toFixed(2);
 
 @Injectable()
@@ -168,7 +169,9 @@ export class SuppliersService {
       unpaidBills: s.bills.filter((b) => b.status !== 'PAID').length,
       openOrders: s.purchaseOrders.length,
       paidThisMonth: sum(
-        s.payments.filter((p) => day(p.paidAt).startsWith(month)).map((p) => p.amount.toString()),
+        s.payments
+          .filter((p) => columnDay(p.paidAt).startsWith(month))
+          .map((p) => p.amount.toString()),
       ).toFixed(2),
     }));
     return {
@@ -238,7 +241,7 @@ export class SuppliersService {
     };
     const entries: Entry[] = [
       ...s.bills.map((b) => ({
-        date: day(b.billDate),
+        date: columnDay(b.billDate),
         order: 0,
         kind: 'BILL' as const,
         id: b.id,
@@ -248,7 +251,7 @@ export class SuppliersService {
         void: b.status === 'VOID',
       })),
       ...s.payments.map((p) => ({
-        date: day(p.paidAt),
+        date: columnDay(p.paidAt),
         order: 1,
         kind: 'PAYMENT' as const,
         id: p.id,
@@ -257,7 +260,7 @@ export class SuppliersService {
         paid: s2(p.amount),
       })),
       ...s.returns.map((r) => ({
-        date: day(r.at),
+        date: columnDay(r.at),
         order: 2,
         kind: 'RETURN' as const,
         id: r.id,
@@ -288,8 +291,8 @@ export class SuppliersService {
         .map((b) => ({
           id: b.id,
           supplierBillNo: b.supplierBillNo,
-          billDate: day(b.billDate),
-          dueDate: b.dueDate ? day(b.dueDate) : null,
+          billDate: columnDay(b.billDate),
+          dueDate: columnDay(b.dueDate),
           po: b.goodsReceipt?.po ? `PO-${b.goodsReceipt.po.number}` : null,
           subtotal: s2(b.subtotal),
           taxTotal: s2(b.taxTotal),
@@ -311,7 +314,7 @@ export class SuppliersService {
         .map((b) => ({
           id: b.id,
           supplierBillNo: b.supplierBillNo,
-          billDate: day(b.billDate),
+          billDate: columnDay(b.billDate),
           open: billOpen(
             b.total.toString(),
             b.amountPaid.toString(),
@@ -341,7 +344,7 @@ export class SuppliersService {
         id: r.id,
         label: `GR-${r.number}`,
         po: r.po ? `PO-${r.po.number}` : null,
-        date: day(r.receivedAt),
+        date: columnDay(r.receivedAt),
         subtotal: t.subtotal.toFixed(2),
         taxTotal: t.gst.toFixed(2),
         total: t.total.toFixed(2),
@@ -385,8 +388,8 @@ export class SuppliersService {
           supplierId: supplier.id,
           supplierBillNo: input.supplierBillNo,
           goodsReceiptId: input.goodsReceiptId ?? null,
-          billDate: dateOnly(input.billDate),
-          dueDate: input.dueDate ? dateOnly(input.dueDate) : null,
+          billDate: dayColumn(input.billDate),
+          dueDate: dayColumn(input.dueDate),
           subtotal: input.subtotal,
           taxTotal: input.taxTotal,
           total: total.toFixed(2),
@@ -450,7 +453,7 @@ export class SuppliersService {
       const payment = await tx.supplierPayment.create({
         data: {
           supplierId: supplier.id,
-          paidAt: dateOnly(input.paidAt),
+          paidAt: dayColumn(input.paidAt),
           method: input.method,
           amount: input.amount,
           reference: input.reference,
@@ -503,7 +506,7 @@ export class SuppliersService {
     return {
       payments: rows.map((p) => ({
         id: p.id,
-        date: day(p.paidAt),
+        date: columnDay(p.paidAt),
         method: METHOD_LABEL[p.method],
         reference: p.reference,
         amount: s2(p.amount),
@@ -527,7 +530,7 @@ export class SuppliersService {
     });
     return rows.map((p) => ({
       id: p.id,
-      date: day(p.paidAt),
+      date: columnDay(p.paidAt),
       supplier: p.supplier.name,
       supplierId: p.supplierId,
       method: METHOD_LABEL[p.method],
@@ -696,7 +699,7 @@ export class SuppliersService {
     return rows.map((r) => ({
       id: r.id,
       label: `SR-${r.number}`,
-      date: day(r.at),
+      date: columnDay(r.at),
       supplier: r.supplier.name,
       items: r.lines.map(
         (l) =>

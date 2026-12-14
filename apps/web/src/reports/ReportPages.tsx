@@ -1,10 +1,9 @@
-import { formatMoney } from '@hcf/core';
+import { formatMoney, addDays, monthOf, dayColumn } from '@hcf/core';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../api/client';
 import { LoadState } from '../settings/common';
 import {
-  addDays,
   BackLink,
   Bars,
   Change,
@@ -12,7 +11,6 @@ import {
   Kpi,
   METHOD_LABEL,
   minus,
-  monthOf,
   PeriodPicker,
   usePeriod,
   useToday,
@@ -286,7 +284,7 @@ export function MonthlyReportPage() {
     m = monthOf(addDays(m.from, -1));
   }
   const name = (v: string) =>
-    new Date(`${v}-15T12:00:00Z`).toLocaleString('en-US', {
+    dayColumn(`${v}-15`).toLocaleString('en-US', {
       month: 'long',
       year: 'numeric',
       timeZone: 'UTC',

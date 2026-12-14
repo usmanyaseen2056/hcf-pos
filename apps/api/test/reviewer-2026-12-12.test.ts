@@ -2,9 +2,8 @@
  * Reviewer's browser test (2026-12-12), through the API: the exact rest typed as cash in a split,
  * "Payments collected" that adds up, and "Payment due" = On receipt unless chosen.
  */
-import { money, sum } from '@hcf/core';
+import { money, sum, DEFAULT_TIME_ZONE, columnDay, shopDate } from '@hcf/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_TIME_ZONE, shopDate } from '../src/common/shop-time.js';
 import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
 import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
 
@@ -88,7 +87,7 @@ describe('reviewer 2026-12-12', () => {
   it('payment due: the invoice date by default ("On receipt"); Settings days still work', async () => {
     const due = async (id: string) => {
       const i = await t.prisma.invoice.findUniqueOrThrow({ where: { id } });
-      const day = (d: Date) => Date.parse(`${d.toISOString().slice(0, 10)}T00:00:00Z`);
+      const day = (d: Date) => Date.parse(`${columnDay(d)}T00:00:00Z`);
       const issued = Date.parse(`${shopDate(i.issuedAt, DEFAULT_TIME_ZONE)}T00:00:00Z`);
       return (day(i.paymentDueDate) - issued) / 864e5;
     };

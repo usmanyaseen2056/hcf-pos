@@ -5,7 +5,7 @@
  * advance refunded or kept as store credit. Nothing is deleted.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { creditNote, formatMoney, money, round2 } from '@hcf/core';
+import { creditNote, formatMoney, money, round2, columnDay } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -121,7 +121,7 @@ export class InvoicesService {
           total: i.total.toFixed(2),
           balance: i.status === 'CANCELLED' ? null : owing.toFixed(2),
           delivery: next
-            ? `${next.type === 'PICKUP' ? 'Pickup' : 'Delivery'} ${next.scheduledDate?.toISOString().slice(0, 10) ?? '(no date)'}`
+            ? `${next.type === 'PICKUP' ? 'Pickup' : 'Delivery'} ${columnDay(next.scheduledDate) ?? '(no date)'}`
             : i.status === 'COMPLETED'
               ? 'Done'
               : '—',
@@ -169,7 +169,7 @@ export class InvoicesService {
           customer: customerName(x.customer),
           total: x.total.toFixed(2),
           balance: null,
-          delivery: `Valid until ${x.validUntil.toISOString().slice(0, 10)}`,
+          delivery: `Valid until ${columnDay(x.validUntil)}`,
           status: x.status.charAt(0) + x.status.slice(1).toLowerCase(),
         });
     }
@@ -334,7 +334,7 @@ export class InvoicesService {
       id: i.id,
       number: i.number,
       issuedAt: i.issuedAt.toISOString(),
-      paymentDueDate: i.paymentDueDate.toISOString().slice(0, 10),
+      paymentDueDate: columnDay(i.paymentDueDate),
       status: i.status,
       servedBy: i.createdBy.fullName,
       workstation: i.workstation?.name ?? null,
@@ -431,7 +431,7 @@ export class InvoicesService {
         status: d.status,
         statusLabel:
           d.type === 'PICKUP' && d.status === 'DONE' ? 'Picked up' : STATUS_LABEL[d.status],
-        date: d.scheduledDate?.toISOString().slice(0, 10) ?? null,
+        date: columnDay(d.scheduledDate),
         window: d.windowStart ? `${d.windowStart}–${d.windowEnd ?? ''}` : null,
         address: d.addressText,
         deliveryPerson: d.deliveryPerson

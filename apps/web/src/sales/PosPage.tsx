@@ -1,4 +1,4 @@
-import { formatMoney, money, percentOf } from '@hcf/core';
+import { formatMoney, money, percentOf, addDays, shopDate } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -32,7 +32,6 @@ import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 import { SetDialog, setChoice, type Taken } from './SetDialog';
 import { ServiceDialog, type ServiceLine } from './ServiceDialog';
 import { amountText, moneyProblem } from '../numbers';
-import { addDaysTo, shopToday } from '../time';
 import { PaymentDueField } from './PaymentDueField';
 
 const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryCharge: '0' };
@@ -143,7 +142,7 @@ export function PosPage({ me }: { me: Me }) {
   const [validUntil, setValidUntil] = useState<string | null>(null);
   // Invoice "Payment Due": "On receipt" unless Settings or the cashier says otherwise.
   const [paymentDue, setPaymentDue] = useState('');
-  const today = shopToday(new Date(), timeZone);
+  const today = shopDate(new Date(), timeZone);
   const [hideProfit, setHideProfit] = useState(false);
   const [delivery, setDelivery] = useState({
     date: '',
@@ -738,9 +737,9 @@ export function PosPage({ me }: { me: Me }) {
               disabled={!p || !customer || busy}
               onClick={() => {
                 setError(null);
-                const now = shopToday(new Date(), timeZone);
+                const now = shopDate(new Date(), timeZone);
                 setValidUntil(
-                  editing && editing.validUntil >= now ? editing.validUntil : addDaysTo(now, 30),
+                  editing && editing.validUntil >= now ? editing.validUntil : addDays(now, 30),
                 );
               }}
             >
@@ -869,7 +868,7 @@ export function PosPage({ me }: { me: Me }) {
               id="estimate-valid-until"
               className="input"
               type="date"
-              min={shopToday(new Date(), timeZone)}
+              min={shopDate(new Date(), timeZone)}
               value={validUntil}
               onChange={(e) => setValidUntil(e.target.value)}
             />

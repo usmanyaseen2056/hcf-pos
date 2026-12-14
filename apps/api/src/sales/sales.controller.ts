@@ -1,3 +1,4 @@
+import { shopDate } from '@hcf/core';
 import {
   Body,
   Controller,
@@ -18,7 +19,6 @@ import { RequirePermission } from '../auth/access.js';
 import { Auth, type AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { zodDto } from '../common/zod-validation.pipe.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -546,7 +546,7 @@ export class SalesController {
   @Get('deliveries')
   async deliveriesList(@Query('from') from?: string, @Query('to') to?: string) {
     const s = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
-    const today = shopDate(this.clock.now(), s?.timeZone ?? DEFAULT_TIME_ZONE);
+    const today = shopDate(this.clock.now(), s?.timeZone);
     const iso = /^\d{4}-\d{2}-\d{2}$/;
     return this.deliveries.list(
       from && iso.test(from) ? from : today,

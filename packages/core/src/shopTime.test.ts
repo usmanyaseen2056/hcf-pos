@@ -4,7 +4,21 @@
  * follow it.
  */
 import { describe, expect, it } from 'vitest';
-import { localParts, nextDailyCutoff, shopDate, zonedTimeToUtc } from './shop-time.js';
+import {
+  addDays,
+  columnDay,
+  dayColumn,
+  daysBetween,
+  localParts,
+  monthOf,
+  nextDailyCutoff,
+  shopDate,
+  shopDateTime,
+  startOfShopDay,
+  weekdayIndex,
+  weekOf,
+  zonedTimeToUtc,
+} from './shopTime.js';
 
 const TZ = 'America/Edmonton';
 const HOUR = 3600 * 1000;
@@ -64,5 +78,54 @@ describe('shop time', () => {
     expect(wall(lateNye)).toBe('2026-12-31 23:30');
     expect(shopDate(lateNye, TZ)).toBe('2026-12-31');
     expect(lateNye.getUTCDate()).toBe(1); // already 1 January in UTC
+  });
+
+  it('11:30 pm: still today in the shop, whatever time zone the computer is in', () => {
+    const before = process.env.TZ;
+    try {
+      for (const computer of ['UTC', 'Asia/Karachi', 'Pacific/Kiritimati', 'Pacific/Honolulu']) {
+        process.env.TZ = computer;
+        const late = at(2026, 12, 13, 23, 30);
+        expect(shopDate(late, TZ)).toBe('2026-12-13');
+        expect(shopDateTime(late, TZ)).toBe('2026-12-13 23:30');
+        expect(late.toISOString().slice(0, 10)).toBe('2026-12-14'); // the old, wrong way
+        // The day's limits: 11:30 pm is inside, 12:00 am the next day is not.
+        expect(startOfShopDay('2026-12-13', TZ).getTime()).toBeLessThan(late.getTime());
+        expect(startOfShopDay('2026-12-14', TZ).getTime() - late.getTime()).toBe(30 * 60 * 1000);
+        expect(columnDay(dayColumn('2026-12-13'))).toBe('2026-12-13');
+        expect(weekOf('2026-12-13')).toEqual({ from: '2026-12-07', to: '2026-12-13' });
+      }
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
+  it('no time zone set (or an empty one) = Calgary', () => {
+    const late = at(2026, 12, 13, 23, 30);
+    expect([shopDate(late), shopDate(late, null), shopDate(late, '')]).toEqual(
+      Array(3).fill('2026-12-13'),
+    );
+  });
+});
+
+describe('dates without a time', () => {
+  it('date columns: to text and back; empty stays empty', () => {
+    expect(dayColumn('2026-12-13').toISOString()).toBe('2026-12-13T00:00:00.000Z');
+    expect([columnDay(null), columnDay(undefined)]).toEqual([null, null]);
+    expect([dayColumn(null), dayColumn('')]).toEqual([null, null]);
+  });
+
+  it('adds and counts days across months, years and leap days', () => {
+    expect(addDays('2026-12-03', 1)).toBe('2026-12-04');
+    expect(addDays('2026-12-11', 30)).toBe('2027-01-10');
+    expect(addDays('2028-03-01', -1)).toBe('2028-02-29');
+    expect(daysBetween('2026-12-13', '2027-01-01')).toBe(19);
+  });
+
+  it('weeks are Monday to Sunday; months end on their last day', () => {
+    expect([weekdayIndex('2026-12-07'), weekdayIndex('2026-12-13')]).toEqual([0, 6]);
+    expect(weekOf('2026-12-31')).toEqual({ from: '2026-12-28', to: '2027-01-03' });
+    expect(monthOf('2028-02-10')).toEqual({ from: '2028-02-01', to: '2028-02-29' });
   });
 });

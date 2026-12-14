@@ -25,11 +25,12 @@ import {
   taxRateOn,
   type Discount,
   type PriceCheckReason,
+  columnDay,
+  shopDate,
 } from '@hcf/core';
 import { z } from 'zod';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import type { Tx } from '../db/transaction.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 
@@ -219,12 +220,12 @@ export async function priceCart(
   const settings = await db.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
   const user = await db.user.findUniqueOrThrow({ where: { id: viewer.userId } });
   const rates = await db.taxRate.findMany({ where: { code: 'GST' } });
-  const today = shopDate(now, settings.timeZone || DEFAULT_TIME_ZONE);
+  const today = shopDate(now, settings.timeZone);
   const taxRatePct = taxRateOn(
     rates.map((r) => ({
       ratePct: r.ratePct.toString(),
-      effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
-      effectiveTo: r.effectiveTo?.toISOString().slice(0, 10) ?? null,
+      effectiveFrom: columnDay(r.effectiveFrom),
+      effectiveTo: columnDay(r.effectiveTo),
     })),
     today,
   );

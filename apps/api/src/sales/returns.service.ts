@@ -23,6 +23,8 @@ import {
   round2,
   roundToNickel,
   sum,
+  shopDate,
+  addDays,
 } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
@@ -31,7 +33,6 @@ import type { AuthContext } from '../auth/auth-context.js';
 import { PermissionsService } from '../auth/permissions.service.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -150,7 +151,7 @@ export class ReturnsService {
   async returnable(invoiceId: string) {
     const i = await this.loadInvoice(this.prisma, invoiceId);
     const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-    const tz = settings.timeZone || DEFAULT_TIME_ZONE;
+    const tz = settings.timeZone;
     const today = shopDate(this.clock.now(), tz);
     const pieces = i.lines.flatMap((l) =>
       l.components.map((c) => {
@@ -319,7 +320,7 @@ export class ReturnsService {
       by.userId,
     );
     const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-    const tz = settings.timeZone || DEFAULT_TIME_ZONE;
+    const tz = settings.timeZone;
     const today = shopDate(this.clock.now(), tz);
     const late = i.lines
       .flatMap((l) => l.components)
@@ -775,10 +776,4 @@ function pieceLabel(
   const l = lines.find((x) => x.components.some((c) => c.id === componentId))!;
   const c = l.components.find((x) => x.id === componentId)!;
   return l.lineType === 'SET' ? `${l.description} — ${c.pieceName}` : l.description;
-}
-
-function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }

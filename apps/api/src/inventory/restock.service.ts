@@ -4,7 +4,7 @@
  * Last purchase cost only with SEE_COST_PROFIT.
  */
 import { Injectable } from '@nestjs/common';
-import { restockSuggestion, type RestockReason } from '@hcf/core';
+import { restockSuggestion, type RestockReason, shopDateTime } from '@hcf/core';
 import ExcelJS from 'exceljs';
 import type { AuthContext } from '../auth/auth-context.js';
 import { Clock } from '../common/clock.js';
@@ -185,10 +185,14 @@ export class RestockService {
   async excel(viewer: AuthContext, quantities: Record<string, number> = {}): Promise<Buffer> {
     const r = await this.list(viewer);
     const seeCost = viewer.permissions.has('SEE_COST_PROFIT');
+    const settings = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Home Comfort POS';
     const sheet = wb.addWorksheet('Re-stock');
-    sheet.addRow(['Re-stock list', `As of ${r.asOf.slice(0, 16).replace('T', ' ')} UTC`]).font = {
+    sheet.addRow([
+      'Re-stock list',
+      `As of ${shopDateTime(new Date(r.asOf), settings?.timeZone)}`,
+    ]).font = {
       bold: true,
     };
     sheet.addRow([`${r.count} item${r.count === 1 ? '' : 's'}`]);

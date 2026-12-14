@@ -3,10 +3,9 @@
  * an estimate. No stock, no cost; GST once per invoice; money off only with APPROVE_DISCOUNT and
  * never below $0; a service cannot be returned; a refund is never more than what was paid.
  */
-import { money, sum } from '@hcf/core';
+import { money, sum, shopDate } from '@hcf/core';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_TIME_ZONE, shopDate } from '../src/common/shop-time.js';
 import { seedBase } from '../src/seed/base.js';
 import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
 import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
@@ -39,7 +38,7 @@ beforeAll(async () => {
     data: { onHand: { increment: 20 } },
   });
   const settings = await p.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-  today = shopDate(new Date(), settings.timeZone || DEFAULT_TIME_ZONE);
+  today = shopDate(new Date(), settings.timeZone);
 });
 afterAll(async () => {
   await t.close();

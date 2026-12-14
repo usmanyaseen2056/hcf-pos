@@ -2,7 +2,7 @@
  * The rules of the "Sales by day" chart (2026-12-13), without a browser: which bars, which labels,
  * which gridlines. It only groups the report's own figures; no total is worked out here.
  */
-import { formatMoney, money, sum } from '@hcf/core';
+import { formatMoney, money, sum, dayColumn, monthOf } from '@hcf/core';
 
 export interface ChartDay {
   day: string;
@@ -24,16 +24,11 @@ export const groupingOf = (days: number): Grouping =>
   days <= 31 ? 'day' : days <= 90 ? 'week' : 'month';
 
 const text = (day: string, options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(
-    new Date(`${day}T00:00:00Z`),
-  );
+  new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(dayColumn(day));
 const shortDay = (day: string) => text(day, { month: 'short', day: 'numeric' });
 const dayNumber = (day: string) => Number(day.slice(8));
 
-const endOfMonth = (day: string) => {
-  const [y, m] = day.split('-').map(Number) as [number, number];
-  return new Date(Date.UTC(y, m, 0)).getUTCDate();
-};
+const endOfMonth = (day: string) => dayNumber(monthOf(day).to);
 
 /** Up to 31 days: which bars have a number: every 5th, the first and the last (never 30 and 31). */
 function numbered(days: ChartDay[], k: number): boolean {

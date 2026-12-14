@@ -1,29 +1,12 @@
-import { formatMoney, money } from '@hcf/core';
+import { formatMoney, money, shopDate, addDays, weekOf, monthOf } from '@hcf/core';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { usePublicSettings } from '../api/session';
-import { shopToday } from '../time';
 import { changeBadge } from './chartRules';
-
-/** Shop-day arithmetic on "YYYY-MM-DD" (no time zone involved). */
-export function addDays(day: string, n: number): string {
-  return new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-}
-const weekday = (day: string) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
-export const weekOf = (day: string) => {
-  const from = addDays(day, -weekday(day));
-  return { from, to: addDays(from, 6) };
-};
-export const monthOf = (day: string) => {
-  const [y, m] = day.split('-').map(Number) as [number, number];
-  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const mm = String(m).padStart(2, '0');
-  return { from: `${y}-${mm}-01`, to: `${y}-${mm}-${String(last).padStart(2, '0')}` };
-};
 
 export function useToday(): string {
   const tz = usePublicSettings().data?.timeZone;
-  return shopToday(new Date(), tz);
+  return shopDate(new Date(), tz);
 }
 
 export type Preset = 'today' | 'week' | 'month' | 'lastMonth' | 'custom';

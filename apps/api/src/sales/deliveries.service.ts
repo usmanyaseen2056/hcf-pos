@@ -5,13 +5,12 @@
  * collected (a payment), and a "Delivery payment" expense for the driver pay, linked to the invoice.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, round2 } from '@hcf/core';
+import { money, round2, columnDay, dayColumn, shopDate } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -185,7 +184,7 @@ export class DeliveriesService {
         number: num.number,
         invoiceId,
         type: input.type,
-        scheduledDate: input.date ? new Date(`${input.date}T00:00:00Z`) : null,
+        scheduledDate: dayColumn(input.date),
         windowStart: input.windowStart,
         windowEnd: input.windowEnd,
         addressId: address?.id ?? null,
@@ -230,7 +229,7 @@ export class DeliveriesService {
       where: {
         OR: [
           {
-            scheduledDate: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) },
+            scheduledDate: { gte: dayColumn(from), lte: dayColumn(to) },
           },
           { scheduledDate: null, status: { in: ['SCHEDULED', 'OUT_FOR_DELIVERY'] } },
         ],
@@ -267,7 +266,7 @@ export class DeliveriesService {
       type: d.type,
       status: d.status,
       statusLabel: STATUS_LABEL[d.status],
-      date: d.scheduledDate?.toISOString().slice(0, 10) ?? null,
+      date: columnDay(d.scheduledDate),
       windowStart: d.windowStart,
       windowEnd: d.windowEnd,
       invoiceId: d.invoice.id,
@@ -340,9 +339,7 @@ export class DeliveriesService {
       if (input.addressId && !address)
         throw refuse('NO_ADDRESS', 'Choose one of the customer’s addresses.');
       const data = {
-        ...(input.date !== undefined
-          ? { scheduledDate: input.date ? new Date(`${input.date}T00:00:00Z`) : null }
-          : {}),
+        ...(input.date !== undefined ? { scheduledDate: dayColumn(input.date) } : {}),
         ...(input.windowStart !== undefined ? { windowStart: input.windowStart } : {}),
         ...(input.windowEnd !== undefined ? { windowEnd: input.windowEnd } : {}),
         ...(address ? { addressId: address.id, addressText: addressText(address) } : {}),
@@ -479,7 +476,7 @@ export class DeliveriesService {
           invoiceId,
           {
             type: 'PICKUP',
-            date: shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE),
+            date: shopDate(this.clock.now(), settings.timeZone),
             windowStart: null,
             windowEnd: null,
             addressId: null,
@@ -639,9 +636,7 @@ export class DeliveriesService {
         const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
         const expense = await tx.expense.create({
           data: {
-            date: new Date(
-              `${shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE)}T00:00:00Z`,
-            ),
+            date: dayColumn(shopDate(this.clock.now(), settings.timeZone)),
             categoryId: category.id,
             amountTotal: round2(pay).toFixed(2),
             gstAmount: '0',

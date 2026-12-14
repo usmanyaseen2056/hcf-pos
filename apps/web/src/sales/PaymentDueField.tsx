@@ -1,5 +1,5 @@
+import { addDays } from '@hcf/core';
 import { useState } from 'react';
-import { addDaysTo } from '../time';
 
 /** The choices of "Payment due" (reviewer 2026-12-12): 0 days = "On receipt" (the invoice date). */
 export const DUE_DAYS = [0, 15, 30];
@@ -30,8 +30,8 @@ export function PaymentDueField({
 }) {
   const [picking, setPicking] = useState(false);
   const options = [...new Set([...DUE_DAYS, defaultDays])].sort((a, b) => a - b);
-  const current = value || addDaysTo(today, defaultDays);
-  const days = options.find((n) => addDaysTo(today, n) === current);
+  const current = value || addDays(today, defaultDays);
+  const days = options.find((n) => addDays(today, n) === current);
   // An empty value is the default again (e.g. after "Clear"), so the date box closes.
   const showDate = value !== '' && (picking || days === undefined);
   return (
@@ -52,7 +52,7 @@ export function PaymentDueField({
             }
             const n = Number(e.target.value);
             setPicking(false);
-            onChange(n === defaultDays ? '' : addDaysTo(today, n));
+            onChange(n === defaultDays ? '' : addDays(today, n));
           }}
         >
           {options.map((n) => (

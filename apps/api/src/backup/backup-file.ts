@@ -45,6 +45,8 @@ export interface BackupManifest {
   format: 1;
   app: string;
   createdAt: string;
+  /** The shop's time zone (backups since 2026-12-13), so restoring shows shop time. */
+  timeZone?: string;
   kind: string;
   database: string;
   dataFiles: number;

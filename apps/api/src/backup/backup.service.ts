@@ -5,6 +5,7 @@
  * queued for the Owner's Google Drive. Made at closing time, or as soon as the main PC is on again
  * if it was off then, or when the Owner presses "Back up now". Never blocks a sale.
  */
+import { DEFAULT_TIME_ZONE } from '@hcf/core';
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -15,7 +16,6 @@ import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE } from '../common/shop-time.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { APP_VERSION } from '../version.js';
@@ -260,6 +260,7 @@ export class BackupService {
         manifest: {
           app: APP_VERSION,
           createdAt: now.toISOString(),
+          timeZone: tz,
           kind,
           database: parseDatabaseUrl(DATABASE_URL).database,
         },

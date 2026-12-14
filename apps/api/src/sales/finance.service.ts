@@ -5,13 +5,12 @@
  * Companies are deactivated, never deleted; nothing here deletes a record.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { round2, sum } from '@hcf/core';
+import { round2, sum, columnDay, dayColumn, shopDate } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { runInTransaction } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { customerName } from './customers.service.js';
@@ -131,7 +130,7 @@ export class FinanceService {
       customer: { id: p.customerId, name: customerName(p.customer) },
       amount: p.amount.toFixed(2),
       reference: p.reference,
-      receivedOn: p.financeReceivedAt?.toISOString().slice(0, 10) ?? null,
+      receivedOn: columnDay(p.financeReceivedAt),
       receivedBy: p.financeReceivedBy?.fullName ?? null,
     }));
     return {
@@ -167,17 +166,18 @@ export class FinanceService {
       if (p.financeReceivedAt)
         throw refuse(
           'ALREADY_RECEIVED',
-          `Already marked received on ${p.financeReceivedAt.toISOString().slice(0, 10)}.`,
+          `Already marked received on ${columnDay(p.financeReceivedAt)}.`,
         );
       const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-      const today = shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE);
+      const today = shopDate(this.clock.now(), settings.timeZone);
       if (input.receivedOn > today) throw refuse('BAD_DATE', 'The date cannot be in the future.');
-      if (input.receivedOn < p.receivedAt.toISOString().slice(0, 10))
+      // The sale's day in the shop: at 7 pm it is already tomorrow in UTC.
+      if (input.receivedOn < shopDate(p.receivedAt, settings.timeZone))
         throw refuse('BAD_DATE', 'The date cannot be before the sale’s finance payment.');
       await tx.payment.update({
         where: { id: p.id },
         data: {
-          financeReceivedAt: new Date(`${input.receivedOn}T00:00:00Z`),
+          financeReceivedAt: dayColumn(input.receivedOn),
           financeReceivedById: by.userId,
         },
       });

@@ -5,6 +5,8 @@ import {
   percentOf,
   purchaseTotals,
   type MoneyInput,
+  shopDate,
+  shopDateTime,
 } from '@hcf/core';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
@@ -15,7 +17,6 @@ import { ListTable } from '../components/ListTable';
 import { amountText, wholeNumber } from '../numbers';
 import { usePublicSettings } from '../api/session';
 import { LoadState } from '../settings/common';
-import { formatLogTime, shopToday } from '../time';
 import {
   BILL_STATUS,
   useGstPct,
@@ -33,7 +34,7 @@ import { PurchasingTabs, useRefreshPurchasing } from './PurchasingPages';
 const MONEY = /^\d{1,8}(\.\d{1,2})?$/;
 /** Today in the shop's time zone (from Settings), for date fields. */
 function useToday() {
-  return shopToday(new Date(), usePublicSettings().data?.timeZone);
+  return shopDate(new Date(), usePublicSettings().data?.timeZone);
 }
 const owes = (balance: string) =>
   money(balance).isNegative()
@@ -517,7 +518,7 @@ function SupplierFiles({
   };
   const rows = (q.data ?? []).filter((f) => showAll || f.isActive);
   const hidden = (q.data ?? []).filter((f) => !f.isActive).length;
-  const when = (iso: string) => formatLogTime(new Date(iso), timeZone).slice(0, 16);
+  const when = (iso: string) => shopDateTime(new Date(iso), timeZone);
   return (
     <section className="stack" aria-label="Files">
       <div className="row" style={{ justifyContent: 'space-between' }}>

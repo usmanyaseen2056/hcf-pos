@@ -3,10 +3,10 @@
  * (calculations §3, §4, §5, §6, §13), permissions checked on the server, and what must never happen
  * (no stock → no invoice and no number used; walk-in balance; double payment of pending money).
  */
+import { DEFAULT_TIME_ZONE, columnDay, shopDate } from '@hcf/core';
 import nodemailer from 'nodemailer';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEFAULT_TIME_ZONE, shopDate } from '../src/common/shop-time.js';
 import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { EmailService } from '../src/sales/email.service.js';
 import { SalesService } from '../src/sales/sales.service.js';
@@ -177,7 +177,7 @@ describe('Phase 05 — sale, sets, payments', () => {
     const doc = await getDocumentProxy(new Uint8Array(pdf.body as Buffer));
     const text = (await extractText(doc, { mergePages: true })).text.replace(/\s+/g, ' ');
     const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: invoice184.id } });
-    const due = inv.paymentDueDate.toISOString().slice(0, 10);
+    const due = columnDay(inv.paymentDueDate);
     // Default Payment Due = the invoice date: "On receipt" (Settings, reviewer 2026-12-12).
     expect(due).toBe(shopDate(inv.issuedAt, DEFAULT_TIME_ZONE));
     for (const words of [
@@ -213,7 +213,7 @@ describe('Phase 05 — sale, sets, payments', () => {
     const ok = await post(ayesha, '/api/sales', { ...cart, paymentDueDate: '2099-03-15' });
     expect(ok.status).toBe(201);
     const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: ok.body.id as string } });
-    expect(inv.paymentDueDate.toISOString().slice(0, 10)).toBe('2099-03-15');
+    expect(columnDay(inv.paymentDueDate)).toBe('2099-03-15');
     const html = (await t.app.get(DocumentsService).html('invoice', inv.id)).html;
     expect(html).toContain('March 15, 2099');
     expect(html).not.toContain('<th class="num">Discount</th>'); // no discounted line

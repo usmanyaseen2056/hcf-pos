@@ -2,6 +2,9 @@
 import os from 'node:os';
 import { expect, type Page } from '@playwright/test';
 
+/** The shop's dates, the same helper the app uses (built by "pnpm install"). */
+export { addDays, shopDate } from '../packages/core/dist/index.js';
+
 /** Demo logins (pnpm db:seed). */
 export const OWNER = { name: 'Owner', password: 'owner123' };
 export const AYESHA = { name: 'Ayesha K.', password: 'ayesha123' };

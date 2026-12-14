@@ -1,12 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { formatMoney } from '@hcf/core';
+import { formatMoney, shopDate } from '@hcf/core';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { api } from '../api/client';
 import { usePublicSettings } from '../api/session';
-import { shopToday } from '../time';
 import { FormField, LoadState, Status, useSave } from './common';
 
 // ── Tax ──────────────────────────────────────────────────────────────────
@@ -92,7 +91,7 @@ export function TaxTab() {
               id="t-from"
               className="input"
               type="date"
-              min={shopToday(new Date(), timeZone)}
+              min={shopDate(new Date(), timeZone)}
               {...form.register('effectiveFrom')}
             />
           </FormField>
