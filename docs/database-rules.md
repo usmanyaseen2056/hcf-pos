@@ -60,6 +60,7 @@ the API is bypassed (run SQL directly in the test).
 ## Indexes beyond the schema
 
 - `CREATE INDEX ON "Customer" (lower(email))`, and a trigram index on `"Customer"` name + phone and on `"Product".name` / `"Sku".code` for fast POS search (`pg_trgm`).
+- Customer search (2026-12-13): a trigram index on the lower-case full, first and last name, email and phone digits, and an index in the list's A→Z order (migration `customer_search_indexes`). The expressions must match `CustomersService.search` exactly.
 - Partial index: `"StockReservation" ("skuId") WHERE status = 'ACTIVE'`.
 - *(2026-12-11)* `"Customer" (lower("firstName") text_pattern_ops)` and the same on `lower("lastName")`: customer search by the first letters of a name stays fast with thousands of customers.
 - Partial index: `"OutboxEvent" (id) WHERE "sentAt" IS NULL`.

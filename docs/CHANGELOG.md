@@ -1,5 +1,12 @@
 # Changelog
 
+## Faster customer search (2026-12-13)
+
+- With 50,000 customers a search takes a few hundredths of a second in the database instead of two to
+  four tenths. Same customers in the same order: the old search is kept in the test and compared.
+- Two indexes were added to the customer table (migration `customer_search_indexes`). No customer
+  data is changed. `pnpm db:migrate` (or the Windows upgrade) applies it.
+
 ## PDF and Excel compare like the screen (2026-12-13)
 
 - The Sales and Monthly reports as PDF, as Excel and on Google Drive now also say "New" when the

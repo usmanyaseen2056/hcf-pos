@@ -10,7 +10,7 @@ import type { AuthContext } from '../auth/auth-context.js';
 import { quoteLabel, quoteName } from './doc-labels.js';
 import { AppError } from '../common/app-error.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const text = (max: number) =>
@@ -80,6 +80,9 @@ export const invoiceOwing = (i: {
   return owing.isNegative() ? round2('0') : owing;
 };
 
+/** The most customers a search shows. */
+const SEARCH_LIMIT = 100;
+
 @Injectable()
 export class CustomersService {
   constructor(
@@ -89,43 +92,65 @@ export class CustomersService {
 
   /**
    * Search (client 2026-12-11): A→Z by name. "M" finds customers whose first OR last name starts
-   * with M (indexed prefix, migration finance_split_estimates); name matches first, then phone /
-   * email, then (3+ letters) names containing it or spelled closely (pg_trgm). Active only; old
-   * walk-in records are hidden.
+   * with M; name matches first, then phone / email, then (3+ letters) names containing it or
+   * spelled closely (pg_trgm, similarity 0.3). Active only; old walk-in records are hidden.
+   *
+   * Asked in those three steps, and a later step only while the list has room: customers of an
+   * earlier step always come first, so the answer is the same as asking everything at once. Each
+   * step uses an index (migration customer_search_indexes), so keep the expressions as they are.
    */
   async search(q: string) {
     const term = q.trim().toLowerCase();
     const digits = phoneDigits(term);
     const like = term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
-    const rows = term
-      ? await this.prisma.$queryRaw<{ id: string }[]>`
-          WITH hits AS (
-            SELECT id, 0 AS rank FROM "Customer"
-            WHERE lower("firstName") LIKE ${`${like}%`} OR lower("lastName") LIKE ${`${like}%`}
-              OR lower("firstName" || ' ' || coalesce("lastName",'')) LIKE ${`${like}%`}
-            UNION ALL
-            SELECT id, 1 FROM "Customer"
-            WHERE (${digits.length >= 3} AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE ${`%${digits}%`})
-              OR (${term.length >= 3} AND lower(coalesce(email,'')) LIKE ${`%${like}%`})
-            UNION ALL
-            SELECT id, 2 FROM "Customer"
-            WHERE ${term.length >= 3} AND (
-              lower("firstName" || ' ' || coalesce("lastName",'')) LIKE ${`%${like}%`}
-              OR similarity("firstName" || ' ' || coalesce("lastName",''), ${term}) > 0.3
-              OR similarity("firstName", ${term}) > 0.3
-              OR similarity(coalesce("lastName",''), ${term}) > 0.3)
-          )
-          SELECT c.id FROM (SELECT id, min(rank) AS rank FROM hits GROUP BY id) h
-          JOIN "Customer" c ON c.id = h.id
-          WHERE c."isActive" AND c."mergedIntoId" IS NULL AND c.type <> 'WALK_IN'
-          ORDER BY h.rank, lower(c."firstName"), lower(coalesce(c."lastName",'')), c.id
-          LIMIT 100`
-      : await this.prisma.$queryRaw<{ id: string }[]>`
-          SELECT id FROM "Customer"
-          WHERE "isActive" AND "mergedIntoId" IS NULL AND type <> 'WALK_IN'
-          ORDER BY lower("firstName"), lower(coalesce("lastName",'')), id
-          LIMIT 100`;
-    const ids = rows.map((r) => r.id);
+    const fullName = Prisma.sql`lower("firstName" || ' ' || coalesce("lastName", ''))`;
+    const startsWith = term
+      ? Prisma.sql`lower("firstName") LIKE ${`${like}%`} OR lower("lastName") LIKE ${`${like}%`}
+          OR ${fullName} LIKE ${`${like}%`}`
+      : Prisma.sql`true`;
+    const phoneOrEmail: Prisma.Sql[] = [];
+    if (digits.length >= 3)
+      phoneOrEmail.push(
+        Prisma.sql`regexp_replace(coalesce(phone, ''), '\\D', '', 'g') LIKE ${`%${digits}%`}`,
+      );
+    if (term.length >= 3)
+      phoneOrEmail.push(Prisma.sql`lower(coalesce(email, '')) LIKE ${`%${like}%`}`);
+    const similar = Prisma.sql`${fullName} LIKE ${`%${like}%`} OR ${fullName} % ${term}
+      OR lower("firstName") % ${term} OR lower(coalesce("lastName", '')) % ${term}`;
+
+    const shown = Prisma.sql`"isActive" AND "mergedIntoId" IS NULL AND type <> 'WALK_IN'`;
+    const byName = Prisma.sql`lower("firstName"), lower(coalesce("lastName", '')), id`;
+    const ask = (matches: Prisma.Sql) => this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Customer" WHERE ${shown} AND (${matches})
+      ORDER BY ${byName} LIMIT ${SEARCH_LIMIT}`;
+    /**
+     * "Contains / spelled closely" matches either thousands or a handful, and PostgreSQL cannot tell
+     * which. Thousands: the start of the list already fills the answer. A handful: the text index
+     * finds them all (MATERIALIZED = find first, sort after; not a walk through every customer).
+     */
+    const askLoosely = async (matches: Prisma.Sql): Promise<{ id: string }[]> => {
+      const start = await this.prisma.$queryRaw<{ id: string }[]>`
+        WITH start AS MATERIALIZED (
+          SELECT id, "firstName", "lastName" FROM "Customer" WHERE ${shown}
+          ORDER BY ${byName} LIMIT 2000)
+        SELECT id FROM start WHERE ${matches} ORDER BY ${byName} LIMIT ${SEARCH_LIMIT}`;
+      if (start.length === SEARCH_LIMIT) return start;
+      return this.prisma.$queryRaw<{ id: string }[]>`
+        WITH found AS MATERIALIZED (
+          SELECT id, "firstName", "lastName" FROM "Customer" WHERE ${shown} AND (${matches}))
+        SELECT id FROM found ORDER BY ${byName} LIMIT ${SEARCH_LIMIT}`;
+    };
+
+    const steps: (() => Promise<{ id: string }[]>)[] = [() => ask(startsWith)];
+    if (phoneOrEmail.length) steps.push(() => ask(Prisma.join(phoneOrEmail, ' OR ')));
+    if (term.length >= 3) steps.push(() => askLoosely(similar));
+    // Each step gives a full list: at most `found.size` of them are repeats of earlier steps.
+    const found = new Set<string>();
+    for (const step of steps) {
+      if (found.size >= SEARCH_LIMIT) break;
+      for (const r of await step()) found.add(r.id);
+    }
+    const ids = [...found].slice(0, SEARCH_LIMIT);
     const customers = await this.prisma.customer.findMany({
       where: { id: { in: ids } },
       include: { addresses: { orderBy: { isDefault: 'desc' } } },
