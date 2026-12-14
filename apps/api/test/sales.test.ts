@@ -503,6 +503,13 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
       .get(`/api/documents/quotation/${est.body.id as string}.pdf`)
       .buffer(true);
     expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+    // Acceptance item 11: what is printed — fixed price until the date, and a line to sign.
+    const printed = (await t.app.get(DocumentsService).html('quotation', est.body.id as string))
+      .html;
+    expect(printed).toContain('ESTIMATE — price guaranteed until 2026-12-26');
+    expect(printed).toContain('The prices below are fixed until 2026-12-26.');
+    expect(printed).toContain('<div>Customer signature</div>');
+    expect(printed).not.toMatch(/quotation/i);
     // The old rough estimates cannot be made any more (only read).
     expect((await post(maria, '/api/estimates', { customerId: ids.sarah, lines: [] })).status).toBe(
       404,
