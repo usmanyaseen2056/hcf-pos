@@ -514,7 +514,9 @@ export class SalesController {
 
   @RequirePermission('SALE_CREATE')
   @Post('email')
-  sendEmail(@Body() body: EmailDto, @Auth() auth: AuthContext) {
+  async sendEmail(@Body() body: EmailDto, @Auth() auth: AuthContext) {
+    // An estimate leaves the shop only after "Approve draft", also through this address.
+    if (body.kind === 'quotation') await this.sales.assertCanEmail(body.id);
     return this.email.queue(body, auth);
   }
 

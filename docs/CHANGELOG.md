@@ -1,5 +1,22 @@
 # Changelog
 
+## Fixes from the audit before go-live (2026-12-13)
+
+- **First-time setup** asks for the Owner, the shop details (GST number, address and postal code
+  required), the logo and the first invoice number on one page, and saves them together. Before, a
+  new shop could not sell until Settings → Business was filled in, without a clear message.
+- The **GST number** may no longer be empty in Settings → Business.
+- **Cash** (calculations §4): the refund of a cancelled order is rounded to 5¢ and the rounding is
+  recorded, like a return. Cash typed as the exact balance settles the invoice with the rounding.
+- A return lists each piece once (the server refuses it twice).
+- An accepted **estimate** becomes an invoice at its guaranteed price even when the cost rose and
+  "Block" is chosen below the minimum profit. A Draft estimate cannot be emailed.
+- A customer cannot be changed to "walk-in" any more.
+- **Email** waits as long as there is no internet (it gave up after about 50 hours) and is never
+  sent twice. Email, Google Drive and backup jobs start by themselves when the database is ready
+  later than the app.
+- The Windows package never contains a local `secrets` folder.
+
 ## Faster customer search (2026-12-13)
 
 - With 50,000 customers a search takes a few hundredths of a second in the database instead of two to

@@ -6,7 +6,7 @@
 import { DEFAULT_TIME_ZONE, columnDay, shopDate } from '@hcf/core';
 import nodemailer from 'nodemailer';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { EmailService } from '../src/sales/email.service.js';
 import { SalesService } from '../src/sales/sales.service.js';
@@ -692,9 +692,29 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
       status: 'QUEUED',
       problem: expect.stringMatching(/not set up/) as string,
     });
-    service.testTransport = nodemailer.createTransport({ jsonTransport: true });
+    const row = () =>
+      t.prisma.outboxEvent.findFirstOrThrow({
+        where: { entity: 'Email', entityId: sale.body.id as string },
+      });
+    const tries = (await row()).attempts;
     try {
+      // No internet: the email waits, and the try is not counted (it never "gives up" offline).
+      service.testTransport = nodemailer.createTransport({
+        host: '127.0.0.1',
+        port: 9,
+        connectionTimeout: 2000,
+      });
       await service.sendQueued();
+      expect((await row()).attempts).toBe(tries);
+      expect((await row()).sentAt).toBeNull();
+
+      // "Send now" and the minute job at the same moment: sent once.
+      const transport = nodemailer.createTransport({ jsonTransport: true });
+      const sendMail = vi.spyOn(transport, 'sendMail');
+      service.testTransport = transport;
+      await Promise.all([service.sendQueued(), service.sendQueued()]);
+      const toSarah = sendMail.mock.calls.filter(([m]) => m.to === 'sarah.t@example.com');
+      expect(toSarah).toHaveLength(1);
     } finally {
       service.testTransport = null;
     }

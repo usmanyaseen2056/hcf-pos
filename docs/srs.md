@@ -248,7 +248,7 @@ service and no live remote dashboard.
 
 | **Function**                               | **Owner**           | **Manager**              | **Cashier**               |
 |--------------------------------------------|---------------------|--------------------------|---------------------------|
-| Sell, estimates, quotations, take payments | Yes                 | Yes                      | Yes                       |
+| Sell, make estimates, take payments        | Yes                 | Yes                      | Yes                       |
 | Remove a piece from a set at POS           | Yes                 | Yes                      | Yes (within profit floor) |
 | Discount within own limit                  | Yes                 | Yes (limit set by Owner) | Yes (e.g. 10%)            |
 | Approve above limit / below profit floor   | Yes                 | If granted               | No                        |
@@ -573,7 +573,8 @@ Bank transfer is not offered (removed at client request).
 
 ## 10.1 Confirmed policy
 
-- Return/exchange within **2 days**.
+- Return/exchange within **14 days** of delivery or pickup *(owner, 2026-12-02; before: 2 days)*;
+  the number of days is a setting (Settings → Business).
 
 - No damaged-furniture return option.
 
@@ -583,8 +584,7 @@ Bank transfer is not offered (removed at client request).
 
 ## 10.2 System behaviour
 
-- Window: 2 days from invoice date; for delivered items, from delivery
-  date **\[Pending: recommended\]**. Outside the window needs Owner
+- Window: 14 days (setting) from the day each piece was delivered or picked up. Outside the window needs Owner
   override with reason.
 
 - Every return creates a **credit note** linked to the invoice and
@@ -606,7 +606,7 @@ Bank transfer is not offered (removed at client request).
 
 > **Legal review:** Statutory rights for defective goods may apply in
 > Alberta regardless of store policy. The "no damaged returns" policy
-> and the 2-day window should be reviewed by the client's lawyer; the
+> and the return window should be reviewed by the client's lawyer; the
 > system keeps an Owner-only exception path.
 
 # 11. Tax
@@ -966,7 +966,7 @@ PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 | **\#** | **Item**                       | **Decision required**                   | **Recommended default**       | **Who / before**     |
 |--------|--------------------------------|-----------------------------------------|-------------------------------|----------------------|
 | 1      | Return window start            | From delivery date for delivered items? | Yes                           | Owner · Phase 5      |
-| 2      | Damaged returns & 2-day policy | Legal review                            | Keep policy + Owner exception | Lawyer · Phase 5     |
+| 2      | Damaged returns & return window | Legal review                            | Keep policy + Owner exception | Lawyer · Phase 5     |
 | 3      | Estimate / quotation wording   | Legal wording on printouts              | As in screen designs          | Lawyer · Phase 4     |
 | 4      | Store credit                   | When allowed; expiry?                   | Customer's choice; no expiry  | Owner · Phase 5      |
 | 5      | Deposit on cancellation        | Refundable?                             | Owner decides per case        | Owner · Phase 4      |

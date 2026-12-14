@@ -176,6 +176,15 @@ describe('Estimates — the Wave flow (client 2026-12-12)', () => {
       (await post(maria, `/api/quotations/${id}/send`, { to: 'sarah@example.com' })).body.code,
     ).toBe('WRONG_STEP');
 
+    // Nor can a Draft leave by the general email address.
+    const draftEmail = await post(maria, '/api/email', {
+      kind: 'quotation',
+      id,
+      to: 'sarah@example.com',
+    });
+    expect([draftEmail.status, draftEmail.body.code]).toEqual([409, 'WRONG_STEP']);
+    expect(await t.prisma.outboxEvent.count({ where: { entity: 'Email', entityId: id } })).toBe(0);
+
     expect((await status(id, 'APPROVED')).status).toBe(200);
     d = await detail(id);
     expect(d.status).toBe('APPROVED');
@@ -305,6 +314,53 @@ describe('Estimates — the Wave flow (client 2026-12-12)', () => {
     expect((await status(id, 'ACCEPTED')).body.code).toBe('WRONG_STEP');
     expect((await post(maria, `/api/quotations/${id}/convert`, {})).body.code).toBe('NOT_ACCEPTED');
     expect((await status(id, 'APPROVED')).status).toBe(200);
+  });
+
+  it('the guaranteed price holds when the cost rises, even with "Block" below the minimum profit', async () => {
+    const cart = {
+      customerId: ids.sarah,
+      lines: [
+        {
+          kind: 'ITEM',
+          skuId: ids.osloWalnut,
+          quantity: 1,
+          discount: null,
+          fulfilment: 'PICKUP',
+        },
+      ],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const made = await post(maria, '/api/quotations', { ...cart, validUntil: null });
+    const id = made.body.id as string;
+    for (const step of ['APPROVED', 'SENT', 'ACCEPTED'])
+      expect((await status(id, step)).status).toBe(200);
+    const total = (await detail(id)).totals.total;
+
+    const sku = await t.prisma.sku.findUniqueOrThrow({ where: { id: ids.osloWalnut } });
+    const before = await t.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    await t.prisma.sku.update({ where: { id: sku.id }, data: { avgCost: sku.price } });
+    await t.prisma.businessSettings.update({
+      where: { id: 1 },
+      data: { belowFloorAction: 'BLOCK' },
+    });
+    try {
+      // A new sale at that price is blocked; the accepted estimate still becomes an invoice.
+      const sale = await post(maria, '/api/sales', cart);
+      expect(sale.status).toBe(409);
+      const inv = await post(maria, `/api/quotations/${id}/convert`, {});
+      expect(inv.status, JSON.stringify(inv.body)).toBe(201);
+      const saved = await t.prisma.invoice.findUniqueOrThrow({
+        where: { id: inv.body.id as string },
+      });
+      expect(saved.total.toFixed(2)).toBe(total);
+    } finally {
+      await t.prisma.sku.update({ where: { id: sku.id }, data: { avgCost: sku.avgCost } });
+      await t.prisma.businessSettings.update({
+        where: { id: 1 },
+        data: { belowFloorAction: before.belowFloorAction },
+      });
+    }
   });
 
   it('Mark as rejected locks it; a payment due date can be chosen when converting', async () => {

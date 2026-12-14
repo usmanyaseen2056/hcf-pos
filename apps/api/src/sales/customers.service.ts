@@ -323,6 +323,9 @@ export class CustomersService {
       const before = id ? await tx.customer.findUnique({ where: { id } }) : null;
       if (id && !before)
         throw new AppError('NOT_FOUND', 'Customer not found.', HttpStatus.NOT_FOUND);
+      // Old walk-in records keep their type; nobody else becomes one.
+      if (before && input.type === 'WALK_IN' && before.type !== 'WALK_IN')
+        throw invalid('Choose Regular or Credit: walk-in customers are no longer used.', 'type');
       const customer = before
         ? await tx.customer.update({
             where: { id: before.id },

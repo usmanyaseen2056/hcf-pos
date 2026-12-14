@@ -378,7 +378,7 @@ payments" — the Owner, or a Manager it is given to; whoever has it sees purcha
   how sizes are given) and selects it, without leaving the product form. Needs "Products".
 - **New sale — one delivery per sale**: one **Fulfilment** choice (Delivery or Pickup) for the whole
   sale instead of one per line, so the cart never shows two delivery lines. Pickup clears the
-  delivery charge. The same single choice is used when a quotation is converted to an invoice.
+  delivery charge. The same single choice is used when an estimate is converted to an invoice.
 - **New sale — pieces of a set in the cart**: under a set line, "One less …" / "Remove …" and
   "One more …" / "Put back …" change the pieces (e.g. 3 of 4 chairs); the price follows
   calculations §5. The last piece cannot be removed (remove the line instead).
@@ -393,7 +393,7 @@ payments" — the Owner, or a Manager it is given to; whoever has it sees purcha
   than "From".
 - **Sign-in limit**: 10 tries a minute per computer, always on in production. Only the browser
   tests turn it off (`SIGN_IN_LIMIT=off`, refused in production).
-- **New sale — buttons** "Estimate" and "Quotation"; **bigger product photos** (about twice the
+- **New sale — button** "Estimate" (it replaced "Quotation" on 2026-12-11); **bigger product photos** (about twice the
   size); click a photo to see it full size, click the name/price part to add it.
 - **Suppliers**: the form says **Company name**; lists show the company first and the contact person
   under it. Each supplier has a **Payments** list (date, amount, method, reference, recorded by)

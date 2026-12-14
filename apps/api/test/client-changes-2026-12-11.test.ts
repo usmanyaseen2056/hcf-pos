@@ -28,6 +28,8 @@ const ids = {
   prairie: '',
 };
 
+const put = (agent: typeof owner, url: string, body: object) =>
+  agent.put(url).set(APP_HEADER).send(body);
 const post = (agent: typeof owner, url: string, body: object) =>
   agent.post(url).set(APP_HEADER).send(body);
 const get = (agent: typeof owner, url: string) => agent.get(url).set(APP_HEADER);
@@ -182,6 +184,12 @@ describe('3. every sale and estimate needs a customer with a name and a phone', 
     expect(walkIn.status).toBe(400);
     const ok = await post(ayesha, '/api/customers', { firstName: 'Lena', phone: '403 555 8100' });
     expect(ok.status).toBe(201);
+    const change = await put(ayesha, `/api/customers/${ok.body.id as string}`, {
+      firstName: 'Lena',
+      phone: '403 555 8100',
+      type: 'WALK_IN',
+    });
+    expect([change.status, change.body.code]).toEqual([400, 'VALIDATION_FAILED']);
   });
 });
 

@@ -645,7 +645,12 @@ export async function priceCart(
     // A valid quotation's prices were approved when it was made: no PIN again when converting.
     const reasons = options.skipLimitCheck ? [] : found;
     const result: PricedLine['check']['result'] =
-      check?.result === 'blocked' ? 'blocked' : reasons.length ? 'needsPin' : 'ok';
+      // … and "Block" does not stop a price guaranteed on an accepted estimate (cost rose since).
+      check?.result === 'blocked' && !options.skipLimitCheck
+        ? 'blocked'
+        : reasons.length
+          ? 'needsPin'
+          : 'ok';
     if (result === 'blocked')
       problems.push(
         `${d.description}: below the lowest allowed price (${check!.lowestAllowedPrice.toFixed(2)}).`,

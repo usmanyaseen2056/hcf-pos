@@ -25,7 +25,17 @@ if (deploy.status !== 0) process.exit(deploy.status ?? 1);
 
 // pnpm deploy copies the whole apps/api folder: never ship this Mac's own data, backups or tests
 // to the shop (the main PC makes its own C:\HCF-POS\data and backups).
-for (const local of ['data', 'backups', 'e2e-data', 'e2e-backups', 'test', 'test-data', '.env'])
+for (const local of [
+  'data',
+  'backups',
+  'secrets',
+  'e2e-data',
+  'e2e-backups',
+  'test',
+  'test-data',
+  'test-backups',
+  '.env',
+])
   await rm(join(out, 'apps', 'api', local), { recursive: true, force: true });
 
 await cp(join(root, 'apps', 'web', 'dist'), join(out, 'apps', 'web', 'dist'), { recursive: true });
