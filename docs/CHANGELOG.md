@@ -1,5 +1,15 @@
 # Changelog
 
+## Address suggestions: a proper dropdown (2026-12-13)
+
+- Picking a suggestion fills the address, city, province and postal code and closes the list. It
+  searches again only when someone types in the address box.
+- The list lies over the form (it no longer pushes it down): street in bold, "City, AB T2G 1J8"
+  under it, light gold on the chosen row, at most 5 rows, the source in small print at the bottom.
+- Keyboard: ↑ / ↓ move, Enter picks, Esc closes only the list. Clicking outside closes it too.
+- The same box in "Add new customer" and on the Customers page, now for every address there.
+- Screens only: Canada-only results with Calgary and Alberta first were already done by the server.
+
 ## Product lists load twice as fast (2026-12-13)
 
 - Opening the sale screen, the Inventory cards, Re-stock and the stock report read only the columns

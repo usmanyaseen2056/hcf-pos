@@ -3,31 +3,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../api/client';
 import { Dialog } from '../components/Dialog';
+import { AddressField } from './AddressField';
 import { customerTypeLabel, useCustomers, type CustomerSummary } from './api';
-
-/** Address suggestions while typing (only when the shop set it up and the internet works). */
-export function useAddressSuggestions(text: string) {
-  const [list, setList] = useState<
-    { line1: string; city: string; province: string; postalCode: string }[]
-  >([]);
-  const [attribution, setAttribution] = useState<string | null>(null);
-  useEffect(() => {
-    if (text.trim().length < 4) return;
-    const timer = setTimeout(() => {
-      api<{ enabled: boolean; suggestions: typeof list; attribution?: string }>(
-        `/addresses/suggest?q=${encodeURIComponent(text)}`,
-        { background: true },
-      )
-        .then((r) => {
-          setList(r.enabled ? r.suggestions : []);
-          setAttribution(r.attribution ?? null);
-        })
-        .catch(() => setList([]));
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [text]);
-  return { suggestions: text.trim().length < 4 ? [] : list, attribution };
-}
 
 export interface NewCustomerFields {
   firstName: string;
@@ -125,7 +102,6 @@ export function NewCustomerForm({
   const [saving, setSaving] = useState(false);
   const [dupes, setDupes] = useState<CustomerSummary[]>([]);
   const qc = useQueryClient();
-  const { suggestions, attribution } = useAddressSuggestions(f.line1);
   const set = (patch: Partial<NewCustomerFields>) => setF((x) => ({ ...x, ...patch }));
 
   // The duplicate warning, while the phone or email is typed …
@@ -237,41 +213,20 @@ export function NewCustomerForm({
             onChange={(e) => set({ email: e.target.value })}
           />
         </div>
-        <div className="field form-grid__full">
-          <label htmlFor="nc-address">Address — start typing</label>
-          <input
-            id="nc-address"
-            className="input"
-            value={f.line1}
-            onChange={(e) => set({ line1: e.target.value })}
-          />
-          {suggestions.length > 0 && (
-            <div className="stack">
-              {suggestions.map((s) => (
-                <button
-                  key={`${s.line1}${s.postalCode}`}
-                  type="button"
-                  className="choice small"
-                  onClick={() =>
-                    set({
-                      line1: s.line1,
-                      city: s.city || f.city,
-                      province: s.province || f.province,
-                      postalCode: s.postalCode,
-                    })
-                  }
-                >
-                  {s.line1}, {s.city}, {s.province} {s.postalCode}
-                </button>
-              ))}
-              {attribution && (
-                <span className="muted small">
-                  Address suggestions {attribution}. You can always type the address by hand.
-                </span>
-              )}
-            </div>
-          )}
-        </div>
+        <AddressField
+          id="nc-address"
+          label="Address — start typing"
+          value={f.line1}
+          onType={(line1) => set({ line1 })}
+          onPick={(s) =>
+            set({
+              line1: s.line1,
+              city: s.city || f.city,
+              province: s.province || f.province,
+              postalCode: s.postalCode,
+            })
+          }
+        />
         <div className="field">
           <label htmlFor="nc-city">City</label>
           <input
