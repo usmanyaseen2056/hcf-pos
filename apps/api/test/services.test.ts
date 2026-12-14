@@ -225,7 +225,7 @@ describe('Service lines on a sale', () => {
     expect(await stock()).toBe(before);
     // Printed like an item line.
     const text = await pdfText('invoice', sale.id);
-    expect(text).toContain('Assembly — Bedroom, 2nd floor');
+    expect(text).toContain('Assembly Bedroom, 2nd floor');
     expect(text).toContain('75.00');
     expect(text).toContain('1,442.70');
     expect(await pdfText('thermal', sale.id)).toContain('Assembly');
@@ -312,7 +312,8 @@ describe('Price adjustment (the only negative amount)', () => {
     expect(i.lines[1]!.approvedById).toBe(ids.maria);
     expect(i.lines[0]!.components[0]!.allocatedAmount.toFixed(2)).toBe('1099.00');
     const text = await pdfText('invoice', sale.id);
-    expect(text).toContain('Price adjustment — Sofa price difference');
+    expect(text).toContain('Price adjustment Sofa price difference'); // under the line
+    expect(await pdfText('thermal', sale.id)).toContain('Sofa price difference');
     expect(text).toContain('-$200.00');
     // Adding money needs nobody.
     expect((await price(ayesha, [sofa, service(ids.adjustment, '50')])).body.needsApproval).toBe(
@@ -363,8 +364,8 @@ describe('Returns and cancelling', () => {
   it('20.10: cancelled before delivery → the credit note equals the invoice, services listed', async () => {
     const sale = await sell(owner, [
       sofa,
-      service(ids.assembly, '75.00'),
-      service(ids.adjustment, '-50.00'),
+      service(ids.assembly, '75.00', 'Bedroom, 2nd floor'),
+      service(ids.adjustment, '-50.00', 'Sofa price difference'),
     ]);
     const c = await post(owner, `/api/invoices/${sale.id}/cancel`, {
       reason: 'Other',
@@ -379,6 +380,35 @@ describe('Returns and cancelling', () => {
     });
     expect(sum(cn.lines.map((l) => l.amount.toString())).toFixed(2)).toBe(cn.subtotal.toFixed(2));
     expect(cn.lines.map((l) => l.description)).toContain('Service: Assembly');
+    // Each row has its GST: 1,249.00 + 75.00 = 1,324.00, GST 66.20.
+    expect(cn.lines.map((l) => [l.amount.toFixed(2), l.taxAmount.toFixed(2)])).toEqual([
+      ['1249.00', '62.45'],
+      ['75.00', '3.75'],
+    ]);
+    const text = await pdfText('credit-note', cn.id);
+    expect(text).toContain('Service: Assembly Bedroom, 2nd floor 1 75.00 3.75 78.75');
+    expect(text).toContain(
+      'Sofa price difference · $50.00 off, already taken from the items above',
+    );
+  });
+
+  it('a cancelled $200 item: row 200.00 + 10.00 = 210.00; an older note without row GST reprints right', async () => {
+    const sale = await sell(owner, [service(ids.assembly, '200.00', 'Wall unit')]);
+    const c = await post(owner, `/api/invoices/${sale.id}/cancel`, {
+      reason: 'Other',
+      approverId: ids.maria,
+      pin: '2468',
+    });
+    expect([c.status, c.body.total]).toEqual([200, '210.00']);
+    const cn = await t.prisma.creditNote.findFirstOrThrow({ where: { invoiceId: sale.id } });
+    const row = 'Service: Assembly Wall unit 1 200.00 10.00 210.00';
+    expect(await pdfText('credit-note', cn.id)).toContain(row);
+    // As saved before 2026-12-14: 0.00 GST on the row.
+    await t.prisma.creditNoteLine.updateMany({
+      where: { creditNoteId: cn.id },
+      data: { taxAmount: '0' },
+    });
+    expect(await pdfText('credit-note', cn.id)).toContain(row);
   });
 });
 
@@ -399,8 +429,8 @@ describe('Estimate with services', () => {
     ]);
     expect(d.body.totals).toMatchObject({ subtotal: '1274.00', taxTotal: '63.70', total: '1337.70' }); // prettier-ignore
     const estimate = await pdfText('quotation', id);
-    expect(estimate).toContain('Assembly');
-    expect(estimate).toContain('Sofa price difference');
+    expect(estimate).toContain('Assembly Bedroom'); // the note is under the line
+    expect(estimate).toContain('Price adjustment Sofa price difference');
     // Edit estimate puts the services back into the cart.
     const again = await maria.get(`/api/quotations/${id}/cart`);
     expect((again.body.cart.lines as object[]).slice(1)).toEqual([

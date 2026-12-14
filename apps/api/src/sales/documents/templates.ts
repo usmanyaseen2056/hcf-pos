@@ -363,7 +363,14 @@ export interface ThermalDoc {
   cashier: string;
   workstation: string | null;
   customer: string;
-  lines: { description: string; quantity: number; unitPrice: string; amount: string }[];
+  lines: {
+    description: string;
+    /** A service's note, printed under its name. */
+    note: string;
+    quantity: number;
+    unitPrice: string;
+    amount: string;
+  }[];
   discount: string;
   deliveryCharge: string;
   subtotal: string;
@@ -384,7 +391,7 @@ export function thermalHtml(b: Business, d: ThermalDoc): string {
   </style></head><body>
     <div class="c"><strong>${esc(b.name.toUpperCase())}</strong><br>${esc(b.address)}<br>${esc(b.phone ?? '')}${b.gstNumber ? `<br>GST# ${esc(b.gstNumber)}` : ''}</div>
     <hr>${row(`#${d.invoiceNumber}`, d.dateTime)}${row(`Cashier: ${d.cashier}`, d.workstation ?? '')}${row('Customer:', d.customer)}<hr>
-    ${d.lines.map((l) => `<div>${esc(l.description)}</div>${row(`${l.quantity} x ${n(l.unitPrice)}`, n(l.amount))}`).join('')}
+    ${d.lines.map((l) => `<div>${esc(l.description)}</div>${l.note ? `<div>&nbsp;&nbsp;${esc(l.note)}</div>` : ''}${row(`${l.quantity} x ${n(l.unitPrice)}`, n(l.amount))}`).join('')}
     <hr>${d.discount !== '0.00' ? row('Discount', `-${n(d.discount)}`) : ''}${d.deliveryCharge !== '0.00' ? row('Delivery', n(d.deliveryCharge)) : ''}
     ${row('Subtotal', n(d.subtotal))}${row(`GST ${d.taxRatePct}%`, n(d.taxTotal))}${row('TOTAL', n(d.total), true)}
     ${

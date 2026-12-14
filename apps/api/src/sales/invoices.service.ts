@@ -9,6 +9,7 @@ import {
   cancelRefund,
   columnDay,
   creditNote,
+  creditNoteRowTax,
   formatMoney,
   money,
   round2,
@@ -628,6 +629,28 @@ export class InvoicesService {
         refundDelivery: true,
         refundServices: true,
       });
+      const rows = [
+        ...components.map((c, k) => ({
+          componentId: c.id,
+          description: c.pieceName,
+          quantity: c.quantity,
+          amount: note.componentAmounts[k]!.toFixed(2),
+          taxable: true,
+        })),
+        ...(services ? serviceCreditLines(i, services.amount.toFixed(2)) : []),
+        ...(note.deliveryRefund.greaterThan(0)
+          ? [
+              {
+                description: 'Delivery charge',
+                quantity: 1,
+                amount: note.deliveryRefund.toFixed(2),
+                taxable: true,
+              },
+            ]
+          : []),
+      ];
+      // GST is worked out once for the note; each row keeps its share (§7: they add up exactly).
+      const rowTax = creditNoteRowTax(rows, note.taxTotal);
       const num = await nextNumber(tx, 'CREDIT_NOTE');
       const cn = await tx.creditNote.create({
         data: {
@@ -641,26 +664,10 @@ export class InvoicesService {
           createdById: by.userId,
           approvedById: approvedBy,
           lines: {
-            create: [
-              ...components.map((c, k) => ({
-                componentId: c.id,
-                description: c.pieceName,
-                quantity: c.quantity,
-                amount: note.componentAmounts[k]!.toFixed(2),
-                taxAmount: '0',
-              })),
-              ...(services ? serviceCreditLines(i, services.amount.toFixed(2)) : []),
-              ...(note.deliveryRefund.greaterThan(0)
-                ? [
-                    {
-                      description: 'Delivery charge',
-                      quantity: 1,
-                      amount: note.deliveryRefund.toFixed(2),
-                      taxAmount: '0',
-                    },
-                  ]
-                : []),
-            ],
+            create: rows.map(({ taxable: _, ...r }, n) => ({
+              ...r,
+              taxAmount: rowTax[n]!.toFixed(2),
+            })),
           },
         },
       });

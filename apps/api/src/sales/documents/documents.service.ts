@@ -1,10 +1,12 @@
 /** Loads a document's data, fills its template and renders the PDF (US Letter or 80 mm). */
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
+  creditNoteRowTax,
   formatMoney,
   money,
   purchaseTotals,
   round2,
+  sum,
   taxRateOn,
   DEFAULT_TIME_ZONE,
   columnDay,
@@ -17,6 +19,7 @@ import { Clock } from '../../common/clock.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SettingsService } from '../../settings/settings.service.js';
 import { serviceDetail } from '../sales.service.js';
+import { serviceRowsForPrint } from '../services.service.js';
 import { quoteLabel, quoteName } from '../doc-labels.js';
 import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
 import { PdfService } from './pdf.service.js';
@@ -205,6 +208,7 @@ export class DocumentsService {
             customer: customerName(i.customer),
             lines: i.lines.map((l) => ({
               description: l.description,
+              note: serviceDetail(l),
               quantity: l.quantity,
               unitPrice: l.unitPrice.toFixed(2),
               amount: l.lineTotal.toFixed(2),
@@ -412,7 +416,12 @@ export class DocumentsService {
         const cn = await this.prisma.creditNote.findUnique({
           where: { id },
           include: {
-            invoice: { include: { customer: true } },
+            invoice: {
+              include: {
+                customer: true,
+                lines: { orderBy: { lineNo: 'asc' }, include: { components: true } },
+              },
+            },
             createdBy: { select: { fullName: true } },
             approvedBy: { select: { fullName: true } },
             refunds: true,
@@ -436,6 +445,21 @@ export class DocumentsService {
             amount: f.amount.toFixed(2),
           });
         const credit = await this.creditGiven(cn.id);
+        const services = serviceRowsForPrint(
+          cn.reason === 'CANCELLATION' ? cn.invoice.lines : [],
+          cn.lines,
+        );
+        // Orders cancelled before 2026-12-14 were saved without the GST of each row.
+        const stored = cn.lines.map((l) => money(l.taxAmount.toString()));
+        const rowTax = sum(stored).equals(cn.taxTotal.toString())
+          ? stored
+          : creditNoteRowTax(
+              cn.lines.map((l, n) => ({
+                amount: l.amount.toString(),
+                taxable: services.details[n]!.taxable,
+              })),
+              cn.taxTotal.toString(),
+            );
         if (cn.exchange) {
           const refundedOut = cn.refunds.reduce(
             (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
@@ -472,20 +496,30 @@ export class DocumentsService {
                 ? 'After the return window — allowed by the Owner'
                 : 'Within the return window'
               : null,
-            lines: cn.lines.map((l) => ({
-              description: l.component
-                ? l.component.line.lineType === 'SET'
-                  ? `${l.component.line.description} — ${l.component.pieceName}`
-                  : l.component.line.description
-                : l.description,
-              sub: l.component
-                ? `${l.component.sku.variant.name} · ${l.component.sku.code}${l.returnedToStatus === 'DAMAGED' ? ' · damaged' : ''}`
-                : '',
-              quantity: l.quantity,
-              amount: l.amount.toFixed(2),
-              tax: l.taxAmount.toFixed(2),
-              total: l.amount.plus(l.taxAmount).toFixed(2),
-            })),
+            lines: [
+              ...cn.lines.map((l, n) => ({
+                description: l.component
+                  ? l.component.line.lineType === 'SET'
+                    ? `${l.component.line.description} — ${l.component.pieceName}`
+                    : l.component.line.description
+                  : l.description,
+                sub: l.component
+                  ? `${l.component.sku.variant.name} · ${l.component.sku.code}${l.returnedToStatus === 'DAMAGED' ? ' · damaged' : ''}`
+                  : services.details[n]!.note,
+                quantity: l.quantity,
+                amount: l.amount.toFixed(2),
+                tax: rowTax[n]!.toFixed(2),
+                total: rowTax[n]!.plus(l.amount.toString()).toFixed(2),
+              })),
+              ...services.extra.map((s) => ({
+                description: s.description,
+                sub: s.note,
+                quantity: 1,
+                amount: '0.00',
+                tax: '0.00',
+                total: '0.00',
+              })),
+            ],
             subtotal: cn.subtotal.toFixed(2),
             taxTotal: cn.taxTotal.toFixed(2),
             total: cn.total.toFixed(2),
@@ -651,8 +685,9 @@ export class DocumentsService {
     if (l.lineType === 'SERVICE')
       return {
         category: 'Service',
-        name: [l.description, serviceDetail(l)].filter(Boolean).join(' — '),
-        pieces: [],
+        name: l.description,
+        // The note is printed under the line.
+        pieces: [serviceDetail(l)].filter(Boolean),
         quantity: l.quantity,
         unitPrice: l.unitPrice.toFixed(2),
         discount: null,

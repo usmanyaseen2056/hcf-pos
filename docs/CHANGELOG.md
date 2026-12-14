@@ -1,5 +1,12 @@
 # Changelog
 
+## Print fixes from the reviewer's browser test (2026-12-14)
+
+- A service's note ("Sofa price difference") prints under its line on the estimate, the invoice, the
+  80 mm receipt and the credit note.
+- Credit note of a cancelled order: every row shows its share of the GST, so the rows add up to the
+  totals (200.00 + 10.00 = 210.00). Older credit notes also print correctly; their records are unchanged.
+
 ## Cancelled orders: the money goes back the way it was paid (2026-12-14)
 
 - Card goes back to card, e-Transfer to e-Transfer, cash to cash (rounded to 5¢), never more than was

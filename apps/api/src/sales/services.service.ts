@@ -3,7 +3,7 @@
  * Settings → Services keeps the list; the sale screen offers the active ones (calculations §20).
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, round2, servicesKept, sum } from '@hcf/core';
+import { formatMoney, money, round2, servicesKept, sum } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
@@ -118,6 +118,49 @@ export function invoiceServices(i: InvoiceWithLines) {
 
 /** Credit-note lines of a service start with this, so they are never taken for the delivery charge. */
 export const SERVICE_PREFIX = 'Service: ';
+const TAKEN_OFF = `${SERVICE_PREFIX}price taken off`;
+const isTakenOff = (l: { lineType: string; lineTotal: { toString(): string } }) =>
+  l.lineType === 'SERVICE' && money(l.lineTotal.toString()).isNegative();
+
+type ServiceRow = InvoiceWithLines['lines'][number] & { note: string | null };
+
+/**
+ * For print: the note and GST of a cancelled order's service rows, read from the invoice, and a 0.00
+ * row for a price taken off that is already inside the items' amounts (§20).
+ */
+export function serviceRowsForPrint(lines: ServiceRow[], rows: { description: string }[]) {
+  const services = lines.filter((l) => l.lineType === 'SERVICE' && !isTakenOff(l));
+  const off = lines.filter(isTakenOff);
+  const details = rows.map((r) => {
+    if (r.description === TAKEN_OFF)
+      return {
+        note: off
+          .map((l) => l.note)
+          .filter(Boolean)
+          .join(' · '),
+        taxable: off.some((l) => l.isTaxable),
+      };
+    const at = services.findIndex((l) => r.description === `${SERVICE_PREFIX}${l.description}`);
+    if (at < 0) return { note: '', taxable: true };
+    const [line] = services.splice(at, 1);
+    return {
+      note: [line!.note, line!.isTaxable ? null : 'No GST'].filter(Boolean).join(' · '),
+      taxable: line!.isTaxable,
+    };
+  });
+  const extra = rows.some((r) => r.description === TAKEN_OFF)
+    ? []
+    : off.map((l) => ({
+        description: `${SERVICE_PREFIX}${l.description}`,
+        note: [
+          l.note,
+          `${formatMoney(money(l.lineTotal.toString()).negated())} off, already taken from the items above`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      }));
+  return { details, extra };
+}
 
 /** The services' lines on the credit note of a cancelled order; they add up to `amount`. */
 export function serviceCreditLines(i: InvoiceWithLines, amount: string) {
@@ -128,15 +171,15 @@ export function serviceCreditLines(i: InvoiceWithLines, amount: string) {
     description: `${SERVICE_PREFIX}${l.description}`,
     quantity: 1,
     amount: round2(l.lineTotal.toString()).toFixed(2),
-    taxAmount: '0',
+    taxable: l.isTaxable,
   }));
   const rest = round2(money(amount).minus(sum(rows.map((r) => r.amount))));
   if (!rest.isZero())
     rows.push({
-      description: `${SERVICE_PREFIX}price taken off`,
+      description: TAKEN_OFF,
       quantity: 1,
       amount: rest.toFixed(2),
-      taxAmount: '0',
+      taxable: i.lines.some((l) => isTakenOff(l) && l.isTaxable),
     });
   return rows;
 }

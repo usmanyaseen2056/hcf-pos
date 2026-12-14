@@ -1,4 +1,5 @@
 import type { Decimal } from 'decimal.js';
+import { allocateProportionally, indexOfLargest } from './allocate.js';
 import { CalculationError, check, checkQuantity } from './errors.js';
 import { money, percentOf, round2, sum, type MoneyInput } from './money.js';
 
@@ -160,6 +161,31 @@ export function creditNote(input: CreditNoteInput): CreditNoteResult {
     isLastReturn,
     creditNoteNeeded: total.greaterThan(0),
   };
+}
+
+/**
+ * calculations.md §7 — each credit-note row's share of the note's GST, so the rows add up exactly to
+ * the note's totals. Rows without GST get 0.00; a row below zero (a price taken off) gets its own
+ * share below zero; the rounding difference goes to the largest row.
+ */
+export function creditNoteRowTax(
+  rows: readonly { amount: MoneyInput; taxable: boolean }[],
+  taxTotal: MoneyInput,
+): Decimal[] {
+  const tax = money(taxTotal);
+  const weights = rows.map((r) => (r.taxable ? money(r.amount) : money('0')));
+  const base = sum(weights);
+  if (tax.isZero() || !base.greaterThan(0)) return rows.map(() => round2('0'));
+  const below = weights.map((w) =>
+    w.isNegative() ? round2(tax.times(w).dividedBy(base)) : round2('0'),
+  );
+  const positive = weights.map((w) => (w.isNegative() ? money('0') : w));
+  const shares = allocateProportionally({
+    total: tax.minus(sum(below)),
+    weights: positive,
+    remainderIndex: indexOfLargest(positive),
+  });
+  return shares.map((s, i) => s.plus(below[i]!));
 }
 
 export interface ExchangeResult {

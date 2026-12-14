@@ -175,6 +175,19 @@ If a zero-value piece is returned together with paid pieces, it simply appears o
 | 7.4 *(added after Phase 02)* | one piece sold as 4 units, allocatedAmount 0.40, no delivery; invoice GST round2(0.40 × 5%) = 0.02; returned one unit per note | note GST 0.01, 0.01, **0.00**, **0.00** (each alone would be 0.01, but only 0.02 was charged); total credited 0.02 |
 | 7.5 *(added after Phase 02; found by fast-check, seed 1146425815)* | five free pieces (0.00; qty 1, 1, 1, 4, 1) and one piece worth 0.02 sold as 4 units; no delivery; invoice GST round2(0.02 × 5%) = 0.00. Return the 0.02 piece one unit at a time, then all free pieces | refunds **0.01, 0.01, 0.00, 0.00** (capped — never −0.01), then 0.00; GST 0.00 on every return; credit notes only for the first two (total > 0.00); the other three bring the stock back with no credit note; total refunded 0.02 |
 
+**GST per row of a credit note** *(2026-12-14)*: GST is worked out once per note; each row shows its
+share, `note GST × row amount / Σ amounts with GST`, rounded, the rounding difference on the largest row,
+so the rows add up exactly to the note's totals. A row without GST shows 0.00; a price taken off (below
+zero) has its own share below zero.
+
+| # | Rows | GST per row |
+|---|---|---|
+| 7.6 | item 200.00; GST 10.00 | **10.00** (row total 210.00) |
+| 7.7 | 1,299.00 + 314.10 + delivery 79.00; GST 84.61 | **64.95**, **15.71**, **3.95** |
+| 7.8 | 1,299.00 + Assembly without GST 75.00; GST 64.95 | **64.95**, **0.00** |
+| 7.9 | free item 0.00 + Assembly 60.00 − price taken off 50.00; GST 0.50 | **0.00**, **3.00**, **−2.50** |
+| 7.10 | four rows of 0.10; GST 0.02 | 0.01, 0.01, 0.00, 0.00 in some order (never below 0) |
+
 *Changed in Phase 01:* 7.3 was split into 7.3a / 7.3b. The old single 7.3 (GST 68.90) only holds when
 the delivery charge is refunded, which conflicted with open item #11.
 
