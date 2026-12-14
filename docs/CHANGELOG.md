@@ -1,5 +1,11 @@
 # Changelog
 
+## PDF and Excel compare like the screen (2026-12-13)
+
+- The Sales and Monthly reports as PDF, as Excel and on Google Drive now also say "New" when the
+  period before had nothing or under 5% of this one, and never more than ">999%". Screen and files
+  use the same function (`changeText` in `packages/core`). No total changed.
+
 ## Dates always follow the shop's day (2026-12-13)
 
 - Fixed: between about 6 pm and midnight a finance payment taken that day could not be marked

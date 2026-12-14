@@ -83,6 +83,43 @@ export function changePct(current: MoneyInput, previous: MoneyInput): Decimal | 
     .toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
 }
 
+export interface ChangeFigures {
+  /** changePct as whole percent; null when there was nothing to compare with. */
+  pct: string | null;
+  current: string;
+  /** When the screen does not have it, the percentage tells: under 5% before = over +1,900%. */
+  previous?: string;
+}
+
+/**
+ * "▲ 8%" against the period before, for screens, PDF and Excel alike. Nothing (or under 5% of this
+ * period) before → "New", because the percentage would say nothing; never more than ">999%".
+ * Null = nothing to say.
+ */
+export function changeBadge({
+  pct,
+  current,
+  previous,
+}: ChangeFigures): { text: string; tone: 'up' | 'down' | 'new' } | null {
+  const now = money(current);
+  const tooSmall =
+    previous !== undefined
+      ? money(previous).lessThanOrEqualTo(0) || money(previous).lessThan(now.times('0.05'))
+      : pct === null || Number(pct) > 1900;
+  if (now.greaterThan(0) && tooSmall) return { text: 'New', tone: 'new' };
+  if (pct === null) return null;
+  const n = Number(pct);
+  const size = Math.abs(n) > 999 ? '>999' : String(Math.abs(n));
+  return { text: `${n >= 0 ? '▲' : '▼'} ${size}%`, tone: n >= 0 ? 'up' : 'down' };
+}
+
+/** The same as one line: "▲ 8% vs the period before", "New", or "" when there is nothing to say. */
+export function changeText(figures: ChangeFigures, than: string): string {
+  const badge = changeBadge(figures);
+  if (!badge) return '';
+  return badge.tone === 'new' ? badge.text : `${badge.text} vs ${than}`;
+}
+
 /** Share of a total in whole-and-one-decimal percent ("35.0% margin"); null when the total is 0. */
 export function sharePct(part: MoneyInput, total: MoneyInput): Decimal | null {
   const t = money(total);

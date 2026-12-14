@@ -3,7 +3,7 @@
  * files uploaded to the Owner's Google Drive (Phase 10).
  */
 import { Injectable } from '@nestjs/common';
-import { formatMoney, shopDateTime } from '@hcf/core';
+import { formatMoney, shopDateTime, changeText } from '@hcf/core';
 import { Clock } from '../common/clock.js';
 import { PdfService } from '../sales/documents/pdf.service.js';
 import { DocumentsService } from '../sales/documents/documents.service.js';
@@ -29,8 +29,6 @@ const shown = (k: PaymentMethod, amount: string | undefined) =>
 const pctText = (v: string | null, word: string) => (v === null ? '' : `${v}% ${word}`);
 /** Shown as taken away: 1,234.00 → −$1,234.00 (0.00 stays 0.00). */
 const neg = (v: string): Cell => m(v === '0.00' ? v : v.startsWith('-') ? v.slice(1) : `-${v}`);
-const change = (v: string | null, than: string) =>
-  v === null ? '' : `${Number(v) >= 0 ? '▲' : '▼'} ${Math.abs(Number(v))}% vs ${than}`;
 
 @Injectable()
 export class ReportFilesService {
@@ -92,7 +90,10 @@ export class ReportFilesService {
         {
           label: 'Sales (before GST)',
           value: m(t.sales),
-          note: change(r.previous.changePct, 'the period before'),
+          note: changeText(
+            { pct: r.previous.changePct, current: t.sales, previous: r.previous.sales },
+            'the period before',
+          ),
         },
         { label: 'GST (after returns)', value: m(t.gst) },
         { label: 'Invoices', value: t.invoices, note: `Average ${formatMoney(t.averageInvoice)}` },
@@ -182,7 +183,10 @@ export class ReportFilesService {
         {
           label: 'Sales (before GST)',
           value: m(t.sales),
-          note: change(r.previous.changePct, r.previous.label),
+          note: changeText(
+            { pct: r.previous.changePct, current: t.sales, previous: r.previous.sales },
+            r.previous.label,
+          ),
         },
         ...(p
           ? [

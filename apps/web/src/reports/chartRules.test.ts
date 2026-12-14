@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addDays } from '@hcf/core';
-import { axisTicks, changeBadge, chartBars, compactMoney, shownLabels } from './chartRules';
+import { axisTicks, chartBars, compactMoney, shownLabels } from './chartRules';
 
 const days = (from: string, n: number, sales = '10.00') =>
   Array.from({ length: n }, (_, k) => ({ day: addDays(from, k), sales, invoices: 1 }));
@@ -85,34 +85,5 @@ describe('gridlines', () => {
       '$1.5M',
       '-$2k',
     ]);
-  });
-});
-
-describe('comparison badge', () => {
-  const text = (pct: string | null, current: string, previous?: string) =>
-    changeBadge({ pct, current, ...(previous === undefined ? {} : { previous }) })?.text ?? null;
-  it('a normal change', () => {
-    expect(text('8', '1080.00', '1000.00')).toBe('▲ 8%');
-    expect(text('-25', '750.00', '1000.00')).toBe('▼ 25%');
-  });
-  it('"New" when the period before was $0, below it, or under 5% of this one', () => {
-    expect(text(null, '5000.00', '0.00')).toBe('New');
-    expect(text('1100', '1000.00', '-100.00')).toBe('New');
-    expect(text('1911', '1000.00', '49.73')).toBe('New');
-    expect(text('1900', '1000.00', '50.00')).toBe('▲ >999%');
-  });
-  it('never more than 999%', () => {
-    expect(text('999', '1099.00', '100.00')).toBe('▲ 999%');
-    expect(text('1000', '1100.00', '100.00')).toBe('▲ >999%');
-    expect(text('-1500', '-1400.00', '100.00')).toBe('▼ >999%');
-  });
-  it('dashboards only have the percentage: the same answers', () => {
-    expect(text(null, '50.00')).toBe('New');
-    expect(text('38367', '3846.00')).toBe('New');
-    expect(text('1200', '1300.00')).toBe('▲ >999%');
-  });
-  it('nothing now and nothing before: no badge', () => {
-    expect(text(null, '0.00', '0.00')).toBeNull();
-    expect(text('-100', '0.00', '500.00')).toBe('▼ 100%');
   });
 });

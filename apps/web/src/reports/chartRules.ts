@@ -126,29 +126,3 @@ export function shownLabels(labels: (string | null)[], width: number): Set<numbe
   while (shown.length > 1 && touching()) shown = shown.filter((_, n) => n % 2 === 0);
   return new Set(shown);
 }
-
-/**
- * "▲ 8%" against the period before. Nothing (or under 5% of this period) before → "New", because
- * the percentage would say nothing; never more than ">999%". Null = nothing to say.
- */
-export function changeBadge({
-  pct,
-  current,
-  previous,
-}: {
-  pct: string | null;
-  current: string;
-  /** When the screen does not have it, the percentage tells: under 5% before = over +1,900%. */
-  previous?: string;
-}): { text: string; tone: 'up' | 'down' | 'new' } | null {
-  const now = money(current);
-  const tooSmall =
-    previous !== undefined
-      ? money(previous).lessThanOrEqualTo(0) || money(previous).lessThan(now.times('0.05'))
-      : pct === null || Number(pct) > 1900;
-  if (now.greaterThan(0) && tooSmall) return { text: 'New', tone: 'new' };
-  if (pct === null) return null;
-  const n = Number(pct);
-  const size = Math.abs(n) > 999 ? '>999' : String(Math.abs(n));
-  return { text: `${n >= 0 ? '▲' : '▼'} ${size}%`, tone: n >= 0 ? 'up' : 'down' };
-}

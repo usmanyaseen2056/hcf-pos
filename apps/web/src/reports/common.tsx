@@ -1,8 +1,16 @@
-import { formatMoney, money, shopDate, addDays, weekOf, monthOf } from '@hcf/core';
+import {
+  changeBadge,
+  changeText,
+  formatMoney,
+  money,
+  shopDate,
+  addDays,
+  weekOf,
+  monthOf,
+} from '@hcf/core';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { usePublicSettings } from '../api/session';
-import { changeBadge } from './chartRules';
 
 export function useToday(): string {
   const tz = usePublicSettings().data?.timeZone;
@@ -180,8 +188,7 @@ export function Change({
       data-testid="change-badge"
       title={badge.tone === 'new' ? `Almost no sales in ${than} to compare with` : undefined}
     >
-      {badge.text}
-      {badge.tone === 'new' ? '' : ` vs ${than}`}
+      {changeText(figures, than)}
     </span>
   );
 }

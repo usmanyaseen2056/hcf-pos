@@ -3,7 +3,15 @@ import type { Decimal } from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { CalculationError } from './errors.js';
 import { profitReport } from './profitReport.js';
-import { changePct, expenseNet, gstIncluded, gstReport, sharePct } from './reports.js';
+import {
+  changeBadge,
+  changePct,
+  changeText,
+  expenseNet,
+  gstIncluded,
+  gstReport,
+  sharePct,
+} from './reports.js';
 
 const c = (value: Decimal) => value.toFixed(2);
 
@@ -92,5 +100,48 @@ describe('report helpers', () => {
     expect(sharePct('13110.00', '38420.00')?.toFixed(1)).toBe('34.1');
     expect(sharePct('2394.84', '6842.40')?.toFixed(1)).toBe('35.0');
     expect(sharePct('1', '0')).toBeNull();
+  });
+});
+
+describe('comparison badge', () => {
+  const text = (pct: string | null, current: string, previous?: string) =>
+    changeBadge({ pct, current, ...(previous === undefined ? {} : { previous }) })?.text ?? null;
+  it('a normal change', () => {
+    expect(text('8', '1080.00', '1000.00')).toBe('▲ 8%');
+    expect(text('-25', '750.00', '1000.00')).toBe('▼ 25%');
+  });
+  it('"New" when the period before was $0, below it, or under 5% of this one', () => {
+    expect(text(null, '5000.00', '0.00')).toBe('New');
+    expect(text('1100', '1000.00', '-100.00')).toBe('New');
+    expect(text('1911', '1000.00', '49.73')).toBe('New');
+    expect(text('1900', '1000.00', '50.00')).toBe('▲ >999%');
+  });
+  it('never more than 999%', () => {
+    expect(text('999', '1099.00', '100.00')).toBe('▲ 999%');
+    expect(text('1000', '1100.00', '100.00')).toBe('▲ >999%');
+    expect(text('-1500', '-1400.00', '100.00')).toBe('▼ >999%');
+  });
+  it('dashboards only have the percentage: the same answers', () => {
+    expect(text(null, '50.00')).toBe('New');
+    expect(text('38367', '3846.00')).toBe('New');
+    expect(text('1200', '1300.00')).toBe('▲ >999%');
+  });
+  it('nothing now and nothing before: no badge', () => {
+    expect(text(null, '0.00', '0.00')).toBeNull();
+    expect(text('-100', '0.00', '500.00')).toBe('▼ 100%');
+  });
+});
+
+describe('the comparison as one line (screens, PDF and Excel)', () => {
+  it('says the period, "New" alone, or nothing', () => {
+    const than = 'the period before';
+    expect(changeText({ pct: '8', current: '1080.00', previous: '1000.00' }, than)).toBe(
+      '▲ 8% vs the period before',
+    );
+    expect(changeText({ pct: '1400', current: '1500.00', previous: '100.00' }, than)).toBe(
+      '▲ >999% vs the period before',
+    );
+    expect(changeText({ pct: null, current: '50.00', previous: '0.00' }, than)).toBe('New');
+    expect(changeText({ pct: null, current: '0.00', previous: '0.00' }, than)).toBe('');
   });
 });
