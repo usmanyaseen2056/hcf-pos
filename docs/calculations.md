@@ -472,9 +472,10 @@ per method (CARD, ETRANSFER, CASH)
 store credit    = total paid − Σ paid of the methods refunded
 ```
 
-- FINANCE and STORE_CREDIT payments always become store credit, never money. A sale with a Finance
-  payment is cancelled only with the Owner's PIN (§19); its card / e-Transfer / cash part goes back the
-  way it was paid.
+- STORE_CREDIT payments always become store credit again, never money.
+- **Finance sale** (any FINANCE payment): cancelled only with the Owner's PIN, and **everything** paid,
+  also by card, e-Transfer or cash, becomes store credit: the exact amount, nothing rounded (same as
+  returns, §19).
 - The Owner (PIN) may choose **all to store credit**: the exact amount paid, nothing rounded.
 - Cash that rounds to 0.00 is kept as store credit.
 
@@ -483,9 +484,10 @@ store credit    = total paid − Σ paid of the methods refunded
 | 21.1 | Card 110.00 + Cash 100.00 | card **110.00**, cash **100.00**, store credit 0.00 |
 | 21.2 | Card 110.00 + Cash 100.03 | card 110.00, cash **100.05** (cashRounding **+0.02**) |
 | 21.3 | Card 110.00 + Cash 100.02 | card 110.00, cash **100.00** (cashRounding **−0.02**), store credit 0.00 |
-| 21.4 | Finance 2,000.00 + Card 256.45 | card **256.45**, store credit **2,000.00** |
+| 21.4 | Finance 2,000.00 + Card 256.45 | store credit **2,256.45** |
 | 21.5 | Finance 2,256.43 | store credit **2,256.43** |
 | 21.6 | Card 200.00 + Store credit 50.00 + e-Transfer 75.25 + Card 100.00 | card **300.00**, e-Transfer **75.25**, store credit **50.00** |
 | 21.7 | as 21.2, the Owner chooses all to store credit | store credit **210.03** |
 | 21.8 | Cash 0.02 | store credit **0.02** |
 | 21.9 | nothing paid | nothing; a negative amount is refused |
+| 21.10 | Finance 50.00 + Card 60.00 + Cash 100.03 | store credit **210.03** |

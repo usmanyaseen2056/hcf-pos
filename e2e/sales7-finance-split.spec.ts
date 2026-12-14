@@ -399,3 +399,34 @@ test('8. cancel an order paid by card + cash: the split is shown first, each goe
   await expect(page.getByText('$110.00 to card').first()).toBeVisible();
   await expect(page.getByText('$100.05 to cash').first()).toBeVisible();
 });
+
+test('9. cancel a finance + card order: Owner only, everything to store credit', async ({
+  page,
+}) => {
+  const sale = await cushionSale('DELIVERY', '154.04');
+  const companies = await get<{ id: string }[]>('/api/settings/finance-companies');
+  await post(`/api/invoices/${sale.id}/payments/split`, {
+    rows: [
+      { method: 'FINANCE', amount: '150.00', financeCompanyId: companies[0]!.id },
+      { method: 'CARD', amount: '60.03' },
+    ],
+  });
+  await signIn(page, OWNER);
+  await page.goto(`/sales/invoices/${sale.id}`);
+  await page.getByRole('button', { name: 'Cancel order' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('cancel-finance')).toContainText(
+    "all the money paid goes to the customer's store credit",
+  );
+  await expect(dialog.getByTestId('cancel-split').getByRole('listitem')).toHaveText([
+    '$210.03 to store credit',
+  ]);
+  await expect(dialog.getByRole('button', { name: /^Back the way it was paid/ })).toHaveCount(0);
+  const approver = dialog.getByLabel('Approved by (Owner only)');
+  await expect(approver.locator('option')).toHaveText(['Choose…', /^Owner/]);
+  await approver.selectOption({ index: 1 });
+  await dialog.getByLabel('Manager / Owner PIN').fill('1234');
+  await dialog.getByRole('button', { name: 'Cancel order' }).click();
+  await expect(id(page, 'invoice-status')).toContainText('Cancelled');
+  await expect(page.getByText('$210.03 to store credit').first()).toBeVisible();
+});

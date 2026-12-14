@@ -451,7 +451,7 @@ service and no live remote dashboard.
 - Changes after confirmation need permission and produce a credit note
   and/or new invoice. Cancellation needs PIN and reason; the advance goes
   back the way it was paid (card to card, e-Transfer to e-Transfer, cash to
-  cash); Finance and the rest become store credit. The Owner (PIN) may choose
+  cash), the rest as store credit; on a Finance sale all of it becomes store credit. The Owner (PIN) may choose
   all to store credit. The split is shown before confirming *(owner
   2026-12-14; calculations §21)*.
 
@@ -512,9 +512,8 @@ Bank transfer is not offered (removed at client request).
   everything left.
 
 - **Finance sales**: no returns or refunds. Only the Owner (PIN) may allow one, and the money goes to
-  store credit only (an exchange moves the value to the new invoice). Cancelling an order also needs
-  the Owner (PIN): what Finance paid becomes store credit, any card / e-Transfer / cash part goes
-  back the way it was paid (§5.4). Each allowed case writes an Activity log row.
+  store credit only (an exchange moves the value to the new invoice). Cancelling an order is
+  the same: Owner (PIN) only, and everything paid, also by card or cash, becomes store credit. Each allowed case writes an Activity log row.
 
 - Card refunds are made on the card machine; the POS records them.
 

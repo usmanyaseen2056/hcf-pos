@@ -10,4 +10,4 @@ Add each idea with the date, who asked, and one line on why.
 | 2026-12-03 | Supplier deposits / prepayments (pay before a bill, kept as supplier credit) | Owner decided "not before go-live" (Phase 08). Useful for special orders with a deposit. |
 | 2026-12-03 | Goods in without a purchase order | Phase 08 receives only against a PO (make a quick PO first). |
 | 2026-12-03 | Freight / landed cost on goods in | SRS 7 marks it [Pending]; would add freight to the average cost. |
-
+| 2026-12-14 | Keep deposit on cancellation (non-refundable, per client terms) | Removed 2026-12-14; add back only if the client asks. |

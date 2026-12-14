@@ -550,7 +550,8 @@ export class InvoicesService {
           'PAYMENTS_CHANGED',
           `The payments on this invoice changed: ${formatMoney(paid)} is paid now. Check the refund again.`,
         );
-      // §21: back the way it was paid (cash to 5¢); Finance and the rest become store credit.
+      // §21: back the way it was paid (cash to 5¢), the rest as store credit; a Finance sale: all of
+      // it as store credit.
       const normal = refundOf(i.allocations);
       const allToStoreCredit = input.advance === 'STORE_CREDIT';
       if (allToStoreCredit && normal.refunds.length && !(await this.approvals.isOwner(approvedBy)))
@@ -574,8 +575,8 @@ export class InvoicesService {
           ? [`Store credit ${split.storeCredit.toFixed(2)}`]
           : []),
       ].join(' · ');
-      // Finance sale (client 2026-12-11, calculations §19): only the Owner's PIN may cancel it. What
-      // Finance paid becomes store credit — never cash, card, e-Transfer or finance (§21).
+      // Finance sale (client 2026-12-11, calculations §19): only the Owner's PIN may cancel it, and
+      // everything paid (also by card or cash) becomes store credit, as for returns (§21).
       const finance = await tx.payment.count({
         where: { forInvoiceId: id, method: 'FINANCE', status: 'CONFIRMED' },
       });
@@ -583,7 +584,7 @@ export class InvoicesService {
         if (!(await this.approvals.isOwner(approvedBy)))
           throw new AppError(
             'FINANCE_NO_RETURNS',
-            'Finance sale — only the Owner (PIN) can cancel it. What Finance paid becomes store credit.',
+            'Finance sale — only the Owner (PIN) can cancel it, and all the money paid becomes store credit.',
             HttpStatus.FORBIDDEN,
           );
         await this.activity.log(

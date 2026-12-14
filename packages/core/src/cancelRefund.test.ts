@@ -56,13 +56,13 @@ describe('§21 refund of a cancelled order', () => {
       storeCredit: '0.00',
     });
   });
-  it('21.4 Finance 2,000.00 + Card 256.45 → card 256.45, store credit 2,000.00', () => {
+  it('21.4 Finance 2,000.00 + Card 256.45 → all store credit 2,256.45', () => {
     expect(
       run([
         ['FINANCE', '2000.00'],
         ['CARD', '256.45'],
       ]),
-    ).toEqual({ refunds: [['CARD', '256.45', '0.00']], storeCredit: '2000.00' });
+    ).toEqual({ refunds: [], storeCredit: '2256.45' });
   });
   it('21.5 Finance alone → all store credit', () => {
     expect(run([['FINANCE', '2256.43']])).toEqual({ refunds: [], storeCredit: '2256.43' });
@@ -96,6 +96,15 @@ describe('§21 refund of a cancelled order', () => {
   });
   it('21.8 cash of 0.02 rounds to nothing → store credit 0.02', () => {
     expect(run([['CASH', '0.02']])).toEqual({ refunds: [], storeCredit: '0.02' });
+  });
+  it('21.10 Finance 50.00 + Card 60.00 + Cash 100.03 → all store credit 210.03, nothing rounded', () => {
+    expect(
+      run([
+        ['FINANCE', '50.00'],
+        ['CARD', '60.00'],
+        ['CASH', '100.03'],
+      ]),
+    ).toEqual({ refunds: [], storeCredit: '210.03' });
   });
   it('21.9 nothing paid → nothing back; a negative amount is refused', () => {
     expect(run([])).toEqual({ refunds: [], storeCredit: '0.00' });

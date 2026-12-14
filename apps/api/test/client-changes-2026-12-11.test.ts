@@ -565,32 +565,33 @@ describe('cancelled order: the money goes back the way it was paid (2026-12-14, 
     expect((await get(owner, `/api/invoices/${s.id}`)).body.cancelRefund).toBeNull();
   });
 
-  it('finance + card: card back to card, Finance to store credit, Owner PIN only (21.4)', async () => {
-    const s = await sale210();
+  it('finance + card + cash: everything becomes store credit, Owner PIN only (21.4, 21.10)', async () => {
+    const s = await sale([line(ids.cushion, 'DELIVERY')], '154.04');
     const paid = await post(ayesha, `/api/invoices/${s.id}/payments/split`, {
       rows: [
-        { method: 'FINANCE', amount: '150.00', financeCompanyId: ids.prairie },
+        { method: 'FINANCE', amount: '50.00', financeCompanyId: ids.prairie },
         { method: 'CARD', amount: '60.00' },
+        { method: 'CASH', amount: '100.05' },
       ],
     });
     expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+    expect((await get(owner, `/api/invoices/${s.id}`)).body.cancelRefund).toEqual({
+      refunds: [],
+      storeCredit: '210.03',
+    });
     const maria = await cancel(s.id, 'maria');
     expect([maria.status, maria.body.code]).toEqual([403, 'FINANCE_NO_RETURNS']);
     const done = await cancel(s.id, 'owner');
     expect(done.status, JSON.stringify(done.body)).toBe(200);
     const r = await result(s.id);
-    expect(r.refunds).toEqual([['CARD', '60.00', '0.00']]);
-    expect(r.credit).toEqual(['150.00']);
-    expect(r.log).toMatchObject({
-      advance: 'Card 60.00 · Store credit 150.00',
-      storeCredit: '150.00',
-    });
+    expect([r.refunds, r.credit]).toEqual([[], ['210.03']]);
+    expect(r.log).toMatchObject({ advance: 'Store credit 210.03', storeCredit: '210.03' });
     const allowed = await t.prisma.activityLog.findFirstOrThrow({
       where: { action: 'FINANCE_RETURN_ALLOWED', entityId: s.id },
     });
     expect(allowed.details).toMatchObject({
       kind: 'CANCEL',
-      refund: 'Card 60.00 · Store credit 150.00',
+      refund: 'Store credit 210.03',
     });
   });
 

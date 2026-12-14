@@ -809,8 +809,8 @@ function CancelDialog({
   onClose: () => void;
   onDone: () => Promise<unknown>;
 }) {
-  // A finance sale (client 2026-12-11) is cancelled only with the Owner's PIN. The money paid goes
-  // back the way it was paid (calculations §21); all of it to store credit is the Owner's choice.
+  // The money paid goes back the way it was paid (calculations §21); all of it to store credit is
+  // the Owner's choice. A finance sale: Owner's PIN only, always all to store credit.
   // The server works out the split and checks the same.
   const finance = i.payments.some((p) => p.methodCode === 'FINANCE' && p.status === 'CONFIRMED');
   const [allCredit, setAllCredit] = useState(false);
@@ -872,7 +872,7 @@ function CancelDialog({
       </div>
       {finance && (
         <p className="alert alert--danger" data-testid="cancel-finance">
-          Finance sale — only the Owner (with PIN) can cancel it. What Finance paid goes to the
+          Finance sale — only the Owner (with PIN) can cancel it, and all the money paid goes to the
           customer&apos;s store credit.
         </p>
       )}
