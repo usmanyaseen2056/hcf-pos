@@ -935,7 +935,7 @@ PART 2 — SYSTEM DESIGN
 | 8      | Stock moves correctly between Showroom and Warehouse; reports show both.                                                              |
 | 9      | Marking a delivery done records the driver and creates the Delivery payment expense.                                                  |
 | 10     | Net profit report = sales − cost of items sold − expenses, matching sample data.                                                      |
-| 11     | Estimates print as not fixed; quotations print as fixed until date.                                                                   |
+| 11     | The **Estimate** prints as a fixed price until its valid-until date, with a customer signature line. |
 | 12     | Issued invoices cannot be edited; credit notes reverse GST.                                                                           |
 | 13     | Cashiers cannot see purchase cost or profit, even through the API.                                                                    |
 | 14     | Shop works fully with internet unplugged; queued report and backup uploads reach Google Drive after reconnection, without duplicates.  |
