@@ -23,7 +23,7 @@ const schema = z.object({
   postalCode: z.string().trim().min(1, 'Required'),
   phone: optional,
   email: optional,
-  gstNumber: optional,
+  gstNumber: z.string().trim().min(1, 'Required: it is printed on every invoice'),
   returnPolicyText: z.string().trim().min(1, 'Required'),
   returnWindowDays: z
     .string()
@@ -236,8 +236,8 @@ export function BusinessTab() {
       <section className="card">
         <h2 className="card__title">Printing</h2>
         <p className="muted" style={{ margin: 0 }}>
-          Invoices and receipts print on US Letter. Printer options (receipt printer, copies) arrive
-          with the POS in Phase 05.
+          Invoices and receipts print on US Letter. The printer is chosen in the browser’s print
+          window.
         </p>
       </section>
     </div>

@@ -33,6 +33,7 @@ import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import type { Tx } from '../db/transaction.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const moneyText = z
   .string()
@@ -217,7 +218,7 @@ export async function priceCart(
   now: Date,
   options: { fixed?: FixedPrice[]; billDiscountAmount?: string; skipLimitCheck?: boolean } = {},
 ): Promise<PricedCart> {
-  const settings = await db.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+  const settings = await requireBusiness(db);
   const user = await db.user.findUniqueOrThrow({ where: { id: viewer.userId } });
   const rates = await db.taxRate.findMany({ where: { code: 'GST' } });
   const today = shopDate(now, settings.timeZone);

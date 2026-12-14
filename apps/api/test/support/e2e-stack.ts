@@ -11,6 +11,8 @@
  * Switch control (only on this computer): POST http://127.0.0.1:3199/database/down | /database/up
  * POST http://127.0.0.1:3199/database/reset-sample empties hcf_pos_e2e and loads exactly what
  * "pnpm db:seed" loads (demo + sample sales + sample purchasing), for tests that follow a checklist.
+ * POST http://127.0.0.1:3199/database/reset-fresh leaves what the Windows installer leaves: base data
+ * only, no users, first invoice number 185 (the first-run setup).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -108,15 +110,16 @@ async function main() {
     await prisma.$disconnect();
   }
 
-  /** Cut the API off, empty and re-seed the database like "pnpm db:seed", switch back on. */
-  const resetToSample = async () => {
+  /** Cut the API off, empty and re-seed the database, switch back on. */
+  const resetTo = async (kind: 'sample' | 'fresh') => {
     await dbSwitch.stop();
     try {
       freshFolders();
       await resetPublicSchema(url, '_e2e');
       const db = createPrismaClient(url);
       try {
-        await seedSample(db, process.env, { dataDir: DATA_DIR });
+        if (kind === 'sample') await seedSample(db, process.env, { dataDir: DATA_DIR });
+        else await seedBase(db, { counterStarts: { INVOICE: 185 } });
       } finally {
         await db.$disconnect();
       }
@@ -135,8 +138,9 @@ async function main() {
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ database: dbSwitch.isOn() ? 'up' : 'down' }));
       };
-      if (req.method === 'POST' && req.url === '/database/reset-sample')
-        void resetToSample().then(
+      const reset = /^\/database\/reset-(sample|fresh)$/.exec(req.url ?? '')?.[1];
+      if (req.method === 'POST' && reset)
+        void resetTo(reset as 'sample' | 'fresh').then(
           () => answer(200),
           (error: unknown) => {
             console.error(error);

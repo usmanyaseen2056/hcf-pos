@@ -40,7 +40,8 @@ class BusinessDto extends zodDto(
     postalCode: text(20),
     phone: optionalText(40),
     email: optionalText(120),
-    gstNumber: optionalText(40),
+    // Printed on every invoice: the shop charges GST, so it may not be empty.
+    gstNumber: text(40),
     returnPolicyText: text(2000),
     returnWindowDays: z.number().int().min(0).max(365).optional(),
     thankYouText: optionalText(500),

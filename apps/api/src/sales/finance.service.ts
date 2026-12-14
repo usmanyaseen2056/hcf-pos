@@ -14,6 +14,7 @@ import { Clock } from '../common/clock.js';
 import { runInTransaction } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { customerName } from './customers.service.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const optional = (max: number) =>
   z
@@ -168,7 +169,7 @@ export class FinanceService {
           'ALREADY_RECEIVED',
           `Already marked received on ${columnDay(p.financeReceivedAt)}.`,
         );
-      const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+      const settings = await requireBusiness(tx);
       const today = shopDate(this.clock.now(), settings.timeZone);
       if (input.receivedOn > today) throw refuse('BAD_DATE', 'The date cannot be in the future.');
       // The sale's day in the shop: at 7 pm it is already tomorrow in UTC.

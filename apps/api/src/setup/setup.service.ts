@@ -1,3 +1,4 @@
+import { DEFAULT_TERMS_TEXT } from '@hcf/core';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { hash } from '@node-rs/argon2';
 import { ActivityService } from '../activity/activity.service.js';
@@ -9,6 +10,18 @@ export interface FirstOwnerInput {
   username: string;
   password: string;
   workstationName: string;
+  business: {
+    businessName: string;
+    addressLine: string;
+    city: string;
+    province: string;
+    postalCode: string;
+    gstNumber: string;
+    phone: string | null;
+    email: string | null;
+    website: string | null;
+  };
+  startingInvoiceNumber?: number | undefined;
 }
 
 @Injectable()
@@ -18,8 +31,11 @@ export class SetupService {
     private readonly activity: ActivityService,
   ) {}
 
-  async status(): Promise<{ needsSetup: boolean }> {
-    return { needsSetup: (await this.prisma.user.count()) === 0 };
+  /** The next invoice number (from the installer) is told only while the setup is still open. */
+  async status(): Promise<{ needsSetup: boolean; nextInvoiceNumber?: number }> {
+    if ((await this.prisma.user.count()) > 0) return { needsSetup: false };
+    const counter = await this.prisma.documentCounter.findUnique({ where: { key: 'INVOICE' } });
+    return { needsSetup: true, nextInvoiceNumber: counter?.nextNumber ?? 1 };
   }
 
   async createOwner(input: FirstOwnerInput): Promise<void> {
@@ -57,6 +73,26 @@ export class SetupService {
           discountLimitPct: '100',
         },
       });
+      // The first Owner and the shop details are saved together: no sale is possible without them.
+      const business = { ...input.business, returnPolicyText: DEFAULT_TERMS_TEXT };
+      await tx.businessSettings.upsert({
+        where: { id: 1 },
+        update: input.business,
+        create: { id: 1, ...business },
+      });
+      // Only before the first invoice: after that the number is moved by invoices alone.
+      if (input.startingInvoiceNumber !== undefined) {
+        if ((await tx.invoice.count()) > 0)
+          throw new AppError(
+            'INVOICES_EXIST',
+            'There are invoices already: the invoice number cannot be changed.',
+            HttpStatus.CONFLICT,
+          );
+        await tx.documentCounter.update({
+          where: { key: 'INVOICE' },
+          data: { nextNumber: input.startingInvoiceNumber },
+        });
+      }
       await this.activity.log(
         {
           action: 'FIRST_OWNER_CREATED',
@@ -64,7 +100,14 @@ export class SetupService {
           workstationId: workstation.id,
           entityType: 'User',
           entityId: owner.id,
-          details: { username: owner.username, role: 'Owner' },
+          details: {
+            username: owner.username,
+            role: 'Owner',
+            business: input.business,
+            ...(input.startingInvoiceNumber !== undefined
+              ? { startingInvoiceNumber: input.startingInvoiceNumber }
+              : {}),
+          },
         },
         tx,
       );

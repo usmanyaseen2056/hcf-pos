@@ -24,6 +24,7 @@ import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CustomersService, invoiceOwing, methodLabel } from './customers.service.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const moneyText = z
   .string()
@@ -118,7 +119,7 @@ export class PaymentsService {
     if (!invoice) throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
     if (invoice.status === 'CANCELLED')
       throw refuse('INVOICE_CANCELLED', 'This invoice is cancelled.');
-    const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const settings = await requireBusiness(tx);
     const balance = invoiceOwing(invoice);
     if (!balance.greaterThan(0)) throw refuse('NOTHING_TO_PAY', 'Nothing is owed on this invoice.');
     const amount = round2(input.amount);
@@ -296,7 +297,7 @@ export class PaymentsService {
     if (!invoice) throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
     if (invoice.status === 'CANCELLED')
       throw refuse('INVOICE_CANCELLED', 'This invoice is cancelled.');
-    const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const settings = await requireBusiness(tx);
     const balance = invoiceOwing(invoice);
     if (!balance.greaterThan(0)) throw refuse('NOTHING_TO_PAY', 'Nothing is owed on this invoice.');
     let plan: ReturnType<typeof splitPayment>;

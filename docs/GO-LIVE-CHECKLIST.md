@@ -26,8 +26,9 @@ Print this page and tick each box. Details are in `WINDOWS-INSTALL.md` and `REST
 
 ## First-run setup (Chrome on the main PC: `http://localhost:3000`)
 
-- [ ] Owner account created; business name, address, phone, email, **website**, **GST number**.
-- [ ] Logo for printing uploaded; **Return & exchange policy** = the client's terms.
+- [ ] First-time setup page filled in: Owner, business name, address, phone, email, **website**,
+      **GST number**, logo, **first invoice number** ______ (checked twice).
+- [ ] Separate logo for printing uploaded, if there is one; **Return & exchange policy** = the client's terms.
 - [ ] **Payment due** (default "On receipt") checked with the Owner.
 - [ ] Users and PINs for the staff; backup password set (Owner keeps it).
 - [ ] Google Drive connected (Settings → Google Drive).

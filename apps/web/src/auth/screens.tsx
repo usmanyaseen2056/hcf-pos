@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
 import { useChangePassword, useSignIn, useSignOut, useUnlock, type Me } from '../api/session';
-import { Logo } from '../layout/Logo';
+import { FirstRunScreen } from './FirstRunScreen';
+import { Alert, AuthPage, Brand, Field } from './parts';
 import { savedWorkstation, saveWorkstation, type WorkstationChoice } from './workstation';
 
 interface UserTile {
@@ -13,73 +14,19 @@ interface UserTile {
   role: string;
 }
 
-function Brand({ subtitle }: { subtitle: string }) {
-  return (
-    <div className="auth-brand">
-      <Logo className="auth-brand__logo" fallback="HCF" />
-      <div>
-        <p className="auth-brand__name">Home Comfort Furniture</p>
-        <p className="muted auth-brand__sub">{subtitle}</p>
-      </div>
-    </div>
-  );
-}
-
-function AuthPage({ children, dark = false }: { children: ReactNode; dark?: boolean }) {
-  return (
-    <div className={`auth-page${dark ? ' auth-page--dark' : ''}`}>
-      <div className="auth-column">{children}</div>
-    </div>
-  );
-}
-
-function Field(props: {
-  id: string;
-  label: string;
-  type?: string;
-  value: string;
-  onChange: (value: string) => void;
-  autoFocus?: boolean;
-  autoComplete?: string;
-}) {
-  return (
-    <div className="field">
-      <label htmlFor={props.id}>{props.label}</label>
-      <input
-        id={props.id}
-        className="input"
-        type={props.type ?? 'text'}
-        value={props.value}
-        autoFocus={props.autoFocus}
-        autoComplete={props.autoComplete}
-        onChange={(e) => props.onChange(e.target.value)}
-      />
-    </div>
-  );
-}
-
-const Alert = ({ children }: { children: ReactNode }) => (
-  <p className="alert alert--danger" role="alert">
-    {children}
-  </p>
-);
-
 /** "Who is signing in?" — user tiles, then the password (docs/screens/Main.dc.html). */
 export function SignInScreen({ notice }: { notice?: string | undefined }) {
   const [workstation, setWorkstation] = useState<WorkstationChoice | null>(savedWorkstation);
   const [choosingPc, setChoosingPc] = useState(false);
   const [selected, setSelected] = useState<UserTile | null>(null);
   const [password, setPassword] = useState('');
-  const [setupName, setSetupName] = useState('');
-  const [setupUsername, setSetupUsername] = useState('');
-  const [setupPassword, setSetupPassword] = useState('');
-  const [setupPc, setSetupPc] = useState('PC-1');
-  const [setupError, setSetupError] = useState('');
-  const [setupSaving, setSetupSaving] = useState(false);
   const signIn = useSignIn();
   const setupStatus = useQuery({
     queryKey: ['setup', 'status'],
-    queryFn: () => api<{ needsSetup: boolean }>('/setup/status', { background: true }),
+    queryFn: () =>
+      api<{ needsSetup: boolean; nextInvoiceNumber?: number }>('/setup/status', {
+        background: true,
+      }),
   });
   const users = useQuery({
     queryKey: ['auth', 'users'],
@@ -92,74 +39,8 @@ export function SignInScreen({ notice }: { notice?: string | undefined }) {
     queryFn: () => api<WorkstationChoice[]>('/workstations'),
   });
 
-  if (setupStatus.isSuccess && setupStatus.data.needsSetup) {
-    const submitSetup = async (event: FormEvent) => {
-      event.preventDefault();
-      setSetupSaving(true);
-      setSetupError('');
-      try {
-        await api('/setup/owner', {
-          method: 'POST',
-          body: {
-            fullName: setupName,
-            username: setupUsername,
-            password: setupPassword,
-            workstationName: setupPc,
-          },
-        });
-        await setupStatus.refetch();
-        await users.refetch();
-        window.location.reload();
-      } catch (error) {
-        setSetupError(errorMessage(error));
-      } finally {
-        setSetupSaving(false);
-      }
-    };
-    return (
-      <AuthPage>
-        <Brand subtitle="First-time setup" />
-        <section className="card card--auth">
-          <form className="stack" onSubmit={(event) => void submitSetup(event)}>
-            <h2 className="card__title">Create the first Owner</h2>
-            <p className="muted">
-              This is a one-time setup for the real shop. No demo users or data are created.
-            </p>
-            <Field
-              id="setup-name"
-              label="Owner full name"
-              value={setupName}
-              onChange={setSetupName}
-              autoFocus
-            />
-            <Field
-              id="setup-username"
-              label="Sign-in name"
-              value={setupUsername}
-              onChange={setSetupUsername}
-            />
-            <Field
-              id="setup-password"
-              label="Password (at least 8 characters)"
-              type="password"
-              value={setupPassword}
-              onChange={setSetupPassword}
-              autoComplete="new-password"
-            />
-            <Field id="setup-pc" label="Computer name" value={setupPc} onChange={setSetupPc} />
-            {setupError && <Alert>{setupError}</Alert>}
-            <button
-              type="submit"
-              className="btn btn--primary btn--main"
-              disabled={setupSaving || !setupName || !setupUsername || setupPassword.length < 8}
-            >
-              {setupSaving ? 'Creating…' : 'Create Owner'}
-            </button>
-          </form>
-        </section>
-      </AuthPage>
-    );
-  }
+  if (setupStatus.isSuccess && setupStatus.data.needsSetup)
+    return <FirstRunScreen nextInvoiceNumber={setupStatus.data.nextInvoiceNumber ?? 1} />;
 
   // A new computer: wait for the list of PCs, so "Who is signing in?" never flashes up before
   // "Which computer is this?".

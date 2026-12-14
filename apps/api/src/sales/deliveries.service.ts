@@ -23,6 +23,7 @@ import {
   type PaymentResult,
   type SplitInput,
 } from './payments.service.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const moneyText = z
   .string()
@@ -467,7 +468,7 @@ export class DeliveriesService {
         where: { id: invoiceId },
         include: { customer: true },
       });
-      const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+      const settings = await requireBusiness(tx);
       const labels: string[] = [];
       for (const [fromLocationId, items] of plan) {
         if (items.length === 0) continue;
@@ -633,7 +634,7 @@ export class DeliveriesService {
         });
         if (!category)
           throw new Error('Expense category "Delivery payment" is missing. Run the base seed.');
-        const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+        const settings = await requireBusiness(tx);
         const expense = await tx.expense.create({
           data: {
             date: dayColumn(shopDate(this.clock.now(), settings.timeZone)),

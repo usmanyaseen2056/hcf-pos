@@ -40,6 +40,7 @@ import {
   type PricedCart,
   type SetSnapshotItem,
 } from './pricing.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const note = z
   .string()
@@ -212,7 +213,7 @@ export class SalesService {
       }
     }
 
-    const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const settings = await requireBusiness(tx);
     const today = shopDate(this.clock.now(), settings.timeZone);
     const paymentDue = input.paymentDueDate ?? addDays(today, settings.paymentDueDays);
     if (paymentDue < today)

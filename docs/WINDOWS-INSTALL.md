@@ -55,20 +55,24 @@ Do not use the demo seed on the real PC.
 
 ## 3. First run
 
-Open `http://localhost:3000` on the main PC. Complete the first-run wizard:
+Open `http://localhost:3000` on the main PC. The first-time setup is one page:
 
-1. Business name and address.
-2. GST number.
-3. Logo.
-4. Confirm Showroom and Warehouse.
-5. Confirm the starting invoice number.
-6. Create the Owner, Manager and Cashier users.
-7. Set the backup password and closing time.
-8. Connect Google Drive.
+1. **The Owner**: full name, sign-in name, password, the name of this computer.
+2. **Shop details**: business name, **GST registration number**, address, city, province, postal code
+   (all required); phone, email, website and logo (optional, can be added later).
+3. **First invoice number**: the number given to the installer is filled in. Check it; it can only be
+   changed here, before the first invoice.
+
+**Finish setup** signs the Owner in. Then, in **Settings**:
+
+4. Business: the client's terms, "Payment due", and a separate logo for printing if there is one.
+5. Users: create the Manager and Cashier users.
+6. Backup: set the backup password and closing time.
+7. Google Drive: connect it.
 
 The first-run screen must not contain demo customers or demo products.
 
-> Screenshot placeholder: business details and first-run wizard
+> Screenshot placeholder: first-time setup page
 
 ## 4. Other PCs and network isolation
 

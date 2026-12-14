@@ -42,6 +42,7 @@ import { PaymentsService } from './payments.service.js';
 import { priceCart } from './pricing.js';
 import { ConfirmSchema, SalesService, type ConfirmInput } from './sales.service.js';
 import { invoiceServices } from './services.service.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 export const RETURN_REASONS = ['Changed mind', 'Wrong size / color', 'Defect', 'Other'] as const;
 
@@ -150,7 +151,7 @@ export class ReturnsService {
   /** What can be returned from an invoice, and how money could go back. */
   async returnable(invoiceId: string) {
     const i = await this.loadInvoice(this.prisma, invoiceId);
-    const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const settings = await requireBusiness(this.prisma);
     const tz = settings.timeZone;
     const today = shopDate(this.clock.now(), tz);
     const pieces = i.lines.flatMap((l) =>
@@ -322,7 +323,7 @@ export class ReturnsService {
       { invoice: i.id },
       by.userId,
     );
-    const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const settings = await requireBusiness(this.prisma);
     const tz = settings.timeZone;
     const today = shopDate(this.clock.now(), tz);
     const late = i.lines

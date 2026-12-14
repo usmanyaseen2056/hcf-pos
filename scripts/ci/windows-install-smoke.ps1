@@ -52,7 +52,7 @@ function Sign-In {
 }
 function Business([string]$name) {
   @{ businessName = $name; addressLine = '4504 1st Street SE'; city = 'Calgary'; province = 'AB';
-     postalCode = 'T2G 2L3'; phone = '403-481-1717'; email = $null; gstNumber = $null;
+     postalCode = 'T2G 2L3'; phone = '403-481-1717'; email = $null; gstNumber = '123456789 RT0001';
      returnPolicyText = 'Policy'; thankYouText = $null; timeZone = 'America/Edmonton' }
 }
 function Env-Map {
@@ -130,7 +130,7 @@ $r = Psql-As-App 'hcf_pos' 'SELECT rolsuper FROM pg_roles WHERE rolname = curren
 Check ($r.code -eq 0 -and $r.out.Trim() -eq 'f') 'hcf_app is not a superuser'
 
 Step 'First Owner and sign-in over plain HTTP'
-Post '/setup/owner' @{ fullName = 'CI Owner'; username = 'owner'; password = 'Owner-pass-2026'; workstationName = 'PC-1' } | Out-Null
+Post '/setup/owner' @{ fullName = 'CI Owner'; username = 'owner'; password = 'Owner-pass-2026'; workstationName = 'PC-1'; business = (Business 'CI Shop') } | Out-Null
 $session = Sign-In
 $me = Invoke-RestMethod -Uri "$Base/me" -Headers $H -WebSession $session
 Check ($me.user.fullName -eq 'CI Owner' -and $me.permissions -contains 'SETTINGS_MANAGE') 'signed in as the Owner'

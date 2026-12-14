@@ -32,6 +32,7 @@ import {
   type DocLine,
   type InvoiceLineDoc,
 } from './templates.js';
+import { requireBusiness } from '../../settings/require-business.js';
 
 export type DocumentKind =
   | 'invoice'
@@ -57,7 +58,7 @@ export class DocumentsService {
   ) {}
 
   async business(): Promise<{ b: Business; tz: string }> {
-    const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const s = await requireBusiness(this.prisma);
     const logo = await this.settings.logo('print').catch(() => null);
     return {
       tz: s.timeZone || DEFAULT_TIME_ZONE,

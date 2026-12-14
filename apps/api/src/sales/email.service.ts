@@ -13,6 +13,7 @@ import { Clock } from '../common/clock.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DocumentsService, type DocumentKind } from './documents/documents.service.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 export const EmailSchema = z.object({
   kind: z.enum(['invoice', 'receipt', 'estimate', 'quotation']),
@@ -47,7 +48,7 @@ export class EmailService {
   /** Put an email in the queue. Returns at once, online or not. */
   async queue(input: { kind: DocumentKind; id: string; to: string }, by: AuthContext) {
     const doc = await this.documents.html(input.kind, input.id);
-    const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const s = await requireBusiness(this.prisma);
     const payload: EmailPayload = {
       to: input.to,
       kind: input.kind,
@@ -120,7 +121,7 @@ export class EmailService {
         if (!transport)
           throw new Error('Email is not set up yet (SMTP settings in .env on the main PC).');
         const pdf = await this.documents.pdfOf(p.kind, p.id);
-        const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+        const s = await requireBusiness(this.prisma);
         await transport.sendMail({
           from:
             this.config.values.SMTP_FROM ?? this.config.values.SMTP_USER ?? s.email ?? undefined,

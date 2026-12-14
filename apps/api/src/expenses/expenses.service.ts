@@ -31,6 +31,7 @@ import { runInTransaction } from '../db/transaction.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { dateRange, parsePeriod, periodLabel } from '../reports/period.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const amount = z
   .string()
@@ -96,7 +97,7 @@ export class ExpensesService {
   ) {}
 
   private async settings() {
-    const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const s = await requireBusiness(this.prisma);
     return { tz: s.timeZone || DEFAULT_TIME_ZONE };
   }
 
