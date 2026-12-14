@@ -1,5 +1,15 @@
 # Changelog
 
+## Reports: readable "Sales by day" chart (2026-12-13)
+
+- No amounts on the bars; the exact amount and number of sales show when pointing at a bar, with
+  Tab or ← / →, or by tapping it. A light scale ($0, $2k, $4k …) is on the left.
+- Up to 31 days: one bar per day; 32–90 days: one per week; longer: one per month. Labels never
+  overlap. Days without sales stay empty.
+- The comparison says "New" when the period before had nothing or under 5% of this one, and never
+  shows more than ">999%" (also on the dashboards).
+- The two date boxes show only for "Custom dates". No total or calculation changed.
+
 ## Address suggestions: a proper dropdown (2026-12-13)
 
 - Picking a suggestion fills the address, city, province and postal code and closes the list. It

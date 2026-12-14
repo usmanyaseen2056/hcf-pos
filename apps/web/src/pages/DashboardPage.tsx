@@ -97,7 +97,13 @@ export function DashboardPage({ me }: { me: Me }) {
           label="Today's sales"
           value={s ? formatMoney(s.salesToday) : '…'}
           testId="dash-sales"
-          note={s ? <Change pct={s.changePct} than="the same day last week" /> : ''}
+          note={
+            s ? (
+              <Change pct={s.changePct} current={s.salesToday} than="the same day last week" />
+            ) : (
+              ''
+            )
+          }
         />
         <Stat
           label="Orders today"

@@ -1,8 +1,9 @@
 import { formatMoney, money } from '@hcf/core';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { usePublicSettings } from '../api/session';
 import { shopToday } from '../time';
+import { changeBadge } from './chartRules';
 
 /** Shop-day arithmetic on "YYYY-MM-DD" (no time zone involved). */
 export function addDays(day: string, n: number): string {
@@ -66,37 +67,51 @@ export function PeriodPicker({
     lastMonth: 'Last month',
     custom: 'Custom dates',
   };
+  // The date boxes show only for "Custom dates": pressed, or the dates are none of the presets.
+  const [customOpen, setCustomOpen] = useState(false);
+  const custom = customOpen || period.preset === 'custom';
   return (
     <div className="row periods no-print" role="group" aria-label="Period">
       {options.map((p) =>
         p === 'custom' ? (
-          <span key={p} className="row" style={{ gap: 8 }}>
-            <span className="period" aria-pressed={period.preset === 'custom'}>
+          <span key={p} className="row periods__custom">
+            <button
+              type="button"
+              className="period"
+              data-testid="period-custom"
+              aria-pressed={custom}
+              aria-expanded={custom}
+              onClick={() => setCustomOpen(true)}
+            >
               {labels.custom}
-            </span>
-            <input
-              type="date"
-              className="input input--small"
-              aria-label="From"
-              data-testid="period-from"
-              value={period.from}
-              max={period.to}
-              onChange={(e) =>
-                e.target.value && period.set({ from: e.target.value, to: period.to })
-              }
-            />
-            <span className="muted">to</span>
-            <input
-              type="date"
-              className="input input--small"
-              aria-label="To"
-              data-testid="period-to"
-              value={period.to}
-              min={period.from}
-              onChange={(e) =>
-                e.target.value && period.set({ from: period.from, to: e.target.value })
-              }
-            />
+            </button>
+            {custom && (
+              <span className="row periods__dates">
+                <input
+                  type="date"
+                  className="input input--small"
+                  aria-label="From"
+                  data-testid="period-from"
+                  value={period.from}
+                  max={period.to}
+                  onChange={(e) =>
+                    e.target.value && period.set({ from: e.target.value, to: period.to })
+                  }
+                />
+                <span className="muted">to</span>
+                <input
+                  type="date"
+                  className="input input--small"
+                  aria-label="To"
+                  data-testid="period-to"
+                  value={period.to}
+                  min={period.from}
+                  onChange={(e) =>
+                    e.target.value && period.set({ from: period.from, to: e.target.value })
+                  }
+                />
+              </span>
+            )}
           </span>
         ) : (
           <button
@@ -104,8 +119,11 @@ export function PeriodPicker({
             type="button"
             className="period"
             data-testid={`period-${p}`}
-            aria-pressed={period.preset === p}
-            onClick={() => period.set(period.presets[p])}
+            aria-pressed={!custom && period.preset === p}
+            onClick={() => {
+              setCustomOpen(false);
+              period.set(period.presets[p]);
+            }}
           >
             {labels[p]}
           </button>
@@ -161,13 +179,26 @@ export function Kpi({
   );
 }
 
-/** "▲ 8% vs last week" */
-export function Change({ pct, than }: { pct: string | null; than: string }) {
-  if (pct === null) return null;
-  const up = Number(pct) >= 0;
+/** "▲ 8% vs last week"; "New" when there was (almost) nothing to compare with. */
+export function Change({
+  than,
+  ...figures
+}: {
+  pct: string | null;
+  current: string;
+  previous?: string;
+  than: string;
+}) {
+  const badge = changeBadge(figures);
+  if (!badge) return null;
   return (
-    <span className={up ? 'change change--up' : 'change change--down'}>
-      {up ? '▲' : '▼'} {Math.abs(Number(pct))}% vs {than}
+    <span
+      className={`change change--${badge.tone}`}
+      data-testid="change-badge"
+      title={badge.tone === 'new' ? `Almost no sales in ${than} to compare with` : undefined}
+    >
+      {badge.text}
+      {badge.tone === 'new' ? '' : ` vs ${than}`}
     </span>
   );
 }

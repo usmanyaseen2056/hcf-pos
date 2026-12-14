@@ -59,7 +59,7 @@ export function OwnerDashboardPage() {
             {d ? formatMoney(d.salesToday) : '…'}
           </p>
           <p className="muted small">
-            {d && <Change pct={d.changePct} than="the same day last week" />}
+            {d && <Change pct={d.changePct} current={d.salesToday} than="the same day last week" />}
           </p>
         </section>
         <section className="card stat">
