@@ -124,8 +124,13 @@ $r = Psql-As-App 'hcf_pos' 'CREATE ROLE intruder LOGIN'
 Check ($r.code -ne 0 -and $r.out -match 'permission denied') 'hcf_app cannot create roles'
 $r = Psql-As-App 'hcf_pos' 'CREATE DATABASE intruder'
 Check ($r.code -ne 0 -and $r.out -match 'permission denied') 'hcf_app cannot create databases'
-$r = Psql-As-App 'postgres' 'SELECT 1'
-Check ($r.code -ne 0 -and $r.out -match 'permission denied') 'hcf_app cannot open the postgres database'
+# Opening it must fail, and PostgreSQL itself must say the account has no right to connect (the words
+# of the refusal come through stderr, which Windows PowerShell may break up, so they are only shown).
+$open = Psql-As-App 'postgres' 'SELECT 1'
+$right = Psql-As-App 'hcf_pos' "SELECT has_database_privilege(current_user, 'postgres', 'CONNECT')"
+$closed = $open.code -ne 0 -and $right.code -eq 0 -and $right.out.Trim() -eq 'f'
+Check $closed 'hcf_app cannot open the postgres database'
+if (-not $closed) { Write-Host "       psql exit $($open.code): $($open.out.Trim()) / right to connect: $($right.out.Trim())" }
 $r = Psql-As-App 'hcf_pos' 'SELECT rolsuper FROM pg_roles WHERE rolname = current_user'
 Check ($r.code -eq 0 -and $r.out.Trim() -eq 'f') 'hcf_app is not a superuser'
 
