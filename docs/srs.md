@@ -449,9 +449,11 @@ service and no live remote dashboard.
 ## 5.4 Order changes and cancellation
 
 - Changes after confirmation need permission and produce a credit note
-  and/or new invoice. Cancellation needs PIN and reason; the advance is
-  refunded, kept as store credit, or kept per deposit policy
-  **\[Pending\]**.
+  and/or new invoice. Cancellation needs PIN and reason; the advance goes
+  back the way it was paid (card to card, e-Transfer to e-Transfer, cash to
+  cash); Finance and the rest become store credit. The Owner (PIN) may choose
+  all to store credit. The split is shown before confirming *(owner
+  2026-12-14; calculations §21)*.
 
 ## 5.5 Deliveries
 
@@ -509,9 +511,10 @@ Bank transfer is not offered (removed at client request).
   lists every method. At most one Cash row; cash counts last and is rounded only when it pays
   everything left.
 
-- **Finance sales**: no returns, refunds or cancellations with money back. Only the Owner (PIN) may
-  allow one, and the money goes to store credit only (an exchange moves the value to the new
-  invoice). Each allowed case writes an Activity log row.
+- **Finance sales**: no returns or refunds. Only the Owner (PIN) may allow one, and the money goes to
+  store credit only (an exchange moves the value to the new invoice). Cancelling an order also needs
+  the Owner (PIN): what Finance paid becomes store credit, any card / e-Transfer / cash part goes
+  back the way it was paid (§5.4). Each allowed case writes an Activity log row.
 
 - Card refunds are made on the card machine; the POS records them.
 
@@ -969,7 +972,7 @@ PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 | 2      | Damaged returns & return window | Legal review                            | Keep policy + Owner exception | Lawyer · Phase 5     |
 | 3      | Estimate / quotation wording   | Legal wording on printouts              | As in screen designs          | Lawyer · Phase 4     |
 | 4      | Store credit                   | When allowed; expiry?                   | Customer's choice; no expiry  | Owner · Phase 5      |
-| 5      | Deposit on cancellation        | Refundable?                             | Owner decides per case        | Owner · Phase 4      |
+| 5      | Deposit on cancellation        | Decided 2026-12-14: back the way it was paid (§5.4) | Owner may choose store credit | Owner · Phase 4      |
 | 6      | Invoice timing & GST           | GST reported at invoice date            | Yes                           | Accountant · Phase 3 |
 | 7      | Out-of-province / exempt sales | Tax treatment                           | Handle manually for now       | Accountant · Phase 3 |
 | 8      | Costing method                 | Weighted average?                       | Yes                           | Accountant · Phase 2 |

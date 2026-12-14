@@ -443,7 +443,6 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
     const cancel = await post(owner, `/api/invoices/${up.id}/cancel`, {
       reason: 'Customer changed mind',
       advance: 'REFUND',
-      refundMethod: 'CASH',
       approverId: ids.maria,
       pin: '2468',
     });

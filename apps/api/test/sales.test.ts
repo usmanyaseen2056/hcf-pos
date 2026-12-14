@@ -624,14 +624,28 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
     });
     expect(noPin.body.code).toBe('PIN_REQUIRED');
     const expectedCn = await counter('CREDIT_NOTE');
-    const res = await post(owner, `/api/invoices/${invoiceId}/cancel`, {
+    // Keeping it all as store credit is the Owner's choice (2026-12-14), not a Manager's.
+    const manager = await post(owner, `/api/invoices/${invoiceId}/cancel`, {
       reason: 'Customer changed mind',
       advance: 'STORE_CREDIT',
       approverId: ids.mariaId,
       pin: '2468',
     });
+    expect([manager.status, manager.body.code]).toEqual([403, 'OWNER_ONLY_STORE_CREDIT']);
+    const ownerId = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'owner' } })).id;
+    const res = await post(owner, `/api/invoices/${invoiceId}/cancel`, {
+      reason: 'Customer changed mind',
+      advance: 'STORE_CREDIT',
+      approverId: ownerId,
+      pin: '1234',
+    });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ creditNote: `CN-${expectedCn}`, total: '1776.71' });
+    expect(res.body).toEqual({
+      creditNote: `CN-${expectedCn}`,
+      total: '1776.71',
+      refunds: [],
+      storeCredit: '500.00',
+    });
     const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
     expect([inv.status, inv.amountPaid.toFixed(2), inv.amountCredited.toFixed(2)]).toEqual([
       'CANCELLED',

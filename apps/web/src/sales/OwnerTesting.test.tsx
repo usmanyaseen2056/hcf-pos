@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { EstimateDetail, InvoiceDetail, PricedLine } from './api';
 import { cartFromEstimate } from './api';
 import { pendingByDefault } from './DeliveriesPages';
-import { historyDetails, historyTitle, historyWho } from './InvoicePage';
+import { cancelSplitLines, historyDetails, historyTitle, historyWho } from './InvoicePage';
 import { hasPickupToHandOver, methodHelp, overpaymentNote } from './PaymentPage';
 import { lineCheckNote } from './PosPage';
 
@@ -172,6 +172,27 @@ describe('9. history names the approver and shows the refund on its own line', (
       'Order cancelled · approved by Maria S. (by Owner on PC-1)',
     );
     expect(historyDetails(h)).toBe('Customer changed mind');
+  });
+  it('the store credit part of a cancelled order is shown', () => {
+    const details = { reason: 'Other', advance: 'Card 10.00 · Store credit 200.00' };
+    expect(historyDetails(line({ details: { ...details, storeCredit: '200.00' } }))).toBe(
+      'Other · $200.00 to store credit',
+    );
+  });
+  it('the cancel screen lists the split before confirming', () => {
+    const split = {
+      refunds: [
+        { method: 'CARD', label: 'Card', paid: '110.00', cashRounding: '0.00', refund: '110.00' },
+        { method: 'CASH', label: 'Cash', paid: '50.03', cashRounding: '0.02', refund: '50.05' },
+      ],
+      storeCredit: '50.00',
+    };
+    expect(cancelSplitLines(split, '210.03', false)).toEqual([
+      '$110.00 back by card',
+      '$50.05 back by cash ($50.03 paid, rounded to 5¢)',
+      '$50.00 to store credit',
+    ]);
+    expect(cancelSplitLines(split, '210.03', true)).toEqual(['$210.03 to store credit']);
   });
   it('a refund line, and ordinary lines unchanged', () => {
     const refund = line({

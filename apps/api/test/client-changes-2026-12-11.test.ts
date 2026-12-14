@@ -492,14 +492,6 @@ describe('5. Finance', () => {
       pin: '2468',
     });
     expect([maria.status, maria.body.code]).toEqual([403, 'FINANCE_NO_RETURNS']);
-    const refund = await post(owner, `/api/invoices/${s.id}/cancel`, {
-      ...base,
-      advance: 'REFUND',
-      refundMethod: 'CARD',
-      approverId: ids.owner,
-      pin: '1234',
-    });
-    expect(refund.body.code).toBe('FINANCE_STORE_CREDIT_ONLY');
     const ok = await post(owner, `/api/invoices/${s.id}/cancel`, {
       ...base,
       advance: 'STORE_CREDIT',
@@ -507,6 +499,113 @@ describe('5. Finance', () => {
       pin: '1234',
     });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body).toMatchObject({ refunds: [], storeCredit: s.total });
     expect(financeSaleId).not.toBe('');
+  });
+});
+
+describe('cancelled order: the money goes back the way it was paid (2026-12-14, §21)', () => {
+  const cancel = (id: string, who: 'owner' | 'maria', body: object = {}) =>
+    post(owner, `/api/invoices/${id}/cancel`, {
+      reason: 'Customer changed mind',
+      approverId: ids[who],
+      pin: who === 'owner' ? '1234' : '2468',
+      ...body,
+    });
+  const result = async (id: string) => {
+    const refunds = await t.prisma.refund.findMany({
+      where: { creditNote: { invoiceId: id } },
+      orderBy: { method: 'asc' },
+    });
+    const cn = await t.prisma.creditNote.findFirstOrThrow({ where: { invoiceId: id } });
+    const credit = await t.prisma.storeCreditTransaction.findMany({ where: { sourceId: cn.id } });
+    const log = await t.prisma.activityLog.findFirstOrThrow({
+      where: { action: 'ORDER_CANCELLED', entityId: id },
+    });
+    return {
+      refunds: refunds
+        .map((r) => [r.method, r.amount.toFixed(2), r.cashRounding.toFixed(2)])
+        .sort((a, b) => a[0]!.localeCompare(b[0]!)),
+      credit: credit.map((c) => c.amount.toFixed(2)),
+      log: log.details as Record<string, unknown>,
+    };
+  };
+
+  it('card + cash: shown before confirming, then each method gets its own money (21.2)', async () => {
+    // 45.99 + 154.04 = 200.03 + GST 10.00 = 210.03: card 110.00, cash pays the 100.03 left.
+    const s = await sale([line(ids.cushion, 'DELIVERY')], '154.04');
+    expect(s.total).toBe('210.03');
+    const card = { method: 'CARD', amount: '110.00' };
+    expect((await post(ayesha, `/api/invoices/${s.id}/payments`, card)).status).toBe(201);
+    const stale = await cancel(s.id, 'maria', { paidShown: '0.00' });
+    expect([stale.status, stale.body.code]).toEqual([409, 'PAYMENTS_CHANGED']);
+    const cash = { method: 'CASH', amount: '100.03', tendered: '100.05' };
+    const paid = await post(ayesha, `/api/invoices/${s.id}/payments`, cash);
+    expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+
+    const shown = (await get(owner, `/api/invoices/${s.id}`)).body;
+    const split = {
+      refunds: [
+        { method: 'CARD', label: 'Card', paid: '110.00', cashRounding: '0.00', refund: '110.00' },
+        { method: 'CASH', label: 'Cash', paid: '100.03', cashRounding: '0.02', refund: '100.05' },
+      ],
+      storeCredit: '0.00',
+    };
+    expect(shown.cancelRefund).toEqual(split);
+    const done = await cancel(s.id, 'maria', { paidShown: shown.totals.amountPaid });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body).toMatchObject(split);
+    const r = await result(s.id);
+    expect(r.refunds).toEqual([
+      ['CARD', '110.00', '0.00'],
+      ['CASH', '100.05', '0.02'],
+    ]);
+    expect(r.credit).toEqual([]);
+    expect(r.log.advance).toBe('Card 110.00 · Cash 100.05 (cash rounding 0.02)');
+    expect((await get(owner, `/api/invoices/${s.id}`)).body.cancelRefund).toBeNull();
+  });
+
+  it('finance + card: card back to card, Finance to store credit, Owner PIN only (21.4)', async () => {
+    const s = await sale210();
+    const paid = await post(ayesha, `/api/invoices/${s.id}/payments/split`, {
+      rows: [
+        { method: 'FINANCE', amount: '150.00', financeCompanyId: ids.prairie },
+        { method: 'CARD', amount: '60.00' },
+      ],
+    });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+    const maria = await cancel(s.id, 'maria');
+    expect([maria.status, maria.body.code]).toEqual([403, 'FINANCE_NO_RETURNS']);
+    const done = await cancel(s.id, 'owner');
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    const r = await result(s.id);
+    expect(r.refunds).toEqual([['CARD', '60.00', '0.00']]);
+    expect(r.credit).toEqual(['150.00']);
+    expect(r.log).toMatchObject({
+      advance: 'Card 60.00 · Store credit 150.00',
+      storeCredit: '150.00',
+    });
+    const allowed = await t.prisma.activityLog.findFirstOrThrow({
+      where: { action: 'FINANCE_RETURN_ALLOWED', entityId: s.id },
+    });
+    expect(allowed.details).toMatchObject({
+      kind: 'CANCEL',
+      refund: 'Card 60.00 · Store credit 150.00',
+    });
+  });
+
+  it('all to store credit: only with the Owner’s PIN (21.7)', async () => {
+    const s = await sale210();
+    await post(ayesha, `/api/invoices/${s.id}/payments`, { method: 'CARD', amount: '110.00' });
+    const all = { advance: 'STORE_CREDIT' };
+    const maria = await cancel(s.id, 'maria', all);
+    expect([maria.status, maria.body.code]).toEqual([403, 'OWNER_ONLY_STORE_CREDIT']);
+    expect((await cancel(s.id, 'owner', all)).status).toBe(200);
+    const r = await result(s.id);
+    expect([r.refunds, r.credit]).toEqual([[], ['110.00']]);
+    expect(r.log).toMatchObject({
+      advance: 'Store credit 110.00',
+      ownerChose: 'All to store credit',
+    });
   });
 });

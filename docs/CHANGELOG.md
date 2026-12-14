@@ -1,5 +1,14 @@
 # Changelog
 
+## Cancelled orders: the money goes back the way it was paid (2026-12-14)
+
+- Card goes back to card, e-Transfer to e-Transfer, cash to cash (rounded to 5¢), never more than was
+  paid by that method. What Finance or store credit paid becomes store credit.
+- The Owner (PIN) may choose "All to store credit" instead.
+- The cancel screen shows the split before you confirm, and the Activity log keeps it. If a payment
+  changed meanwhile, the server asks you to check the refund again.
+- The greyed-out "Keep advance (non-refundable)" button is gone.
+
 ## Fixes from the audit before go-live (2026-12-13)
 
 - **First-time setup** asks for the Owner, the shop details (GST number, address and postal code

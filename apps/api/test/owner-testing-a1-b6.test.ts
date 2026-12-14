@@ -316,7 +316,6 @@ describe('9. history names the approver; the refund is its own line', () => {
     const c = await post(owner, `/api/invoices/${s.id}/cancel`, {
       reason: 'Customer changed mind',
       advance: 'REFUND',
-      refundMethod: 'CARD',
       approverId: ids.maria,
       pin: '2468',
     });

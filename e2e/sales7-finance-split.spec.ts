@@ -363,3 +363,39 @@ test('7. Take payment: one amount row; Store credit only with a balance; + Add f
   await page.goto(`/sales/invoices/${credited.id}/pay`);
   await expect(id(page, 'pay-method-STORE_CREDIT')).toBeVisible();
 });
+
+test('8. cancel an order paid by card + cash: the split is shown first, each goes back the same way', async ({
+  page,
+}) => {
+  // 45.99 + delivery 154.04 + GST = 210.03: card 110.00, cash pays the 100.03 left.
+  const sale = await cushionSale('DELIVERY', '154.04');
+  expect(sale.total).toBe('210.03');
+  await post(`/api/invoices/${sale.id}/payments/split`, {
+    rows: [
+      { method: 'CARD', amount: '110.00' },
+      { method: 'CASH', amount: '100.05' },
+    ],
+  });
+  await signIn(page, OWNER);
+  await page.goto(`/sales/invoices/${sale.id}`);
+  await page.getByRole('button', { name: 'Cancel order' }).click();
+  const dialog = page.getByRole('dialog');
+  const split = dialog.getByTestId('cancel-split').getByRole('listitem');
+  const sameWay = ['$110.00 back by card', '$100.05 back by cash ($100.03 paid, rounded to 5¢)'];
+  await expect(split).toHaveText(sameWay);
+  // "All to store credit" is the Owner's choice: only the Owner can approve it.
+  await dialog.getByRole('button', { name: /^All to store credit/ }).click();
+  await expect(split).toHaveText(['$210.03 to store credit']);
+  await expect(dialog.getByLabel('Approved by (Owner only)').locator('option')).toHaveText([
+    'Choose…',
+    /^Owner/,
+  ]);
+  await dialog.getByRole('button', { name: /^Back the way it was paid/ }).click();
+  await expect(split).toHaveText(sameWay);
+  await dialog.getByLabel('Approved by').selectOption({ label: 'Maria S. (Manager)' });
+  await dialog.getByLabel('Manager / Owner PIN').fill('2468');
+  await dialog.getByRole('button', { name: 'Cancel order' }).click();
+  await expect(id(page, 'invoice-status')).toContainText('Cancelled');
+  await expect(page.getByText('$110.00 to card').first()).toBeVisible();
+  await expect(page.getByText('$100.05 to cash').first()).toBeVisible();
+});

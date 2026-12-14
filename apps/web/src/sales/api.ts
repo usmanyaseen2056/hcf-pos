@@ -278,6 +278,19 @@ export interface InvoiceDetail {
   }[];
   refunds: { at: string; method: string; amount: string; creditNote: string | null }[];
   canCancel: boolean;
+  /** Where the money paid goes when the order is cancelled (worked out by the server). */
+  cancelRefund: CancelSplit | null;
+}
+
+export interface CancelSplit {
+  refunds: {
+    method: string;
+    label: string;
+    paid: string;
+    cashRounding: string;
+    refund: string;
+  }[];
+  storeCredit: string;
 }
 
 export interface DeliveryRow {

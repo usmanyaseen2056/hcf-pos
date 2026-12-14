@@ -112,6 +112,9 @@ export function describeDetails(details: unknown, timeZone?: string): string {
   }
   if (d.automatic === true) parts.push('automatically after 15 minutes');
   if (typeof d.action === 'string') parts.push(d.action);
+  // A cancelled order: where the money paid went.
+  if (typeof d.advance === 'string') parts.push(`Money paid: ${d.advance}`);
+  if (typeof d.ownerChose === 'string') parts.push(`Owner chose: ${d.ownerChose}`);
   if (parts.length === 0) {
     const plain = Object.entries(d)
       .filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))

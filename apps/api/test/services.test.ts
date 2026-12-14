@@ -276,7 +276,6 @@ describe('Service lines on a sale', () => {
     const c = await post(owner, `/api/invoices/${sale.id}/cancel`, {
       reason: 'Customer changed mind',
       advance: 'REFUND',
-      refundMethod: 'CARD',
       approverId: ids.maria,
       pin: '2468',
     });
@@ -370,7 +369,6 @@ describe('Returns and cancelling', () => {
     const c = await post(owner, `/api/invoices/${sale.id}/cancel`, {
       reason: 'Other',
       advance: 'REFUND',
-      refundMethod: 'CARD',
       approverId: ids.maria,
       pin: '2468',
     });

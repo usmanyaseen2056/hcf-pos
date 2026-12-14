@@ -28,7 +28,7 @@ The seed has invoice **#183** (Sarah, $1,776.71, delivered 2 days ago, paid by c
 
 | # | Story | Expected |
 | --- | --- | --- |
-| B1 | Changed mind before delivery. Daniel buys Milano Sofa 3-Seater Grey ($1,299) + delivery $79, pays $500 by card. Next day: Returns on that invoice, then Cancel order, refund to card, Maria's PIN | Total **$1,446.90**. Returns not offered (not delivered yet). Cancel makes a **CN-** credit note of $1,446.90; the sofa goes back to Available; "Refunded $500.00 to card" shown; history says approved by Maria S. |
+| B1 | Changed mind before delivery. Daniel buys Milano Sofa 3-Seater Grey ($1,299) + delivery $79, pays $500 by card. Next day: Returns on that invoice, then Cancel order (the screen shows "$500.00 back by card"), Maria's PIN | Total **$1,446.90**. Returns not offered (not delivered yet). Cancel makes a **CN-** credit note of $1,446.90; the sofa goes back to Available; "Refunded $500.00 to card" shown; history says approved by Maria S. |
 | B2 | Return for store credit. Sarah returns the Milano Sofa from #183, delivery refunded too, condition Damaged | **$1,446.90** to store credit; invoice unchanged; credit note listed under it; the sofa goes to **Damaged stock** ("Customer return"), not Available |
 | B3 | Exchange. Sarah swaps the Oslo Coffee Table (#183) for the Oak one | Credit **$329.81** ($314.10 + $15.71); new item $397.95; she pays **$68.14**; credit note and new invoice made |
 | B4 | Too late. Daniel returns his Oslo table from #182 (20 days ago) | Red **Closed** pill. Without a reason: refused. Maria's PIN refused ("Only the Owner…"). Owner PIN 1234 + written reason → saved, **$366.45** to store credit; Activity log shows the reason |

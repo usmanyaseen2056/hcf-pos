@@ -403,8 +403,8 @@ Nordic Bed Queen (Oak) 1,099.00 (cost 640.00) · Aria Dining Chair (Beige) 149.0
 date the money came in. Never cash-rounded, never pending, never more than the balance (no store
 credit). GST and the invoice never change.
 
-**Returns on a Finance sale**: refused when the invoice has any FINANCE payment (also cancelling it
-and exchanges). Only the Owner (PIN approval) may allow it, and then the money goes back **only as
+**Returns on a Finance sale**: refused when the invoice has any FINANCE payment (also exchanges;
+cancelling an order: §21). Only the Owner (PIN approval) may allow it, and then the money goes back **only as
 store credit** (an exchange: only to the new invoice) — never cash, card, e-Transfer or finance.
 
 | # | Case | Expected |
@@ -457,3 +457,35 @@ the price after this share.
 | 20.8 | product 50.00 + Assembly 60.00, adjustment −100.00 | total before GST 10.00; the product takes 50.00 (allocated 0.00), 10.00 stays for the services |
 | 20.9 | product 50.00, adjustment −50.01 (also with a delivery charge) | refused (TOTAL_BELOW_ZERO) |
 | 20.10 | 20.2 cancelled before delivery | credit note = invoice: 1,374.00 + 68.70 = **1,442.70** |
+
+## 21. Refund of a cancelled order *(added 2026-12-14, owner)*
+
+Cancelling an order that was not delivered credits the whole invoice (§7). The money already paid goes
+back **the way it was paid**:
+
+```
+per method (CARD, ETRANSFER, CASH)
+  paid          = Σ confirmed payments on the invoice by this method
+  refund        = paid                                  CARD, ETRANSFER
+  refund        = round(paid × 20) / 20                 CASH (§4)
+  cashRounding  = refund − paid                         recorded separately
+store credit    = total paid − Σ paid of the methods refunded
+```
+
+- FINANCE and STORE_CREDIT payments always become store credit, never money. A sale with a Finance
+  payment is cancelled only with the Owner's PIN (§19); its card / e-Transfer / cash part goes back the
+  way it was paid.
+- The Owner (PIN) may choose **all to store credit**: the exact amount paid, nothing rounded.
+- Cash that rounds to 0.00 is kept as store credit.
+
+| # | Paid | Expected |
+|---|---|---|
+| 21.1 | Card 110.00 + Cash 100.00 | card **110.00**, cash **100.00**, store credit 0.00 |
+| 21.2 | Card 110.00 + Cash 100.03 | card 110.00, cash **100.05** (cashRounding **+0.02**) |
+| 21.3 | Card 110.00 + Cash 100.02 | card 110.00, cash **100.00** (cashRounding **−0.02**), store credit 0.00 |
+| 21.4 | Finance 2,000.00 + Card 256.45 | card **256.45**, store credit **2,000.00** |
+| 21.5 | Finance 2,256.43 | store credit **2,256.43** |
+| 21.6 | Card 200.00 + Store credit 50.00 + e-Transfer 75.25 + Card 100.00 | card **300.00**, e-Transfer **75.25**, store credit **50.00** |
+| 21.7 | as 21.2, the Owner chooses all to store credit | store credit **210.03** |
+| 21.8 | Cash 0.02 | store credit **0.02** |
+| 21.9 | nothing paid | nothing; a negative amount is refused |

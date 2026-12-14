@@ -2,10 +2,18 @@
  * Sales & Invoices: the list (with estimates and quotations), one invoice with its payments,
  * deliveries and history, and cancelling an order that has not been delivered (SRS 5.4):
  * Manager/Owner PIN, reason, a credit note for the whole invoice, reservations released, and the
- * advance refunded or kept as store credit. Nothing is deleted.
+ * money paid back the way it was paid, the rest as store credit (calculations §21). Nothing is deleted.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { creditNote, formatMoney, money, round2, roundToNickel, columnDay } from '@hcf/core';
+import {
+  cancelRefund,
+  columnDay,
+  creditNote,
+  formatMoney,
+  money,
+  round2,
+  type PaymentMethod,
+} from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -30,9 +38,16 @@ export const CancelSchema = z.object({
     .max(300)
     .nullish()
     .transform((v) => v || null),
-  /** What happens to money already paid. */
-  advance: z.enum(['REFUND', 'STORE_CREDIT']).default('STORE_CREDIT'),
-  refundMethod: z.enum(['CARD', 'ETRANSFER', 'CASH']).nullish(),
+  /**
+   * Money already paid (calculations §21): REFUND = back the way it was paid, the rest as store
+   * credit; STORE_CREDIT = all of it as store credit (the Owner's choice).
+   */
+  advance: z.enum(['REFUND', 'STORE_CREDIT']).default('REFUND'),
+  /** "Paid" as the screen showed it with the split: refused when a payment changed it since. */
+  paidShown: z
+    .string()
+    .regex(/^\d{1,10}\.\d{2}$/)
+    .nullish(),
   approverId: z.uuid().nullish(),
   pin: z.string().max(10).nullish(),
 });
@@ -43,6 +58,31 @@ export type ListFilter =
 
 const PAGE = 50;
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
+
+type PaidOn = {
+  amount: { toString(): string };
+  payment: { method: PaymentMethod; status: string };
+};
+
+/** calculations §21 for the confirmed payments of an invoice. */
+const refundOf = (allocations: PaidOn[], allToStoreCredit = false) =>
+  cancelRefund({
+    payments: allocations
+      .filter((a) => a.payment.status === 'CONFIRMED')
+      .map((a) => ({ method: a.payment.method, amount: a.amount.toString() })),
+    allToStoreCredit,
+  });
+
+const splitOut = (s: ReturnType<typeof cancelRefund>) => ({
+  refunds: s.refunds.map((r) => ({
+    method: r.method,
+    label: methodLabel(r.method),
+    paid: r.paid.toFixed(2),
+    cashRounding: r.cashRounding.toFixed(2),
+    refund: r.refund.toFixed(2),
+  })),
+  storeCredit: s.storeCredit.toFixed(2),
+});
 
 @Injectable()
 export class InvoicesService {
@@ -326,6 +366,9 @@ export class InvoicesService {
     }
     const seeCost = viewer.permissions.has('SEE_COST_PROFIT');
     const owing = invoiceOwing(i);
+    const canCancel =
+      i.status !== 'CANCELLED' &&
+      i.lines.every((l) => l.components.every((c) => c.deliveredQty === 0));
     const payments = [
       ...i.allocations.map((a) => ({ p: a.payment, applied: a.amount.toFixed(2) })),
       ...pending.map((p) => ({ p, applied: null })),
@@ -453,9 +496,9 @@ export class InvoicesService {
         amount: r.amount.toFixed(2),
         creditNote: r.creditNote ? `CN-${r.creditNote.number}` : null,
       })),
-      canCancel:
-        i.status !== 'CANCELLED' &&
-        i.lines.every((l) => l.components.every((c) => c.deliveredQty === 0)),
+      canCancel,
+      /** Shown before confirming "Cancel order": where the money paid would go (§21). */
+      cancelRefund: canCancel ? splitOut(refundOf(i.allocations)) : null,
     };
   }
 
@@ -473,7 +516,12 @@ export class InvoicesService {
       await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${id}::uuid FOR UPDATE`;
       const i = await tx.invoice.findUniqueOrThrow({
         where: { id },
-        include: { lines: { include: { components: true } }, creditNotes: true, customer: true },
+        include: {
+          lines: { include: { components: true } },
+          creditNotes: true,
+          customer: true,
+          allocations: { include: { payment: { select: { method: true, status: true } } } },
+        },
       });
       if (i.status === 'CANCELLED')
         throw refuse('ALREADY_CANCELLED', `Invoice #${i.number} is already cancelled.`);
@@ -496,10 +544,38 @@ export class InvoicesService {
           'PENDING_PAYMENT',
           'An e-Transfer for this invoice is still pending: confirm it or mark it not received first.',
         );
-      if (input.advance === 'REFUND' && i.amountPaid.greaterThan(0) && !input.refundMethod)
-        throw refuse('REFUND_METHOD', 'Choose how the advance is refunded.');
-      // Finance sale (client 2026-12-11, calculations §19): only the Owner's PIN may cancel it,
-      // and the money paid stays as store credit — never cash, card, e-Transfer or finance.
+      const paid = round2(i.amountPaid.toString());
+      if (input.paidShown && !money(input.paidShown).equals(paid))
+        throw refuse(
+          'PAYMENTS_CHANGED',
+          `The payments on this invoice changed: ${formatMoney(paid)} is paid now. Check the refund again.`,
+        );
+      // §21: back the way it was paid (cash to 5¢); Finance and the rest become store credit.
+      const normal = refundOf(i.allocations);
+      const allToStoreCredit = input.advance === 'STORE_CREDIT';
+      if (allToStoreCredit && normal.refunds.length && !(await this.approvals.isOwner(approvedBy)))
+        throw new AppError(
+          'OWNER_ONLY_STORE_CREDIT',
+          'Only the Owner (PIN) may keep all the money as store credit. Otherwise it goes back the way it was paid.',
+          HttpStatus.FORBIDDEN,
+        );
+      const split = allToStoreCredit ? refundOf(i.allocations, true) : normal;
+      const settled = split.refunds.reduce((t, r) => t.plus(r.paid), split.storeCredit);
+      if (!settled.equals(paid))
+        throw new Error(
+          `Invoice ${i.number}: payments ${settled.toFixed(2)} ≠ paid ${paid.toFixed(2)}`,
+        );
+      const splitText = [
+        ...split.refunds.map(
+          (r) =>
+            `${methodLabel(r.method)} ${r.refund.toFixed(2)}${r.cashRounding.isZero() ? '' : ` (cash rounding ${r.cashRounding.toFixed(2)})`}`,
+        ),
+        ...(split.storeCredit.greaterThan(0)
+          ? [`Store credit ${split.storeCredit.toFixed(2)}`]
+          : []),
+      ].join(' · ');
+      // Finance sale (client 2026-12-11, calculations §19): only the Owner's PIN may cancel it. What
+      // Finance paid becomes store credit — never cash, card, e-Transfer or finance (§21).
       const finance = await tx.payment.count({
         where: { forInvoiceId: id, method: 'FINANCE', status: 'CONFIRMED' },
       });
@@ -507,13 +583,8 @@ export class InvoicesService {
         if (!(await this.approvals.isOwner(approvedBy)))
           throw new AppError(
             'FINANCE_NO_RETURNS',
-            'Finance sale — no returns or cancelling. Only the Owner (PIN) can allow it, as store credit only.',
+            'Finance sale — only the Owner (PIN) can cancel it. What Finance paid becomes store credit.',
             HttpStatus.FORBIDDEN,
-          );
-        if (input.advance !== 'STORE_CREDIT')
-          throw refuse(
-            'FINANCE_STORE_CREDIT_ONLY',
-            'Finance sale: the money paid can only become store credit.',
           );
         await this.activity.log(
           {
@@ -527,7 +598,7 @@ export class InvoicesService {
               kind: 'CANCEL',
               approvedBy:
                 (await tx.user.findUnique({ where: { id: approvedBy } }))?.fullName ?? approvedBy,
-              refund: 'Store credit only',
+              refund: splitText,
             },
           },
           tx,
@@ -557,7 +628,6 @@ export class InvoicesService {
         refundServices: true,
       });
       const num = await nextNumber(tx, 'CREDIT_NOTE');
-      const paid = round2(i.amountPaid.toString());
       const cn = await tx.creditNote.create({
         data: {
           number: num.number,
@@ -593,35 +663,28 @@ export class InvoicesService {
           },
         },
       });
-      let cashRounding = round2('0');
-      // Money already paid leaves the invoice: refunded, or kept as the customer's store credit.
-      if (paid.greaterThan(0)) {
-        if (input.advance === 'REFUND') {
-          // Cash handed back is rounded to 5¢ like a return's, with the rounding kept apart (§4).
-          cashRounding =
-            input.refundMethod === 'CASH' ? roundToNickel(paid).minus(paid) : round2('0');
-          await tx.refund.create({
-            data: {
-              customerId: i.customerId,
-              creditNoteId: cn.id,
-              method: input.refundMethod!,
-              amount: paid.plus(cashRounding).toFixed(2),
-              cashRounding: cashRounding.toFixed(2),
-              processedById: by.userId,
-            },
-          });
-        } else {
-          await tx.storeCreditTransaction.create({
-            data: {
-              customerId: i.customerId,
-              amount: paid.toFixed(2),
-              source: 'CREDIT_NOTE',
-              sourceId: cn.id,
-              note: `Advance from cancelled invoice #${i.number}`,
-            },
-          });
-        }
-      }
+      // Money already paid leaves the invoice: handed back, and / or kept as store credit (§21).
+      for (const r of split.refunds)
+        await tx.refund.create({
+          data: {
+            customerId: i.customerId,
+            creditNoteId: cn.id,
+            method: r.method,
+            amount: r.refund.toFixed(2),
+            cashRounding: r.cashRounding.toFixed(2),
+            processedById: by.userId,
+          },
+        });
+      if (split.storeCredit.greaterThan(0))
+        await tx.storeCreditTransaction.create({
+          data: {
+            customerId: i.customerId,
+            amount: split.storeCredit.toFixed(2),
+            source: 'CREDIT_NOTE',
+            sourceId: cn.id,
+            note: `Advance from cancelled invoice #${i.number}`,
+          },
+        });
       await tx.invoice.update({
         where: { id: i.id },
         data: { status: 'CANCELLED', amountPaid: '0', amountCredited: note.total.toFixed(2) },
@@ -644,19 +707,28 @@ export class InvoicesService {
             reason: input.reason,
             ...(input.note ? { note: input.note } : {}),
             approvedBy,
+            // What was paid and where it went (each refund also has its own line in the history).
             ...(paid.greaterThan(0)
               ? {
-                  advance:
-                    input.advance === 'REFUND'
-                      ? `${paid.plus(cashRounding).toFixed(2)} refunded (${methodLabel(input.refundMethod!)})`
-                      : `${paid.toFixed(2)} kept as store credit`,
+                  advance: splitText,
+                  ...(split.storeCredit.greaterThan(0)
+                    ? { storeCredit: split.storeCredit.toFixed(2) }
+                    : {}),
+                  ...(allToStoreCredit && normal.refunds.length
+                    ? { ownerChose: 'All to store credit' }
+                    : {}),
                 }
               : {}),
           },
         },
         tx,
       );
-      return { creditNote: num.label, total: note.total.toFixed(2) };
+      return {
+        creditNote: num.label,
+        total: note.total.toFixed(2),
+        refunds: splitOut(split).refunds,
+        storeCredit: split.storeCredit.toFixed(2),
+      };
     });
   }
 }

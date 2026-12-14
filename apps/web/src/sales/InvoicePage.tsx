@@ -14,6 +14,7 @@ import {
   useDeliveryPeople,
   useEmails,
   useInvoice,
+  type CancelSplit,
   type InvoiceDetail,
 } from './api';
 import { amountText } from '../numbers';
@@ -64,7 +65,13 @@ export function historyDetails(h: HistoryLine, timeZone?: string): string {
   if (!h.details || typeof h.details !== 'object') return '';
   const d = { ...(h.details as Record<string, unknown>) };
   delete d.approvedBy;
-  if (h.action === 'ORDER_CANCELLED') delete d.advance;
+  if (h.action === 'ORDER_CANCELLED') {
+    delete d.advance;
+    const text = describeDetails(d, timeZone);
+    return typeof d.storeCredit === 'string'
+      ? `${text} · ${formatMoney(d.storeCredit)} to store credit`
+      : text;
+  }
   if (h.action === 'REFUND_GIVEN') return typeof d.refund === 'string' ? d.refund : '';
   return describeDetails(d, timeZone);
 }
@@ -777,6 +784,21 @@ function ScheduleDialog({
   );
 }
 
+/** The refund of a cancelled order, line by line, as shown before confirming. */
+export function cancelSplitLines(split: CancelSplit, paid: string, allCredit: boolean): string[] {
+  if (allCredit) return [`${formatMoney(paid)} to store credit`];
+  return [
+    ...split.refunds.map(
+      (r) =>
+        `${formatMoney(r.refund)} back by ${r.method === 'ETRANSFER' ? 'e-Transfer' : r.label.toLowerCase()}` +
+        (money(r.cashRounding).isZero() ? '' : ` (${formatMoney(r.paid)} paid, rounded to 5¢)`),
+    ),
+    ...(money(split.storeCredit).greaterThan(0)
+      ? [`${formatMoney(split.storeCredit)} to store credit`]
+      : []),
+  ];
+}
+
 /** Cancel order (docs/screens/CancelOrder.dc.html). */
 function CancelDialog({
   invoice: i,
@@ -787,17 +809,24 @@ function CancelDialog({
   onClose: () => void;
   onDone: () => Promise<unknown>;
 }) {
-  // A finance sale (client 2026-12-11): only the Owner (PIN) may cancel it, and the advance becomes
-  // store credit only. The server checks the same.
+  // A finance sale (client 2026-12-11) is cancelled only with the Owner's PIN. The money paid goes
+  // back the way it was paid (calculations §21); all of it to store credit is the Owner's choice.
+  // The server works out the split and checks the same.
   const finance = i.payments.some((p) => p.methodCode === 'FINANCE' && p.status === 'CONFIRMED');
-  const approvers = useApprovers(finance);
+  const [allCredit, setAllCredit] = useState(false);
+  const ownerOnly = finance || allCredit;
+  const approvers = useApprovers(ownerOnly);
+  const qc = useQueryClient();
   const [reason, setReason] = useState('Customer changed mind');
-  const [advance, setAdvance] = useState<'STORE_CREDIT' | 'REFUND'>('STORE_CREDIT');
-  const [refundMethod, setRefundMethod] = useState<'CARD' | 'ETRANSFER' | 'CASH'>('CARD');
   const [approverId, setApproverId] = useState('');
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const paid = money(i.totals.amountPaid);
+  const choose = (all: boolean) => {
+    setAllCredit(all);
+    setApproverId(''); // the list of approvers changes with the choice
+    setPin('');
+  };
   const submit = async () => {
     setError(null);
     try {
@@ -805,8 +834,8 @@ function CancelDialog({
         method: 'POST',
         body: {
           reason,
-          advance: finance ? 'STORE_CREDIT' : advance,
-          refundMethod: !finance && advance === 'REFUND' ? refundMethod : null,
+          advance: allCredit ? 'STORE_CREDIT' : 'REFUND',
+          paidShown: i.totals.amountPaid,
           approverId: approverId || null,
           pin: pin || null,
         },
@@ -816,6 +845,8 @@ function CancelDialog({
     } catch (e) {
       setError(errorMessage(e));
       setPin('');
+      // A payment may have changed meanwhile: show the split as it is now.
+      await qc.invalidateQueries({ queryKey: ['invoice', i.id] });
     }
   };
   return (
@@ -841,65 +872,48 @@ function CancelDialog({
       </div>
       {finance && (
         <p className="alert alert--danger" data-testid="cancel-finance">
-          Finance sale — no refunds. Only the Owner (with PIN) can cancel it, and the money paid
-          goes to the customer&apos;s store credit.
+          Finance sale — only the Owner (with PIN) can cancel it. What Finance paid goes to the
+          customer&apos;s store credit.
         </p>
       )}
-      {paid.greaterThan(0) && !finance && (
+      {paid.greaterThan(0) && i.cancelRefund && (
         <>
           <span className="label strong">
             What happens to the {formatMoney(i.totals.amountPaid)} advance?
           </span>
-          <div className="choice-group" role="group" aria-label="Advance">
-            <button
-              type="button"
-              className="choice"
-              aria-pressed={advance === 'REFUND'}
-              onClick={() => setAdvance('REFUND')}
-            >
-              Refund
-              <span className="muted small block">On the card machine, e-Transfer or cash</span>
-            </button>
-            <button
-              type="button"
-              className="choice"
-              aria-pressed={advance === 'STORE_CREDIT'}
-              onClick={() => setAdvance('STORE_CREDIT')}
-            >
-              Keep as store credit
-              <span className="muted small block">Customer can use it later</span>
-            </button>
-            <button
-              type="button"
-              className="choice"
-              disabled
-              title="Deposit policy not decided yet (spec open item 5)"
-            >
-              Keep advance (non-refundable)
-              <span className="muted small block">Not available yet</span>
-            </button>
-          </div>
-          {advance === 'REFUND' && (
-            <div className="field">
-              <label htmlFor="cancel-refund">Refund by</label>
-              <select
-                id="cancel-refund"
-                className="input"
-                value={refundMethod}
-                onChange={(e) => setRefundMethod(e.target.value as typeof refundMethod)}
+          {i.cancelRefund.refunds.length > 0 && (
+            <div className="choice-group" role="group" aria-label="Advance">
+              <button
+                type="button"
+                className="choice"
+                aria-pressed={!allCredit}
+                onClick={() => choose(false)}
               >
-                <option value="CARD">Card (card machine)</option>
-                <option value="ETRANSFER">e-Transfer</option>
-                <option value="CASH">Cash</option>
-              </select>
+                Back the way it was paid
+                <span className="muted small block">The rest goes to store credit</span>
+              </button>
+              <button
+                type="button"
+                className="choice"
+                aria-pressed={allCredit}
+                onClick={() => choose(true)}
+              >
+                All to store credit
+                <span className="muted small block">Owner only (PIN)</span>
+              </button>
             </div>
           )}
+          <ul style={{ margin: 0 }} data-testid="cancel-split" aria-label="Refund">
+            {cancelSplitLines(i.cancelRefund, i.totals.amountPaid, allCredit).map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
         </>
       )}
       <div className="form-grid">
         <div className="field">
           <label htmlFor="cancel-approver">
-            {finance ? 'Approved by (Owner only)' : 'Approved by'}
+            {ownerOnly ? 'Approved by (Owner only)' : 'Approved by'}
           </label>
           <select
             id="cancel-approver"

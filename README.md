@@ -301,8 +301,8 @@ stopped database does.
 - **Finance**: payment method "Finance" (company, amount, optional reference) — the invoice counts as
   paid. Companies in **Settings → Finance companies**. **Sales & Invoices → Finance to collect**
   lists what the companies still owe the shop ("Mark received" with a date); the Owner dashboard
-  shows the total. A finance sale cannot be returned or cancelled with money back — only the Owner
-  (PIN) can allow it, as store credit only.
+  shows the total. A finance sale cannot be returned — only the Owner (PIN) can allow it, as store
+  credit only. Cancelling the order also needs the Owner; what Finance paid becomes store credit.
 
 ## Estimates, deliveries, email (Phase 06; estimates changed 2026-12-11)
 
@@ -320,8 +320,9 @@ stopped database does.
   the driver pay becomes a "Delivery payment" expense linked to the invoice (Expenses page).
   Customer pickups use the same steps.
 - **Cancel order** (permission "Returns…", Manager/Owner PIN, reason): before anything is delivered;
-  a credit note cancels the invoice, the reserved stock goes back to Available, and the advance is
-  refunded or kept as the customer's store credit. Nothing is deleted.
+  a credit note cancels the invoice, the reserved stock goes back to Available, and the advance
+  goes back the way it was paid (card to card, cash to cash …; Finance to store credit). The split is
+  shown first; the Owner may choose all to store credit. Nothing is deleted.
 - **Email** (optional): set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` in `.env` (see
   `.env.example`). Emails wait in a queue and go out by themselves when the internet works; without
   the settings they stay "Queued — email is not set up". Never blocks a sale.
