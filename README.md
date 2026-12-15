@@ -179,6 +179,38 @@ Plain HTTP is not encrypted, so the shop network itself must be kept private:
 
 On the main PC itself, `http://localhost` is treated by browsers as a secure address.
 
+## Windows go-live (Phase 11)
+
+The owner guide is [docs/WINDOWS-INSTALL.md](docs/WINDOWS-INSTALL.md). The Windows package is
+built on the Mac or Windows development PC with:
+
+```bash
+pnpm deploy:windows
+```
+
+The package is written to `dist/windows/HCF-POS`. Copy that folder and the PostgreSQL/Node installers
+to the main Windows 11 PC, then follow the guide. The installer is
+`dist/windows/HCF-POS/scripts/windows/install.ps1`; it uses the base seed and asks for the starting
+invoice number, never the demo seed.
+
+The shop network is plain HTTP by design. In production the API refuses addresses outside the exact
+`SHOP_LAN_CIDRS` subnet supplied during installation, and Windows Firewall uses the same range.
+Staff use the shop Wi-Fi; customers use guest Wi-Fi that cannot reach the main PC.
+
+Production service checks:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\health.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\rotate-logs.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
+```
+
+Run the optional 10,000-SKU / 50,000-customer performance check with Docker running:
+
+```bash
+pnpm performance:check
+```
+
 ## Browser tests (`pnpm test:e2e`)
 
 They run their **own copy of the shop**, so they never touch your sample data or your containers:
@@ -234,11 +266,11 @@ stopped database does.
 
 ## Selling (Phase 05)
 
-- **POS (New Sale)** (permission "Sell, make estimates and quotations, take payments"): product grid with
+- **POS (New Sale)** (permission "Sell, make estimates, take payments"): product grid with
   search and category tabs; tap a set to remove pieces (price by the product's rule); quantities;
   discounts per line or for the whole bill (% or $). Above a person's own limit, or below the minimum
-  profit, a Manager/Owner enters their PIN on this computer. Delivery charge, delivery or pickup per
-  line. Totals: Items → Discount → Delivery → Subtotal → GST → Total — all worked out on the server
+  profit, a Manager/Owner enters their PIN on this computer. Delivery charge, one Fulfilment
+  choice (Delivery or Pickup) for the whole sale. Totals: Items → Discount → Delivery → Subtotal → GST → Total — all worked out on the server
   with the tested money rules, so the screen and the invoice always agree.
 - **Owner view**: cost, profit and the lowest allowed price on every line, profit on the sale, and a
   **Hide profit** button for when the customer is looking.
@@ -248,34 +280,55 @@ stopped database does.
 - **Payments**: Card, e-Transfer (can be "pending" until confirmed — permission "Confirm that an
   e-Transfer arrived"), Cash (rounded to 5¢ only when cash pays the rest; change shown) and Store
   credit; advance, partial or full; receipt numbers R-312, R-313 …; money paid above the balance by
-  card or e-Transfer becomes store credit. A walk-in customer pays the whole amount.
+  card or e-Transfer becomes store credit. Every sale has a named customer (see 2026-12-11 below).
 - **Printed documents** (PDF, US Letter, with the printing logo): invoice (sets as one line with
   their pieces under it), payment receipt, and an 80 mm receipt for an optional receipt printer.
-- **Sales & Invoices**: one list of invoices, quotations and estimates with filters (waiting for
+- **Sales & Invoices**: one list of invoices and estimates (an "Estimates" button opens the estimates list; older quotations under "Older documents") with filters (waiting for
   delivery, balance due …) and the invoice page with items, payments, deliveries and history.
 - **Customers**: search (name, phone, email, close spellings), add from the sale screen, "already
   exists" warning on the same phone or email, Canadian postal codes (A1A 1A1), balance, store credit
   and history.
 
-## Estimates, quotations, deliveries, email (Phase 06)
+## Client changes (2026-12-11)
 
-- **Estimate** (E-17 …): an approximate price ("not a fixed price"), from the sale screen or written
-  by hand. **Quotation** (Q-41 …): a fixed price valid for 7 days (you can change the date), with a
-  signature line; Mark as sent / accepted / rejected; expired quotations are closed every night.
-  Estimate → quotation → invoice; converting a quotation re-checks the stock at the quoted prices.
+- **Customer search**: typing "M" lists everyone whose first **or** last name starts with M, A→Z;
+  name matches come before phone / email matches. Fast with thousands of customers.
+- **No walk-in**: Confirm sale and Estimate stay off until a customer is chosen; quick add = name +
+  phone. The server refuses a sale without a customer.
+- **Split payment** on Take payment: two or more methods in one confirm (e.g. $100 cash + $110 card),
+  "+ Add another", what is left shown live; one receipt listing each method. Cash counts last and is
+  rounded to 5¢ only when it pays the rest.
+- **Finance**: payment method "Finance" (company, amount, optional reference) — the invoice counts as
+  paid. Companies in **Settings → Finance companies**. **Sales & Invoices → Finance to collect**
+  lists what the companies still owe the shop ("Mark received" with a date); the Owner dashboard
+  shows the total. A finance sale cannot be returned — only the Owner (PIN) can allow it, as store
+  credit only. Cancelling the order is the same: Owner only, everything paid becomes store credit.
+
+## Estimates, deliveries, email (Phase 06; estimates changed 2026-12-11)
+
+- **Estimate** (E-…): one document — a fixed price guaranteed until a date (30 days unless you change
+  it), printed "ESTIMATE — price guaranteed until …" with a customer signature line. Steps as in
+  the client's Wave flow (2026-12-12): Approve draft → Send estimate / Mark as sent (Resend) →
+  Mark as accepted / rejected → Convert to invoice, each only at its turn; "Edit estimate" keeps
+  the number and goes back to Draft ("Revised" on the PDF). Converting re-checks the stock at the
+  estimate's prices; the invoice is due "On receipt" and says "From estimate E-…". Estimates list
+  under Sales & Invoices → Estimates. Expired estimates are closed every night. Old quotations
+  stay readable.
 - **Deliveries**: schedule per invoice (date, time window, address, items, delivered by, driver pay),
   the day view with drivers, delivery notes (no prices). **Mark delivered** does everything at once:
   stock leaves the chosen location, the reservation ends, the balance collected becomes a payment, and
   the driver pay becomes a "Delivery payment" expense linked to the invoice (Expenses page).
   Customer pickups use the same steps.
 - **Cancel order** (permission "Returns…", Manager/Owner PIN, reason): before anything is delivered;
-  a credit note cancels the invoice, the reserved stock goes back to Available, and the advance is
-  refunded or kept as the customer's store credit. Nothing is deleted.
+  a credit note cancels the invoice, the reserved stock goes back to Available, and the advance
+  goes back the way it was paid (card to card, cash to cash …; a Finance sale all to store credit). The split is
+  shown first; the Owner may choose all to store credit. Nothing is deleted.
 - **Email** (optional): set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` in `.env` (see
   `.env.example`). Emails wait in a queue and go out by themselves when the internet works; without
   the settings they stay "Queued — email is not set up". Never blocks a sale.
-- **Address suggestions** (optional): `ADDRESS_SUGGEST_URL` (a Photon-type service). Without it, or
-  without internet, addresses are simply typed.
+- **Address suggestions** (on by default): `ADDRESS_SUGGEST_URL=https://photon.komoot.io` in `.env`
+  (set by `.env.example` and the Windows installer). Canada only, Calgary first, then the rest of
+  Alberta. Without internet, addresses are simply typed by hand. Remove the line to turn it off.
 
 ## Returns, exchanges, store credit (Phase 07)
 
@@ -320,6 +373,40 @@ payments" — the Owner, or a Manager it is given to; whoever has it sees purcha
   items** (damaged or good stock): credit = cost + GST, put on the chosen bill first, anything left
   is used by the next bill (calculations §16).
 
+## Client change requests (2026-12-08)
+
+- **Products → Category → "+ Add new category"**: a small window creates the category (name and
+  how sizes are given) and selects it, without leaving the product form. Needs "Products".
+- **New sale — one delivery per sale**: one **Fulfilment** choice (Delivery or Pickup) for the whole
+  sale instead of one per line, so the cart never shows two delivery lines. Pickup clears the
+  delivery charge. The same single choice is used when an estimate is converted to an invoice.
+- **New sale — pieces of a set in the cart**: under a set line, "One less …" / "Remove …" and
+  "One more …" / "Put back …" change the pieces (e.g. 3 of 4 chairs); the price follows
+  calculations §5. The last piece cannot be removed (remove the line instead).
+- **New sale — layout**: on a wide screen the products and the cart scroll separately; the
+  customer, the total and the payment buttons always stay in view.
+- **New sale — Delivered by**: with Delivery chosen, a "Delivered by" card picks the delivery
+  company (phone and address shown). **+ Add delivery company** adds a new one without leaving the
+  sale (Managers / Owner with the Settings permission; others only pick). A company chosen without a
+  date still makes the delivery, "no date yet".
+- **New sale — Delivery time**: next to the delivery date, "Time window": Any time, Morning 9–12,
+  Afternoon 12–4, Evening 4–8 or Custom… (From / To). Choose the date first. "To" must be later
+  than "From".
+- **Sign-in limit**: 10 tries a minute per computer, always on in production. Only the browser
+  tests turn it off (`SIGN_IN_LIMIT=off`, refused in production).
+- **New sale — button** "Estimate" (it replaced "Quotation" on 2026-12-11); **bigger product photos** (about twice the
+  size); click a photo to see it full size, click the name/price part to add it.
+- **Suppliers**: the form says **Company name**; lists show the company first and the contact person
+  under it. Each supplier has a **Payments** list (date, amount, method, reference, recorded by)
+  with **Total paid**, and **Files**: "Add file" (PDF, Word, Excel, JPG/PNG, up to 20 MB; the real file type is checked)
+  with an optional note. Files are kept in the data folder (so they are in the backups), can be
+  opened or downloaded any time, and are **deactivated, never deleted** ("Show deactivated").
+  Permission "Purchase orders, goods receipts and supplier payments".
+- **Delivery companies** (Settings → Delivery people, kind Company): email, address and notes. Pick
+  the company ("Delivered by") on the sale screen, when scheduling a delivery, or on the Deliveries
+  page. The invoice shows "Delivered by: Company · phone" in the DELIVER TO box; the delivery note
+  shows the phone after the name.
+
 ## Sample data
 
 - **Base** (every installation): roles and permissions, GST 5% from 2026-01-01, tax categories,
@@ -334,7 +421,7 @@ payments" — the Owner, or a Manager it is given to; whoever has it sees purcha
   Oslo, Aria, Nordic, Luna — 21 SKUs with Showroom/Warehouse stock; 2 damaged items waiting for a
   decision). The Gold Pedestal Side Table is **not** in the demo data: you add it yourself in the
   Phase 04 test. Customers Sarah Thompson, Priya Sharma, Daniel
-  Okafor, Mark Lee and Walk-in customer (Sarah and Daniel have an address). An Accent Cushion Set
+  Okafor and Mark Lee (Sarah and Daniel have an address); two sample finance companies. An Accent Cushion Set
   ($45.99) for the cash-sale test. Two finished sample sales for trying returns (only with
   `pnpm db:seed`, Phase 07): **#182** Daniel — Oslo Coffee Table Walnut, picked up 20 days ago
   (past the return window); **#183** Sarah — Milano Sofa + Oslo Coffee Table 10% off + $79

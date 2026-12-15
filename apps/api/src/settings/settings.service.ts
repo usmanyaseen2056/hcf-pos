@@ -1,10 +1,10 @@
+import { DEFAULT_TIME_ZONE, columnDay, dayColumn, shopDate, addDays } from '@hcf/core';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ActivityService, changedFields } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { readAsset, saveAsset } from '../assets/asset-store.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { checkLogo } from './logo.js';
@@ -25,6 +25,12 @@ export interface BusinessInput {
   returnWindowDays?: number;
   thankYouText: string | null;
   timeZone: string;
+  /** Printed in the invoice header. */
+  website?: string | null;
+  /** Invoice "Payment Due" = invoice date + this many days (default 30). */
+  paymentDueDays?: number;
+  /** Show the 80 mm receipt option (off by default; client 2026-12-12). */
+  thermalReceiptEnabled?: boolean;
 }
 
 const BUSINESS_FIELDS = [
@@ -40,9 +46,10 @@ const BUSINESS_FIELDS = [
   'returnWindowDays',
   'thankYouText',
   'timeZone',
+  'website',
+  'paymentDueDays',
+  'thermalReceiptEnabled',
 ] as const;
-
-const dateOnly = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
 /** Settings screens. Every change writes the activity log with before → after. */
 @Injectable()
@@ -61,6 +68,8 @@ export class SettingsService {
       businessName: s?.businessName ?? 'Home Comfort Furniture',
       timeZone: s?.timeZone ?? DEFAULT_TIME_ZONE,
       hasLogo: !!s?.logoAssetId,
+      thermalReceiptEnabled: s?.thermalReceiptEnabled ?? false,
+      paymentDueDays: s?.paymentDueDays ?? 0,
     };
   }
 
@@ -180,8 +189,8 @@ export class SettingsService {
       id: r.id,
       code: r.code,
       ratePct: r.ratePct.toFixed(4),
-      effectiveFrom: dateOnly(r.effectiveFrom),
-      effectiveTo: dateOnly(r.effectiveTo),
+      effectiveFrom: columnDay(r.effectiveFrom),
+      effectiveTo: columnDay(r.effectiveTo),
     }));
   }
 
@@ -203,15 +212,15 @@ export class SettingsService {
       where: { code: 'GST' },
       orderBy: { effectiveFrom: 'desc' },
     });
-    if (latest && dateOnly(latest.effectiveFrom)! >= input.effectiveFrom) {
+    if (latest && columnDay(latest.effectiveFrom) >= input.effectiveFrom) {
       throw new AppError(
         'RATE_NOT_AFTER_LATEST',
         'The new rate must start after the current one.',
         HttpStatus.BAD_REQUEST,
       );
     }
-    const start = new Date(`${input.effectiveFrom}T00:00:00Z`);
-    const dayBefore = new Date(start.getTime() - 24 * 3600 * 1000);
+    const start = dayColumn(input.effectiveFrom);
+    const dayBefore = dayColumn(addDays(input.effectiveFrom, -1));
     await this.prisma.$transaction(async (tx) => {
       if (latest)
         await tx.taxRate.update({ where: { id: latest.id }, data: { effectiveTo: dayBefore } });
@@ -228,7 +237,7 @@ export class SettingsService {
             ratePct: input.ratePct,
             effectiveFrom: input.effectiveFrom,
             previous: latest
-              ? { ratePct: latest.ratePct.toFixed(4), endsOn: dateOnly(dayBefore) }
+              ? { ratePct: latest.ratePct.toFixed(4), endsOn: columnDay(dayBefore) }
               : null,
           },
         },
@@ -307,6 +316,9 @@ export class SettingsService {
       name: string;
       phone: string | null;
       kind: 'IN_HOUSE' | 'COMPANY';
+      email?: string | null;
+      address?: string | null;
+      notes?: string | null;
       defaultPay: string | null;
       isActive: boolean;
     },
@@ -315,7 +327,20 @@ export class SettingsService {
     const before = id ? await this.prisma.deliveryPerson.findUnique({ where: { id } }) : null;
     if (id && !before)
       throw new AppError('NOT_FOUND', 'No such delivery person.', HttpStatus.NOT_FOUND);
-    await this.prisma.$transaction(async (tx) => {
+    // The same name twice would be two lines in every driver list (owner request A, 2026-12-08).
+    const twin = await this.prisma.deliveryPerson.findFirst({
+      where: {
+        name: { equals: input.name.trim(), mode: 'insensitive' },
+        ...(id ? { id: { not: id } } : {}),
+      },
+    });
+    if (twin)
+      throw new AppError(
+        'DELIVERY_PERSON_EXISTS',
+        `"${twin.name}" already exists in Delivery people.`,
+        HttpStatus.CONFLICT,
+      );
+    return this.prisma.$transaction(async (tx) => {
       const saved = id
         ? await tx.deliveryPerson.update({ where: { id }, data: input })
         : await tx.deliveryPerson.create({ data: input });
@@ -336,6 +361,7 @@ export class SettingsService {
         },
         tx,
       );
+      return { id: saved.id };
     });
   }
 }

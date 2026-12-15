@@ -1,0 +1,110 @@
+/**
+ * The client's Terms & Conditions (2026-12-12): the default text, printed word for word on the
+ * invoice and the estimate; the Owner can still change it in Settings. Text only, no rules.
+ */
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { DEFAULT_TERMS_TEXT } from '@hcf/core';
+import { extractText, getDocumentProxy } from 'unpdf';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
+import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
+
+const sharedDatabase = testDatabaseUrl();
+let t: TestApp;
+let owner: ReturnType<TestApp['browser']>;
+let invoiceId = '';
+let estimateId = '';
+
+const post = (url: string, body: object) => owner.post(url).set(APP_HEADER).send(body);
+/** The text of each page, spaces and line ends evened out. */
+const pages = async (kind: string, id: string) => {
+  const res = await owner.get(`/api/documents/${kind}/${id}.pdf`).buffer(true);
+  expect(res.status).toBe(200);
+  const doc = await getDocumentProxy(new Uint8Array(res.body as Buffer));
+  return (await extractText(doc, { mergePages: false })).text.map((p) => p.replace(/\s+/g, ' '));
+};
+const oneLine = DEFAULT_TERMS_TEXT.replace(/\s+/g, ' ');
+
+beforeAll(async () => {
+  await useOwnTestDatabase('terms');
+  t = await startTestApp();
+  owner = t.browser();
+  await signIn(owner, 'owner', 'owner123');
+  const customerId = (await t.prisma.customer.findFirstOrThrow({ where: { firstName: 'Sarah' } }))
+    .id;
+  const skuId = (await t.prisma.sku.findUniqueOrThrow({ where: { code: 'MIL-3-GRY' } })).id;
+  await t.prisma.stockLevel.updateMany({ where: { skuId }, data: { onHand: { increment: 5 } } });
+  const cart = {
+    customerId,
+    lines: [{ kind: 'ITEM', skuId, quantity: 1, discount: null, fulfilment: 'DELIVERY' }],
+    billDiscount: null,
+    deliveryCharge: '79.00',
+  };
+  const sale = await post('/api/sales', cart);
+  expect(sale.status).toBe(201);
+  invoiceId = sale.body.id as string;
+  const estimate = await post('/api/quotations', cart);
+  expect(estimate.status).toBe(201);
+  estimateId = estimate.body.id as string;
+});
+afterAll(async () => {
+  await t?.close();
+  process.env.DATABASE_URL = sharedDatabase;
+});
+
+describe('Terms & Conditions', () => {
+  it('is the sample data’s policy text', async () => {
+    const s = await t.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    expect(s.returnPolicyText).toBe(DEFAULT_TERMS_TEXT);
+  });
+
+  it.each(['invoice', 'quotation'])('the %s PDF ends with the whole text', async (kind) => {
+    const text = await pages(kind, kind === 'invoice' ? invoiceId : estimateId);
+    const last = text.at(-1)!;
+    expect(last).toContain('Notes / Terms');
+    expect(last).toContain('All sales are final');
+    expect(last).toContain('statutory consumer rights remain protected');
+    expect(last).toContain(oneLine);
+    expect(text).toHaveLength(1); // a normal sale still fits on one page
+  });
+
+  it('the Owner’s own text from Settings is printed instead', async () => {
+    const before = (await owner.get('/api/settings/business')).body as Record<string, unknown>;
+    const fields = { ...before };
+    delete fields.hasLogo;
+    delete fields.hasPrintLogo;
+    const saved = await owner
+      .put('/api/settings/business')
+      .set(APP_HEADER)
+      .send({ ...fields, returnPolicyText: 'Our own words <1>.' });
+    expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
+    for (const [kind, id] of [
+      ['invoice', invoiceId],
+      ['quotation', estimateId],
+    ] as const) {
+      const text = (await pages(kind, id)).join(' ');
+      expect(text).toContain('Our own words <1>.');
+      expect(text).not.toContain('All sales are final');
+    }
+  });
+
+  it('the update replaces only the old sample text, never the Owner’s own', async () => {
+    const dir = join(import.meta.dirname, '..', 'prisma', 'migrations');
+    const name = readdirSync(dir).find((d) => d.endsWith('_terms_and_conditions'))!;
+    const sql = readFileSync(join(dir, name, 'migration.sql'), 'utf8');
+    const text = async () =>
+      (await t.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } })).returnPolicyText;
+
+    await t.prisma.$executeRawUnsafe(sql);
+    expect(await text()).toBe('Our own words <1>.');
+
+    const sample = /= '(Returns and exchanges[^']+)'/.exec(sql)![1]!;
+    await t.prisma.businessSettings.update({
+      where: { id: 1 },
+      data: { returnPolicyText: sample },
+    });
+    await t.prisma.$executeRawUnsafe(sql);
+    expect(await text()).toBe(DEFAULT_TERMS_TEXT);
+  });
+});

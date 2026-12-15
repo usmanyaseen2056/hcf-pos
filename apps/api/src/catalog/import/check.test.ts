@@ -6,13 +6,15 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CATEGORIES } from '../../seed/base.js';
 import { checkImport, didYouMean, type ImportContext } from './check.js';
 import { cellText, inspectZip, parseCsv, readImportFile } from './read-file.js';
-import { SAMPLE_ROWS } from './sample.js';
+import { SAMPLE_ROWS, SAMPLE_SET_ROWS } from './sample.js';
 import {
   buildTemplate,
   EXAMPLE_ROWS,
   MAX_IMPORT_ROWS,
   PRODUCT_COLUMNS,
   type ProductColumnKey,
+  setRow,
+  type SetColumnKey,
 } from './template.js';
 
 const TEMPLATE = new URL('../../../../../docs/templates/products-import.xlsx', import.meta.url);
@@ -38,6 +40,7 @@ function context(overrides: Partial<ImportContext> = {}): ImportContext {
     suppliers: [{ id: 's1', name: 'ABC Furniture Supply' }],
     products: [],
     skuCodes: new Map(),
+    skus: new Map(),
     canSetCost: true,
     ...overrides,
   };
@@ -51,59 +54,50 @@ const row = (values: Partial<Record<ProductColumnKey, string>>) => ({ ...blank, 
 const side = (values: Partial<Record<ProductColumnKey, string>> = {}) =>
   row({
     product: 'Cleo Side Table',
-    sellAs: 'Single',
     category: 'Side Tables',
     colour: 'Brass',
     price: '189',
     ...values,
   });
-const sofa = (piece: string, values: Partial<Record<ProductColumnKey, string>> = {}) =>
-  row({
-    product: 'Tess Sofa Set',
-    sellAs: 'Set',
-    category: 'Sofas',
-    colour: 'Grey',
-    piece,
-    price: '500',
-    setPrice: '1200',
-    ...values,
-  });
 
-async function check(rows: Record<ProductColumnKey, string>[], ctx = context()) {
-  const file = await readImportFile('products.xlsx', await buildTemplate(['Sofas'], rows));
+async function check(
+  rows: Record<ProductColumnKey, string>[],
+  ctx = context(),
+  setRows: Record<SetColumnKey, string>[] = [],
+) {
+  const file = await readImportFile('products.xlsx', await buildTemplate(['Sofas'], rows, setRows));
   return checkImport(file, ctx);
 }
 
 const messages = (r: Awaited<ReturnType<typeof check>>) =>
-  r.report.problems.map((p) => `${p.row}: ${p.message}`);
+  r.report.problems.map((p) => `${p.sheet === 'Sets' ? 'Sets ' : ''}${p.row}: ${p.message}`);
 
 describe('the template (docs/templates/products-import.xlsx)', () => {
-  it('is accepted exactly as it is: 2 examples, 5 rows, 0 problems', async () => {
+  it('is accepted exactly as it is: 5 item rows, 1 set built from 3 of them, 0 problems', async () => {
     const file = await readImportFile('products-import.xlsx', readFileSync(TEMPLATE));
-    const { report, plan } = checkImport(file, context());
+    const { report, plan, sets } = checkImport(file, context());
     expect(report.problems).toEqual([]);
     expect(report).toMatchObject({
-      totalRows: 5,
-      ready: 5,
       needFixing: 0,
       duplicates: 0,
-      newProducts: 2,
+      newProducts: 4,
+      newSets: 1,
     });
-    expect(plan.map((p) => [p.name, p.sellAs, p.skus.length])).toEqual([
-      ['Gold Pedestal Side Table', 'SINGLE', 2],
-      ['Modern Sofa Set', 'SET', 3],
+    expect(plan.map((p) => [p.name, p.skus.length])).toEqual([
+      ['Gold Pedestal Side Table', 2],
+      ['Modern Sofa', 1],
+      ['Modern Loveseat', 1],
+      ['Modern Chair', 1],
     ]);
-    expect(plan[1]!.setSizes).toEqual([
-      {
-        name: 'Full set',
-        price: '3599.99',
-        components: [
-          { piece: 'Sofa', quantity: 1 },
-          { piece: 'Loveseat', quantity: 1 },
-          { piece: 'Chair', quantity: 1 },
-        ],
-      },
-    ]);
+    expect(sets).toHaveLength(1);
+    expect(sets[0]).toMatchObject({
+      name: 'Modern Sofa Set',
+      categoryName: 'Sofas',
+      setDiscount: { type: 'AMOUNT', value: '199.98' },
+      allowPieceRemoval: true,
+      versions: [{ name: 'Grey' }],
+    });
+    expect(sets[0]!.items.map((i) => i.quantity)).toEqual([1, 1, 1]);
     expect(plan[0]!.attributes).toEqual({
       Shape: 'Round',
       'Tabletop material': 'Marble',
@@ -127,26 +121,22 @@ describe('the template (docs/templates/products-import.xlsx)', () => {
       await cells(await buildTemplate(categories)),
     );
     expect(await cells(readFileSync(SAMPLE))).toEqual(
-      await cells(await buildTemplate(categories, SAMPLE_ROWS)),
+      await cells(await buildTemplate(categories, SAMPLE_ROWS, SAMPLE_SET_ROWS)),
     );
   });
 
-  it('has an Instructions sheet, the Products sheet with the example rows, and a Set sizes sheet', async () => {
+  it('has an Instructions sheet, the Products sheet with the example rows, and a Sets sheet', async () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(readFileSync(TEMPLATE) as unknown as ArrayBuffer);
-    expect(wb.worksheets.map((w) => w.name)).toEqual([
-      'Instructions',
-      'Products',
-      'Lists',
-      'Set sizes',
-    ]);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Instructions', 'Products', 'Lists', 'Sets']);
     expect(wb.getWorksheet('Products')!.getRow(1).getCell(1).value).toBe('Product name');
     expect(wb.getWorksheet('Products')!.rowCount).toBeGreaterThanOrEqual(EXAMPLE_ROWS.length + 1);
+    expect(wb.getWorksheet('Sets')!.getRow(1).getCell(1).value).toBe('Set name');
   });
 
   it('the sample file has exactly one bad row, explained with its row number', async () => {
     const file = await readImportFile('sample.xlsx', readFileSync(SAMPLE));
-    const { report } = checkImport(file, context());
+    const { report, sets } = checkImport(file, context());
     expect(report.problems).toEqual([
       {
         sheet: 'Products',
@@ -154,7 +144,18 @@ describe('the template (docs/templates/products-import.xlsx)', () => {
         message: 'Category “Side Table” unknown — did you mean “Side Tables”?',
       },
     ]);
-    expect(report).toMatchObject({ ready: 6, needFixing: 1 });
+    // No shop data here, so Milano counts as new too (in the app it is skipped as existing).
+    expect(report).toMatchObject({ needFixing: 1, newProducts: 5, newSets: 1 });
+    expect(sets.map((x) => x.name)).toEqual(['Bistro Dining Set']);
+  });
+
+  it('refuses the old template with set columns on the Products sheet', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(readFileSync(TEMPLATE) as unknown as ArrayBuffer);
+    wb.addWorksheet('Set sizes').addRow(['Product name', 'Set size']);
+    await expect(
+      readImportFile('old.xlsx', Buffer.from(await wb.xlsx.writeBuffer())),
+    ).rejects.toThrow(/template/);
   });
 });
 
@@ -183,25 +184,21 @@ describe('every bad row is listed with its row number and the reason', () => {
     expect(r.report).toMatchObject({ totalRows: 4, ready: 0, needFixing: 4 });
   });
 
-  it('checks amounts, quantities, Yes/No and details', async () => {
+  it('checks amounts, quantities and details', async () => {
     const r = await check([
       side({ price: '12.345', stockShowroom: '1.5', lowStock: '-1' }),
-      sofa('Sofa', { sellSeparately: 'maybe', qtyInSet: '0' }),
       side({ product: 'Odd', details: 'Shape: Hexagon; Colour: Red; nonsense' }),
-      side({ product: 'Odd 2', sellAs: 'Both', price: 'abc' }),
+      side({ product: 'Odd 2', price: 'abc' }),
     ]);
     expect(messages(r)).toEqual(
       expect.arrayContaining([
         '2: Selling price 12.345 has more than 2 decimals',
         '2: Opening stock Showroom "1.5" must be a whole number',
         '2: Low-stock alert "-1" must be a whole number',
-        '3: Qty in set must be at least 1',
-        '3: Sell piece separately "maybe" must be Yes or No',
-        '4: Details: write "Name: value", separated by ";" (not "nonsense")',
-        '4: Details: Shape must be one of: Rectangle, Round, Square, Oval (not "Hexagon")',
-        expect.stringMatching(/^4: Details: "Colour" is not a detail of Side Tables/) as string,
-        '5: Sell as "Both" must be Single or Set',
-        '5: Selling price "abc" is not an amount',
+        '3: Details: write "Name: value", separated by ";" (not "nonsense")',
+        '3: Details: Shape must be one of: Rectangle, Round, Square, Oval (not "Hexagon")',
+        expect.stringMatching(/^3: Details: "Colour" is not a detail of Side Tables/) as string,
+        '4: Selling price "abc" is not an amount',
       ]),
     );
   });
@@ -213,7 +210,7 @@ describe('every bad row is listed with its row number and the reason', () => {
     expect(messages(r)).toEqual([
       '2: Size "60x80x14" must be one of: Single, Double, Queen, King/Master',
     ]);
-    expect(r.plan[0]!.pieces[0]!.dimensions).toBe('Queen');
+    expect(r.plan[0]!.dimensions).toBe('Queen');
   });
 
   it('reads dimensions as width × depth × height in inches (owner testing B7)', async () => {
@@ -224,7 +221,7 @@ describe('every bad row is listed with its row number and the reason', () => {
     expect(messages(r)).toEqual([
       '2: Dimensions "18 by 18" must be width × depth × height in inches, e.g. 88 × 35 × 31',
     ]);
-    expect(r.plan[0]!.pieces[0]!.dimensions).toBe('18 × 18 × 22 in');
+    expect(r.plan[0]!.dimensions).toBe('18 × 18 × 22 in');
   });
 
   it('reads "Re-stock to": more than the low-stock alert, or empty (calculations §15.9)', async () => {
@@ -242,57 +239,10 @@ describe('every bad row is listed with its row number and the reason', () => {
     ]);
   });
 
-  it('a set is imported whole or not at all: one bad piece blocks its other rows', async () => {
-    const r = await check([sofa('Sofa'), sofa('Loveseat', { price: '' }), sofa('Chair'), side()]);
-    expect(messages(r)).toEqual([
-      '2: Not imported: row 3 of the same product needs fixing',
-      '3: Selling price is empty',
-      '4: Not imported: row 3 of the same product needs fixing',
-    ]);
-    expect(r.plan.map((p) => p.name)).toEqual(['Cleo Side Table']);
-    expect(r.report).toMatchObject({ ready: 1, needFixing: 3 });
-  });
-
-  it('every colour of a set needs every piece; the same colour and piece only once', async () => {
-    const r = await check([
-      sofa('Sofa'),
-      sofa('Chair'),
-      sofa('Sofa', { colour: 'Black' }),
-      sofa('Chair', { colour: 'Grey' }),
-    ]);
+  it('product details must agree between rows of the same product', async () => {
+    const r = await check([side({ supplier: 'A' }), side({ colour: 'Black', supplier: 'B' })]);
     expect(messages(r)).toEqual(
-      expect.arrayContaining([
-        '4: Colour Black is missing Chair (every colour needs every piece)',
-        '5: Same colour and piece as row 3',
-      ]),
-    );
-  });
-
-  it('pieces of a set must agree between colours, and the set needs a price', async () => {
-    const r = await check([
-      sofa('Sofa', { qtyInSet: '1', setPrice: '' }),
-      sofa('Sofa', { colour: 'Black', qtyInSet: '2', setPrice: '' }),
-    ]);
-    expect(messages(r)).toEqual(
-      expect.arrayContaining([
-        '3: Qty in set of Sofa differs between colours',
-        '2: Set price is empty (or list the sizes on the "Set sizes" sheet)',
-      ]),
-    );
-  });
-
-  it('single items do not take set columns; product details must agree between rows', async () => {
-    const r = await check([
-      side({ piece: 'Top', qtyInSet: '2', setPrice: '10', supplier: 'A' }),
-      side({ colour: 'Black', supplier: 'B' }),
-    ]);
-    expect(messages(r)).toEqual(
-      expect.arrayContaining([
-        '2: Piece is only for sets — leave it empty',
-        '2: Qty in set is only for sets — leave it empty',
-        '2: Set price is only for sets — leave it empty',
-        '3: Supplier differs from row 2 of the same product',
-      ]),
+      expect.arrayContaining(['3: Supplier differs from row 2 of the same product']),
     );
   });
 
@@ -336,13 +286,7 @@ describe('items that already exist are skipped, never changed', () => {
     skuCodes: new Map([['MIL-3-GRY', 'Milano Sofa 3-Seater · Grey']]),
   });
   const milano = (colour: string) =>
-    row({
-      product: 'milano sofa 3-seater',
-      sellAs: 'Single',
-      category: 'Sofas',
-      colour,
-      price: '999',
-    });
+    row({ product: 'milano sofa 3-seater', category: 'Sofas', colour, price: '999' });
 
   it('lists an existing item as a duplicate (not a problem); a new colour is added', async () => {
     const r = await check([milano('Grey'), milano('Blue')], existing);
@@ -353,92 +297,126 @@ describe('items that already exist are skipped, never changed', () => {
     expect(r.report).toMatchObject({ duplicates: 1, ready: 1, newColours: 1, newProducts: 0 });
     expect(r.plan[0]).toMatchObject({ existingId: 'p1', skus: [{ colour: 'Blue' }] });
   });
-
-  it('refuses to turn an existing single item into a set', async () => {
-    const r = await check(
-      [
-        row({
-          product: 'Milano Sofa 3-Seater',
-          sellAs: 'Set',
-          category: 'Sofas',
-          colour: 'Red',
-          piece: 'Sofa',
-          price: '1',
-          setPrice: '1',
-        }),
-      ],
-      existing,
-    );
-    expect(messages(r)).toEqual(
-      expect.arrayContaining(['2: "Milano Sofa 3-Seater" already exists as a single item']),
-    );
-  });
 });
 
-describe('set sizes sheet', () => {
-  async function withSizes(sizes: string[][], products: Record<ProductColumnKey, string>[]) {
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load((await buildTemplate(['Dining'], products)) as unknown as ArrayBuffer);
-    const sheet = wb.getWorksheet('Set sizes')!;
-    sizes.forEach((values) => sheet.addRow(values));
-    const file = await readImportFile('x.xlsx', Buffer.from(await wb.xlsx.writeBuffer()));
-    return checkImport(file, context());
-  }
-  const ria = (piece: string, price: string) =>
-    row({
-      product: 'Ria Dining',
-      sellAs: 'Set',
-      category: 'Dining',
-      colour: 'Beige',
-      piece,
-      price,
-    });
-
-  it('one product in several set sizes (table + 4 chairs, table + 6 chairs)', async () => {
-    const r = await withSizes(
+describe('the "Sets" sheet: sets built from items by SKU (calculations §18)', () => {
+  const shop = context({
+    skus: new Map([
       [
-        ['Ria Dining', 'Table + 4 chairs', '1299.00', 'Dining table × 1, Dining chair × 4'],
-        ['Ria Dining', 'Table + 6 chairs', '1499', 'Dining table x1, Dining chair x 6'],
+        'NOR-BQ-OAK',
+        {
+          productId: 'bed',
+          product: 'Nordic Bed Queen',
+          colour: 'Oak',
+          price: '1329.00',
+          sellAs: 'SINGLE' as const,
+          isActive: true,
+        },
       ],
-      [ria('Dining table', '799'), ria('Dining chair', '149')],
-    );
+      [
+        'ARI-DC-BEI',
+        {
+          productId: 'chair',
+          product: 'Aria Dining Chair',
+          colour: 'Beige',
+          price: '76.60',
+          sellAs: 'SINGLE' as const,
+          isActive: true,
+        },
+      ],
+      [
+        'OLD-1',
+        {
+          productId: 'old',
+          product: 'Old Stool',
+          colour: 'Red',
+          price: '10.00',
+          sellAs: 'SINGLE' as const,
+          isActive: false,
+        },
+      ],
+    ]),
+  });
+  const head = (values: Partial<Record<SetColumnKey, string>> = {}) =>
+    setRow({ set: 'Bed + 4 Chairs', category: 'Beds', setDiscount: '35.40', ...values });
+  const piece = (
+    sku: string,
+    quantity: string,
+    values: Partial<Record<SetColumnKey, string>> = {},
+  ) => setRow({ set: 'Bed + 4 Chairs', colourVersion: 'Oak', sku, quantity, ...values });
+
+  it('a bed + 4 chairs from items in the shop, with a piece discount and a set discount (§18.1)', async () => {
+    const r = await check([], shop, [
+      head(),
+      piece('NOR-BQ-OAK', '1', { pieceDiscount: '5%' }),
+      piece('ARI-DC-BEI', '4'),
+    ]);
     expect(r.report.problems).toEqual([]);
-    expect(r.plan[0]!.setSizes).toEqual([
-      {
-        name: 'Table + 4 chairs',
-        price: '1299.00',
-        components: [
-          { piece: 'Dining table', quantity: 1 },
-          { piece: 'Dining chair', quantity: 4 },
+    expect(r.sets).toEqual([
+      expect.objectContaining({
+        name: 'Bed + 4 Chairs',
+        categoryName: 'Beds',
+        setDiscount: { type: 'AMOUNT', value: '35.40' },
+        allowPieceRemoval: true,
+        items: [
+          { key: 'bed', quantity: 1, discount: { type: 'PERCENT', value: '5.00' } },
+          { key: 'chair', quantity: 4, discount: null },
         ],
-      },
-      {
-        name: 'Table + 6 chairs',
-        price: '1499.00',
-        components: [
-          { piece: 'Dining table', quantity: 1 },
-          { piece: 'Dining chair', quantity: 6 },
-        ],
-      },
+        versions: [{ name: 'Oak', codes: { bed: 'NOR-BQ-OAK', chair: 'ARI-DC-BEI' } }],
+      }),
     ]);
   });
 
-  it('explains bad set size rows by their own row number', async () => {
-    const r = await withSizes(
-      [
-        ['Ria Dining', 'Big', '', 'Dining bench × 2'],
-        ['Nobody', 'X', '1', 'A × 1'],
-      ],
-      [ria('Dining table', '799'), ria('Dining chair', '149')],
-    );
-    expect(r.report.problems).toEqual(
+  it('a set may use items typed on the "Products" sheet of the same file', async () => {
+    const r = await check([side({ product: 'Pia Table', sku: 'PIA-1', price: '300' })], shop, [
+      setRow({ set: 'Pia Set', category: 'Side Tables' }),
+      setRow({ set: 'Pia Set', colourVersion: 'Brass', sku: 'PIA-1', quantity: '1' }),
+      setRow({ set: 'Pia Set', colourVersion: 'Brass', sku: 'ARI-DC-BEI', quantity: '2' }),
+    ]);
+    expect(r.report.problems).toEqual([]);
+    expect(r.sets[0]!.items.map((i) => i.key)).toEqual([
+      expect.stringMatching(/^new:pia table\|/),
+      'chair',
+    ]);
+  });
+
+  it('every bad row is explained by its own row number; one bad row blocks its whole set', async () => {
+    const r = await check([], shop, [
+      head({ category: 'Bed', piecesLeftOut: 'maybe' }),
+      piece('NOR-BQ-OAK', '0'),
+      piece('NOPE-1', '1'),
+      piece('OLD-1', '1', { setDiscount: '5' }),
+      setRow({ set: 'Good Set', category: 'Beds' }),
+      setRow({ set: 'Good Set', sku: 'NOR-BQ-OAK', quantity: '1' }),
+    ]);
+    expect(messages(r)).toEqual(
       expect.arrayContaining([
-        { sheet: 'Set sizes', row: 2, message: 'Set price is empty' },
-        { sheet: 'Set sizes', row: 2, message: '"Dining bench" is not a piece of Ria Dining' },
-        { sheet: 'Set sizes', row: 3, message: '"Nobody" is not a set on the "Products" sheet' },
+        'Sets 2: Category “Bed” unknown — did you mean “Beds”?',
+        'Sets 2: Pieces may be left out "maybe" must be Yes or No',
+        'Sets 3: Qty in set must be at least 1',
+        'Sets 4: SKU NOPE-1 not found — not in the app and not typed on the "Products" sheet',
+        'Sets 5: SKU OLD-1 (Old Stool) is not for sale any more',
+        'Sets 5: Set discount belongs on the set row (the row with an empty SKU)',
       ]),
     );
-    expect(r.plan).toEqual([]);
+    expect(r.sets.map((x) => x.name)).toEqual(['Good Set']);
+  });
+
+  it('a set needs a set row and pieces; discounts must leave a price', async () => {
+    const r = await check([], shop, [
+      piece('NOR-BQ-OAK', '1'),
+      setRow({ set: 'Empty Set', category: 'Beds' }),
+      setRow({ set: 'Too Much', category: 'Beds', setDiscount: '5000' }),
+      setRow({ set: 'Too Much', sku: 'NOR-BQ-OAK', quantity: '1' }),
+    ]);
+    expect(messages(r)).toEqual(
+      expect.arrayContaining([
+        'Sets 2: "Bed + 4 Chairs" has no set row — add one row with the set name and Category and an empty SKU',
+        'Sets 3: "Empty Set" has no pieces — add one row per piece with its SKU',
+        expect.stringMatching(/^Sets 5: Colour version Oak: /) as string,
+      ]),
+    );
+    expect(r.sets).toEqual([]);
   });
 });
 
@@ -481,9 +459,9 @@ describe('the file is untrusted', () => {
     wb.addWorksheet('Products').addRow(['Product name', 'Colour / finish']);
     await expect(
       readImportFile('a.xlsx', Buffer.from(await wb.xlsx.writeBuffer())),
-    ).rejects.toThrow(/missing the columns "Sell as", "Category", "Selling price"/);
+    ).rejects.toThrow(/missing the columns "Category", "Selling price"/);
     const many = [PRODUCT_COLUMNS.map((c) => c.header).join(',')];
-    for (let i = 0; i <= MAX_IMPORT_ROWS; i += 1) many.push(`P${i},Single,Sofas,,,Grey,,,,,,,9`);
+    for (let i = 0; i <= MAX_IMPORT_ROWS; i += 1) many.push(`P${i},Sofas,,,Grey,,,,9`);
     await expect(readImportFile('a.csv', Buffer.from(many.join('\n')))).rejects.toThrow(
       /At most 5,000 rows/,
     );
@@ -508,7 +486,7 @@ describe('the file is untrusted', () => {
       ['1', '2', '3'],
     ]);
     const header = PRODUCT_COLUMNS.map((c) => c.header).join(';');
-    const csv = `\uFEFF${header}\nCleo Side Table;Single;Side Tables;;;Brass;;;;;;75;189;;1;1;;\n`;
+    const csv = `\uFEFF${header}\nCleo Side Table;Side Tables;;;Brass;;;75;189;1;1;;;\n`;
     const file = await readImportFile('products.csv', Buffer.from(csv));
     const r = checkImport(file, context());
     expect(r.report.problems).toEqual([]);

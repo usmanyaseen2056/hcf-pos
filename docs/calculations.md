@@ -39,8 +39,8 @@ up exactly to the bill discount. The same applies to §6 (rest to the next most 
 ```
 itemsTotal     = Σ lineGross of product lines
 discountTotal  = Σ discountAmount
-subtotal       = itemsTotal − discountTotal + deliveryCharge   (taxable base; exempt lines excluded)
-taxTotal       = round2(subtotal × ratePct / 100)              -- once per invoice
+subtotal       = itemsTotal − discountTotal + deliveryCharge
+taxTotal       = round2(taxable subtotal × ratePct / 100)      -- once per invoice; services without GST excluded (§20)
 total          = subtotal + taxTotal
 ```
 
@@ -52,8 +52,8 @@ total          = subtotal + taxTotal
 | 3.4 | rate changes to 6% from 2027-01-01; invoice dated 2026-12-31 | uses 5% |
 | 3.5 *(added 2026-12-05)* | 3 × "Test Bistro Set — Chair" sold alone at 129.00 (a set piece with "Can be sold alone") | items 387.00; GST 19.35; total 406.35 |
 
-*Phase 01:* tax-exempt lines are not supported yet (SRS open item #7): every line is taxable, and an
-exempt line is refused with a clear error until the accountant decides how exempt sales are handled.
+*Phase 01:* tax-exempt products are not supported yet (SRS open item #7): every product is taxable, and an
+exempt product is refused with a clear error until the accountant decides how exempt sales are handled.
 
 ## 4. Cash rounding (Canada, no pennies)
 
@@ -174,6 +174,19 @@ If a zero-value piece is returned together with paid pieces, it simply appears o
 | 7.3b | same, delivery refunded | second note: amount 1,378.00, GST 84.61 − 15.71 = **68.90**, total 1,446.90; invoice nets to **0.00** |
 | 7.4 *(added after Phase 02)* | one piece sold as 4 units, allocatedAmount 0.40, no delivery; invoice GST round2(0.40 × 5%) = 0.02; returned one unit per note | note GST 0.01, 0.01, **0.00**, **0.00** (each alone would be 0.01, but only 0.02 was charged); total credited 0.02 |
 | 7.5 *(added after Phase 02; found by fast-check, seed 1146425815)* | five free pieces (0.00; qty 1, 1, 1, 4, 1) and one piece worth 0.02 sold as 4 units; no delivery; invoice GST round2(0.02 × 5%) = 0.00. Return the 0.02 piece one unit at a time, then all free pieces | refunds **0.01, 0.01, 0.00, 0.00** (capped — never −0.01), then 0.00; GST 0.00 on every return; credit notes only for the first two (total > 0.00); the other three bring the stock back with no credit note; total refunded 0.02 |
+
+**GST per row of a credit note** *(2026-12-14)*: GST is worked out once per note; each row shows its
+share, `note GST × row amount / Σ amounts with GST`, rounded, the rounding difference on the largest row,
+so the rows add up exactly to the note's totals. A row without GST shows 0.00; a price taken off (below
+zero) has its own share below zero.
+
+| # | Rows | GST per row |
+|---|---|---|
+| 7.6 | item 200.00; GST 10.00 | **10.00** (row total 210.00) |
+| 7.7 | 1,299.00 + 314.10 + delivery 79.00; GST 84.61 | **64.95**, **15.71**, **3.95** |
+| 7.8 | 1,299.00 + Assembly without GST 75.00; GST 64.95 | **64.95**, **0.00** |
+| 7.9 | free item 0.00 + Assembly 60.00 − price taken off 50.00; GST 0.50 | **0.00**, **3.00**, **−2.50** |
+| 7.10 | four rows of 0.10; GST 0.02 | 0.01, 0.01, 0.00, 0.00 in some order (never below 0) |
 
 *Changed in Phase 01:* 7.3 was split into 7.3a / 7.3b. The old single 7.3 (GST 68.90) only holds when
 the delivery charge is refunded, which conflicted with open item #11.
@@ -352,3 +365,142 @@ the week, the weeks to the month, and the month equals the net profit report's s
 | 17.3 | $27.35 with GST typed as 1.31 (receipt) / as 30.00 | accepted, net 26.04 / refused (GST more than the amount) |
 | 17.4 | Invoices GST 84.61 + 17.45; credit note GST 15.71; supplier bill GST 152.00, supplier credit GST 38.00; expenses GST 1.30 + 2.50 | collected **102.06**; refunded **15.71**; paid 114.00 + 3.80 = **117.80**; net **−31.45** |
 | 17.5 | 14.1 plus the $27.35 store purchase (17.1) | expenses 110.00 + 26.05 = **136.05**; net profit 658.00 − 136.05 = **521.95** |
+
+## 18. Sets built from existing products *(added 2026-12-07, owner)*
+
+A set is made of single products that already exist (e.g. 1 bed + 4 chairs), with how many of each.
+Each piece may have its own discount, **per unit**; the set may have one overall discount. Both use
+the §1 rule ($ or %, % rounded half-up to the cent).
+
+```
+price in set (one unit)  = price − piece discount              (§1 on one unit)
+pieces total        F    = Σ price in set × quantity
+set price           S    = F − set discount                    (§1 on F)   fixed when the set is saved
+customer saves           = Σ price × quantity − S
+cost (Owner)             = Σ avg cost × quantity;  profit = S − cost
+```
+The **price in set** is the piece's "individual price" for §5 and §6 (owner, 2026-12-07): a discounted
+piece's share — and so its refund — is smaller. When pieces are left out (rule INDIVIDUAL_PRICES, the
+default for new sets): **each piece keeps its own piece discount; only the set discount is lost**
+(price = T, the Σ price in set of the pieces taken). The sale screen says so on the line. A set may
+instead use KEEP_SET_DISCOUNT (§5: round2(T × S / F)). If a piece's normal price changes later, the
+set price does not: the set shows "Pieces now add up to $X; set price is still $Y".
+
+Nordic Bed Queen (Oak) 1,099.00 (cost 640.00) · Aria Dining Chair (Beige) 149.00 (cost 82.00) × 4 at
+10% off → price in set 134.10, line 536.40.
+
+| # | Case | Expected |
+|---|---|---|
+| 18.1 | Bed + 4 chairs 10% off, set discount $35.40 | F = 1,099.00 + 536.40 = **1,635.40**; S = **1,600.00**; bought one by one 1,695.00 → saves **95.00**; GST 80.00, total **1,680.00**; cost 968.00, profit **632.00** |
+| 18.2 | 18.1 sold complete: allocation (§6, prices in set) | Bed **1,075.21** · Chair × 4 **524.79** |
+| 18.3 | Bed + 3 of 4 chairs, INDIVIDUAL_PRICES (default) | 1,099.00 + 3 × 134.10 = **1,501.30** (piece discount 3 × 14.90 kept, set discount 35.40 lost); GST **75.07**; total **1,576.37**; allocation Bed 1,099.00 · Chair × 3 402.30 |
+| 18.4 | Bed + 3 of 4 chairs, KEEP_SET_DISCOUNT | round2(1,501.30 × 1,600.00 / 1,635.40) = **1,468.80**; GST 73.44; total 1,542.24 |
+| 18.5 | Chairs $20.00 off each, set discount 5% | price in set 129.00; F = 1,615.00; set discount **80.75**; S = **1,534.25** |
+| 18.6 | A piece discount bigger than its price / a set discount bigger than F | refused (DISCOUNT_EXCEEDS_LINE) |
+| 18.7 | Modern Sofa Set (sample): 1,699.99 + 1,299.99 + 799.99, set discount 199.98 | S = **3,599.99** (as 5.1); allocation as 6.1 |
+| 18.8 | Test Bistro Set (sample): Chair 129.00 × 4 + Small Table 349.00, set discount 66.00 | S = **799.00** (as 6.4) |
+
+## 19. Split payments and Finance *(added 2026-12-11, owner)*
+
+**Split payment**: one confirm, several methods, all saved in ONE transaction; one printed receipt
+(the first payment's R-number) lists every method. Rules (owner 2026-12-11):
+
+- at most one CASH row; the other rows are taken first, **cash counts last**;
+- cash is rounded to 5¢ (§4) **only when it pays everything left** after the other rows; part of it
+  in cash is never rounded (as 4.11);
+- no row may go above what is owed, so a split never creates store credit (cash may give change);
+- the rows may add up to less than the balance: the rest stays owing.
+
+**Finance** (method FINANCE): a finance company pays the shop later. The invoice counts as paid
+(allocated like any payment); the payment stays "to collect from finance" until someone marks the
+date the money came in. Never cash-rounded, never pending, never more than the balance (no store
+credit). GST and the invoice never change.
+
+**Returns on a Finance sale**: refused when the invoice has any FINANCE payment (also exchanges;
+cancelling an order: §21). Only the Owner (PIN approval) may allow it, and then the money goes back **only as
+store credit** (an exchange: only to the new invoice) — never cash, card, e-Transfer or finance.
+
+| # | Case | Expected |
+|---|---|---|
+| 19.1 | balance 210.00: Cash 100.00 + Card 110.00 | card 110.00; cash pays the 100.00 left: cashRounding **0.00**; remaining **0.00** |
+| 19.2 | balance 210.03: Card 110.00 + Cash 100.05 | 100.03 left → cash due **100.05**, cashRounding **+0.02**; remaining 0.00 |
+| 19.3 | balance 210.03: Cash 100.00 + Card 110.03 | card first (110.03); cash pays the 100.00 left: cashRounding **0.00** |
+| 19.4 | balance 210.02: Card 110.00 + Cash 100.00 | 100.02 left → cash due **100.00**, cashRounding **−0.02** |
+| 19.5 | balance 210.03: Card 110.00 + Cash 50.00 | part in cash, not rounded: cash 50.00; remaining **50.03** |
+| 19.6 | balance 210.03: Card 110.00 + Cash 120.00 handed over | cash due 100.05, cashRounding +0.02, change **19.95** |
+| 19.7 | balance 210.03: Card 110.00 + Cash 100.03 (the exact amount left, typed in) | accepted as "cash pays the rest" *(reviewer 2026-12-12)*: cash due **100.05**, cashRounding **+0.02**, change 0.00; remaining 0.00 (same money as 19.2). 210.02 = Card 110.00 + Cash 100.02 → cash due 100.00, −0.02. An amount between the rest and the cash due (100.04) is still refused |
+| 19.8 | balance 2,256.45: Finance 2,000.00 + Card 256.45 | finance 2,000.00 (to collect), card 256.45; cashRounding 0.00; remaining **0.00** |
+| 19.9 | balance 2,256.43 by Finance alone | 2,256.43 — Finance is never rounded |
+| 19.10 | balance 2,256.45: Finance 2,000.00 + Card 300.00 | refused: more than what is owed (PAYMENT_EXCEEDS_OWED) |
+| 19.11 | two Cash rows; Card 210.00 + Cash 5.00 on 210.00 | refused (one cash row; nothing left for the cash) |
+| 19.12 | return on an invoice paid partly by Finance | refused; with the Owner's PIN: store credit only (card / cash refund refused) |
+
+## 20. Service lines *(added 2026-12-13, client)*
+
+Services (Settings → Services: name, default price, taxable yes/no, active) are lines without stock and
+without cost, so their profit is their price. They have no discount of their own, and a bill discount
+(§2) is not spread on them. Only **Price adjustment** may be negative; that needs APPROVE_DISCOUNT.
+
+```
+service amount   = round2(quantity × price)                         (may be negative)
+itemsTotal       = Σ lineGross of product lines + Σ service amounts
+subtotal         = itemsTotal − discountTotal + deliveryCharge
+taxable subtotal = subtotal − Σ services without GST                (never below 0)
+taxTotal         = round2(taxable subtotal × ratePct / 100)         -- once per invoice
+refused when       itemsTotal − discountTotal < 0                   (the total cannot go below $0)
+```
+
+**Returns**: a service line cannot be returned; its amount and GST stay on the invoice (like a delivery
+charge that is not refunded, §7). Cancelling the whole order credits everything.
+
+**Price taken off and refunds**: a negative adjustment is shared over the product lines like a bill
+discount (§2, at most their total), only in `allocatedAmount` (§6). So a returned piece refunds what was
+really paid for it. The printed lines and the totals do not change. The minimum-profit check (§9) uses
+the price after this share.
+
+| # | Case (GST 5%) | Expected |
+|---|---|---|
+| 20.1 | Assembly 75.00 alone | GST **3.75**, total **78.75** |
+| 20.2 | Milano Sofa 1,299.00 + Assembly 75.00 | subtotal 1,374.00; GST **68.70**; total **1,442.70** |
+| 20.3 | as 20.2, Assembly without GST | taxable 1,299.00; GST **64.95**; total **1,438.95** |
+| 20.4 | Milano 1,299.00, Price adjustment −200.00 | subtotal 1,099.00; GST 54.95; total **1,153.95**; allocatedAmount 1,099.00 |
+| 20.5 | 20.4, the sofa is returned | amount 1,099.00, GST 54.95, total **1,153.95** (what was paid, not 1,353.95) |
+| 20.6 | 20.2, the sofa is returned | amount 1,299.00, GST 68.70 − 3.75 = 64.95, total **1,363.95**; Assembly 75.00 + 3.75 = **78.75** stays |
+| 20.7 | Milano 1,299.00 + Oslo 314.10, adjustment −200.00 | shares **161.06** and **38.94**; allocated 1,137.94 and 275.16 |
+| 20.8 | product 50.00 + Assembly 60.00, adjustment −100.00 | total before GST 10.00; the product takes 50.00 (allocated 0.00), 10.00 stays for the services |
+| 20.9 | product 50.00, adjustment −50.01 (also with a delivery charge) | refused (TOTAL_BELOW_ZERO) |
+| 20.10 | 20.2 cancelled before delivery | credit note = invoice: 1,374.00 + 68.70 = **1,442.70** |
+
+## 21. Refund of a cancelled order *(added 2026-12-14, owner)*
+
+Cancelling an order that was not delivered credits the whole invoice (§7). The money already paid goes
+back **the way it was paid**:
+
+```
+per method (CARD, ETRANSFER, CASH)
+  paid          = Σ confirmed payments on the invoice by this method
+  refund        = paid                                  CARD, ETRANSFER
+  refund        = round(paid × 20) / 20                 CASH (§4)
+  cashRounding  = refund − paid                         recorded separately
+store credit    = total paid − Σ paid of the methods refunded
+```
+
+- STORE_CREDIT payments always become store credit again, never money.
+- **Finance sale** (any FINANCE payment): cancelled only with the Owner's PIN, and **everything** paid,
+  also by card, e-Transfer or cash, becomes store credit: the exact amount, nothing rounded (same as
+  returns, §19).
+- The Owner (PIN) may choose **all to store credit**: the exact amount paid, nothing rounded.
+- Cash that rounds to 0.00 is kept as store credit.
+
+| # | Paid | Expected |
+|---|---|---|
+| 21.1 | Card 110.00 + Cash 100.00 | card **110.00**, cash **100.00**, store credit 0.00 |
+| 21.2 | Card 110.00 + Cash 100.03 | card 110.00, cash **100.05** (cashRounding **+0.02**) |
+| 21.3 | Card 110.00 + Cash 100.02 | card 110.00, cash **100.00** (cashRounding **−0.02**), store credit 0.00 |
+| 21.4 | Finance 2,000.00 + Card 256.45 | store credit **2,256.45** |
+| 21.5 | Finance 2,256.43 | store credit **2,256.43** |
+| 21.6 | Card 200.00 + Store credit 50.00 + e-Transfer 75.25 + Card 100.00 | card **300.00**, e-Transfer **75.25**, store credit **50.00** |
+| 21.7 | as 21.2, the Owner chooses all to store credit | store credit **210.03** |
+| 21.8 | Cash 0.02 | store credit **0.02** |
+| 21.9 | nothing paid | nothing; a negative amount is refused |
+| 21.10 | Finance 50.00 + Card 60.00 + Cash 100.03 | store credit **210.03** |

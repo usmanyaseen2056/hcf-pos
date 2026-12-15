@@ -2,7 +2,10 @@
  * The price of a sale (cart), worked out on the server with packages/core, exactly the same way for
  * the sale screen (POST /sales/price) and for the invoice itself (POST /sales):
  *   §1 line amounts → §2 bill discount spread → §3 totals and GST → §5 set price when pieces are
- *   removed → §6 allocation of each line to its pieces → §9 profit floor and discount limit.
+ *   removed → §6 allocation of each line to its pieces → §9 profit floor and discount limit;
+ *   service lines (§20) have no stock, cost or discount.
+ * A set is built from single items (§18): its pieces are those items' SKUs, weighted by their
+ * price in the set (normal price − piece discount, saved with the set).
  */
 import { createHash } from 'node:crypto';
 import { HttpStatus } from '@nestjs/common';
@@ -13,25 +16,35 @@ import {
   lineAmounts,
   money,
   percentOf,
+  priceReductionShares,
   round2,
+  serviceAmount,
   setPrice,
   spreadBillDiscount,
   sum,
   taxRateOn,
   type Discount,
   type PriceCheckReason,
+  columnDay,
+  shopDate,
 } from '@hcf/core';
 import { z } from 'zod';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import type { Tx } from '../db/transaction.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const moneyText = z
   .string()
   .trim()
   .regex(/^\d{1,8}(\.\d{1,2})?$/, 'Use an amount like 49 or 49.00');
+/** A service's price: only "Price adjustment" may go below 0 (checked in priceCart). */
+const signedMoney = z
+  .string()
+  .trim()
+  .regex(/^-?\d{1,8}(\.\d{1,2})?$/, 'Use an amount like 75 or -75.00')
+  .transform((v) => (money(v).isZero() ? '0' : v));
 const DiscountSchema = z
   .object({ type: z.enum(['PERCENT', 'AMOUNT']), value: moneyText })
   .nullish()
@@ -49,20 +62,38 @@ export const CartLineSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('SET'),
-    setSizeId: z.uuid(),
+    /** The set's colour version (Variant of the set product). */
     variantId: z.uuid(),
-    /** Pieces the customer does not want (whole pieces, all their units). */
-    removedPieceIds: z.array(z.uuid()).max(30).default([]),
+    /** Items of the set the customer does not want (SetItem ids; all their units). */
+    removedSetItemIds: z.array(z.uuid()).max(30).default([]),
     /**
-     * Pieces the customer takes fewer of (e.g. 3 of the set's 4 chairs): units taken per set.
-     * Pieces not listed are taken in full (or not at all when in removedPieceIds).
+     * Items the customer takes fewer of (e.g. 3 of the set's 4 chairs): units taken per set.
+     * Items not listed are taken in full (or not at all when in removedSetItemIds).
      */
-    pieceQuantities: z
-      .array(z.object({ pieceId: z.uuid(), quantity: z.number().int().min(0).max(1000) }))
+    setItemQuantities: z
+      .array(z.object({ setItemId: z.uuid(), quantity: z.number().int().min(0).max(1000) }))
       .max(30)
       .default([]),
     quantity: qty,
     discount: DiscountSchema,
+    fulfilment,
+  }),
+  /** A service (client 2026-12-13): no stock, no cost, its own price and an optional note. */
+  z.object({
+    kind: z.literal('SERVICE'),
+    serviceId: z.uuid(),
+    price: signedMoney,
+    note: z
+      .string()
+      .trim()
+      .max(200)
+      .nullish()
+      .transform((v) => v || null),
+    quantity: qty.default(1),
+    discount: z
+      .null()
+      .optional()
+      .transform(() => null),
     fulfilment,
   }),
 ]);
@@ -88,17 +119,27 @@ export interface PricedComponent {
   allocatedAmount: string;
 }
 
+/** A price taken off with a service needs someone with APPROVE_DISCOUNT. */
+export type PriceReason = PriceCheckReason | 'PRICE_TAKEN_OFF';
+
 export interface PricedLine {
   index: number;
-  kind: 'ITEM' | 'SET';
+  kind: 'ITEM' | 'SET' | 'SERVICE';
   description: string;
   /** "Grey · MIL-3-GRY" / "Grey · Set: Loveseat + Chair". */
   detail: string;
-  productId: string;
-  variantId: string;
-  setSizeId: string | null;
-  removedPieceIds: string[];
+  /** Null for a service. */
+  productId: string | null;
+  variantId: string | null;
+  /** SERVICE: which one, its note, and whether GST applies. */
+  service?: { id: string; note: string | null; taxable: boolean };
+  removedSetItemIds: string[];
   priceRule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES' | null;
+  /**
+   * A set with pieces left out: how its price was worked out, for the cashier to explain, e.g.
+   * "Pieces left out: the set discount ($35.40) no longer applies; each piece keeps its own discount."
+   */
+  priceNote: string | null;
   quantity: number;
   unitPrice: string;
   lineGross: string;
@@ -112,7 +153,7 @@ export interface PricedLine {
   /** Units that can still be sold, per piece (lowest set count for sets). */
   available: number;
   enoughStock: boolean;
-  check: { result: 'ok' | 'needsPin' | 'blocked'; reasons: PriceCheckReason[] };
+  check: { result: 'ok' | 'needsPin' | 'blocked'; reasons: PriceReason[] };
   /** Purchase cost and profit: only for SEE_COST_PROFIT. */
   owner?: { cost: string; profit: string; marginPct: string | null; lowestAllowedPrice: string };
 }
@@ -126,6 +167,8 @@ export interface PricedCart {
     discountTotal: string;
     deliveryCharge: string;
     subtotal: string;
+    /** What GST is charged on: less than the subtotal when a service has no GST. */
+    taxableBase: string;
     taxRatePct: string;
     taxTotal: string;
     total: string;
@@ -150,6 +193,18 @@ const fail = (code: string, message: string) => new AppError(code, message, Http
 export interface FixedPrice {
   unitPrice: string;
   discount: Discount | null;
+  setSnapshot?: SetSnapshotItem[] | null;
+  /** SERVICE: its name and GST choice as quoted. */
+  service?: { name: string; taxable: boolean } | null;
+}
+
+/** Set composition saved with a quotation, so later set edits cannot alter it on conversion. */
+export interface SetSnapshotItem {
+  setItemId: string;
+  skuId: string;
+  pieceName: string;
+  quantity: number;
+  priceInSet: string;
 }
 
 /**
@@ -163,15 +218,15 @@ export async function priceCart(
   now: Date,
   options: { fixed?: FixedPrice[]; billDiscountAmount?: string; skipLimitCheck?: boolean } = {},
 ): Promise<PricedCart> {
-  const settings = await db.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+  const settings = await requireBusiness(db);
   const user = await db.user.findUniqueOrThrow({ where: { id: viewer.userId } });
   const rates = await db.taxRate.findMany({ where: { code: 'GST' } });
-  const today = shopDate(now, settings.timeZone || DEFAULT_TIME_ZONE);
+  const today = shopDate(now, settings.timeZone);
   const taxRatePct = taxRateOn(
     rates.map((r) => ({
       ratePct: r.ratePct.toString(),
-      effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
-      effectiveTo: r.effectiveTo?.toISOString().slice(0, 10) ?? null,
+      effectiveFrom: columnDay(r.effectiveFrom),
+      effectiveTo: columnDay(r.effectiveTo),
     })),
     today,
   );
@@ -182,20 +237,34 @@ export async function priceCart(
 
   // Load what the lines refer to.
   const skuIds = cart.lines.flatMap((l) => (l.kind === 'ITEM' ? [l.skuId] : []));
-  const sizeIds = cart.lines.flatMap((l) => (l.kind === 'SET' ? [l.setSizeId] : []));
-  const sizes = await db.setSize.findMany({
-    where: { id: { in: sizeIds } },
-    include: {
-      components: { include: { piece: true } },
-      product: { include: { pieces: true } },
-    },
-  });
   const variantIds = cart.lines.flatMap((l) => (l.kind === 'SET' ? [l.variantId] : []));
-  const setSkus = variantIds.length
-    ? await db.sku.findMany({ where: { variantId: { in: variantIds } } })
+  const setVariants = variantIds.length
+    ? await db.variant.findMany({
+        where: { id: { in: variantIds } },
+        include: {
+          product: {
+            include: {
+              setItems: { orderBy: { sortOrder: 'asc' }, include: { item: true, skus: true } },
+            },
+          },
+        },
+      })
     : [];
+  const serviceIds = cart.lines.flatMap((l) => (l.kind === 'SERVICE' ? [l.serviceId] : []));
+  const services = serviceIds.length
+    ? await db.service.findMany({ where: { id: { in: serviceIds } } })
+    : [];
+  const fixedSnapshotSkuIds =
+    options.fixed?.flatMap((fixed) => fixed.setSnapshot?.map((item) => item.skuId) ?? []) ?? [];
+  const pieceSkuIds = setVariants
+    .flatMap((v) =>
+      v.product.setItems.flatMap((i) =>
+        i.skus.filter((x) => x.variantId === v.id).map((x) => x.skuId),
+      ),
+    )
+    .concat(fixedSnapshotSkuIds);
   const skus = await db.sku.findMany({
-    where: { id: { in: [...skuIds, ...setSkus.map((s) => s.id)] } },
+    where: { id: { in: [...skuIds, ...pieceSkuIds] } },
     include: { product: true, variant: true, piece: true },
   });
   const skuById = new Map(skus.map((s) => [s.id, s]));
@@ -221,10 +290,11 @@ export async function priceCart(
     line: CartLine;
     description: string;
     detail: string;
-    productId: string;
-    variantId: string;
-    setSizeId: string | null;
+    productId: string | null;
+    variantId: string | null;
+    service?: { id: string; note: string | null; taxable: boolean };
     priceRule: PricedLine['priceRule'];
+    priceNote: string | null;
     unitPrice: string;
     discount: Discount | null;
     components: Omit<PricedComponent, 'allocatedAmount'>[];
@@ -235,26 +305,24 @@ export async function priceCart(
     if (line.kind === 'ITEM') {
       const sku = skuById.get(line.skuId);
       if (!sku) throw fail('NOT_FOUND', 'One of the items does not exist any more.');
-      const label = `${sku.product.name}${sku.product.sellAs === 'SET' ? ` — ${sku.piece.name}` : ''}`;
+      const label = sku.product.name;
       if (!sku.isActive || !sku.product.isActive || !sku.variant.isActive)
         throw fail('NOT_FOR_SALE', `${label} (${sku.variant.name}) is not for sale any more.`);
-      if (sku.product.sellAs === 'SET' && !sku.piece.sellSeparately)
-        throw fail('NOT_FOR_SALE', `${label} is only sold as part of the set.`);
       return {
         line,
         description: label,
         detail: `${sku.variant.name} · ${sku.code}`,
         productId: sku.productId,
         variantId: sku.variantId,
-        setSizeId: null,
         priceRule: null,
+        priceNote: null,
         unitPrice: fixed?.unitPrice ?? sku.price.toFixed(2),
         discount: fixed ? fixed.discount : (line.discount ?? null),
         components: [
           {
             skuId: sku.id,
             code: sku.code,
-            pieceName: sku.product.sellAs === 'SET' ? sku.piece.name : sku.product.name,
+            pieceName: sku.product.name,
             quantity: line.quantity,
             individualPrice: sku.price.toFixed(2),
             unitCost: sku.avgCost.toFixed(4),
@@ -263,32 +331,144 @@ export async function priceCart(
         cost: money(sku.avgCost.toString()).times(line.quantity).toFixed(4),
       };
     }
-    const size = sizes.find((s) => s.id === line.setSizeId);
-    if (!size) throw fail('NOT_FOUND', 'One of the sets does not exist any more.');
-    const product = size.product;
-    if (!size.isActive || !product.isActive)
-      throw fail('NOT_FOR_SALE', `${product.name} (${size.name}) is not for sale any more.`);
-    const removed = new Set(line.removedPieceIds);
+    if (line.kind === 'SERVICE') {
+      const service = services.find((s) => s.id === line.serviceId);
+      if (!service) throw fail('NOT_FOUND', 'One of the services does not exist any more.');
+      if (!service.isActive && !fixed)
+        throw fail('NOT_FOR_SALE', `${service.name} is not offered any more.`);
+      const unitPrice = money(fixed?.unitPrice ?? line.price);
+      if (unitPrice.isNegative() && !service.allowNegative)
+        throw fail('NEGATIVE_PRICE', `${service.name}: the price cannot be below $0.`);
+      const taxable = fixed?.service?.taxable ?? service.isTaxable;
+      return {
+        line,
+        description: fixed?.service?.name ?? service.name,
+        detail: [line.note, taxable ? null : 'No GST'].filter(Boolean).join(' · '),
+        productId: null,
+        variantId: null,
+        service: { id: service.id, note: line.note, taxable },
+        priceRule: null,
+        priceNote: null,
+        unitPrice: unitPrice.toFixed(2),
+        discount: null,
+        components: [],
+        cost: '0',
+      };
+    }
+    const variant = setVariants.find((v) => v.id === line.variantId);
+    const product = variant?.product;
+    if (!variant || !product || product.sellAs !== 'SET')
+      throw fail('NOT_FOUND', 'One of the sets does not exist any more.');
+    if (!variant.isActive || !product.isActive || variant.setPrice === null)
+      throw fail('NOT_FOR_SALE', `${product.name} (${variant.name}) is not for sale any more.`);
+    if (fixed?.setSnapshot) {
+      const removed = new Set(line.removedSetItemIds);
+      const snapshotIds = new Set(fixed.setSnapshot.map((item) => item.setItemId));
+      for (const id of removed)
+        if (!snapshotIds.has(id))
+          throw fail('BAD_PIECE', 'A removed piece is not part of the quoted set.');
+      // Part of a piece (3 of 4 chairs) may be on an estimate too (client 2026-12-12).
+      const fewer = new Map(line.setItemQuantities.map((q) => [q.setItemId, q.quantity]));
+      for (const [id, quantity] of fewer) {
+        const item = fixed.setSnapshot.find((x) => x.setItemId === id);
+        if (!item || quantity > item.quantity)
+          throw fail('BAD_PIECE', 'A piece is not part of the quoted set.');
+      }
+      const takenOf = (item: SetSnapshotItem) =>
+        removed.has(item.setItemId) ? 0 : (fewer.get(item.setItemId) ?? item.quantity);
+      const changed = fixed.setSnapshot.some((item) => takenOf(item) < item.quantity);
+      if (changed) {
+        if (!product.allowPieceRemoval)
+          throw fail(
+            'PIECE_REMOVAL_NOT_ALLOWED',
+            `${product.name} is sold complete only: pieces cannot be left out.`,
+          );
+        if (!viewer.permissions.has('SET_PIECE_REMOVE'))
+          throw new AppError(
+            'FORBIDDEN',
+            'You may not remove pieces from a set.',
+            HttpStatus.FORBIDDEN,
+          );
+      }
+      const snapshotParts = fixed.setSnapshot
+        .filter((item) => !removed.has(item.setItemId))
+        .map((item) => ({ item, sku: skuById.get(item.skuId), taken: takenOf(item) }));
+      if (snapshotParts.some((p) => !p.sku))
+        throw fail(
+          'NOT_FOR_SALE',
+          `${product.name} cannot be sold because a quoted piece is gone.`,
+        );
+      if (snapshotParts.every((p) => p.taken === 0))
+        throw fail('NO_PIECES_TAKEN', 'Choose at least one piece of the set.');
+      const parts = snapshotParts as {
+        item: SetSnapshotItem;
+        sku: (typeof skus)[number];
+        taken: number;
+      }[];
+      for (const p of parts)
+        if (!p.sku.isActive || !p.sku.variant.isActive || !p.sku.product.isActive)
+          throw fail(
+            'NOT_FOR_SALE',
+            `${p.item.pieceName} is no longer for sale, so ${product.name} cannot be sold.`,
+          );
+      const taken = parts.filter((p) => p.taken > 0);
+      const without = fixed.setSnapshot
+        .filter((item) => takenOf(item) === 0)
+        .map((item) => item.pieceName);
+      const partial = parts
+        .filter((p) => p.taken > 0 && p.taken < p.item.quantity)
+        .map((p) => `${p.taken} of ${p.item.quantity} ${p.item.pieceName}`);
+      return {
+        line,
+        description: product.name,
+        detail: `${variant.name} · ${
+          [...partial, ...(without.length ? [`without ${without.join(', ')}`] : [])].join(', ') ||
+          `Set: ${taken.map((p) => (p.taken > 1 ? `${p.taken} × ${p.item.pieceName}` : p.item.pieceName)).join(' + ')}`
+        }`,
+        productId: product.id,
+        variantId: variant.id,
+        priceRule: changed ? product.pieceRemovalRule : null,
+        priceNote: changed ? 'Pieces left out: quoted set composition.' : null,
+        unitPrice: fixed.unitPrice,
+        discount: fixed.discount,
+        components: taken.map((p) => ({
+          skuId: p.sku.id,
+          code: p.sku.code,
+          pieceName: p.item.pieceName,
+          quantity: p.taken * line.quantity,
+          individualPrice: p.item.priceInSet,
+          unitCost: p.sku.avgCost.toFixed(4),
+        })),
+        cost: sum(
+          taken.map((p) => money(p.sku.avgCost.toString()).times(p.taken * line.quantity)),
+        ).toFixed(4),
+      };
+    }
+    const items = product.setItems;
+    const removed = new Set(line.removedSetItemIds);
     for (const id of removed)
-      if (!size.components.some((c) => c.pieceId === id))
+      if (!items.some((i) => i.id === id))
         throw fail('BAD_PIECE', 'A removed piece is not part of this set.');
-    const fewer = new Map(line.pieceQuantities.map((q) => [q.pieceId, q.quantity]));
+    const fewer = new Map(line.setItemQuantities.map((q) => [q.setItemId, q.quantity]));
     for (const [id, quantity] of fewer) {
-      const c = size.components.find((x) => x.pieceId === id);
-      if (!c) throw fail('BAD_PIECE', 'A piece is not part of this set.');
-      if (quantity > c.quantity)
+      const item = items.find((x) => x.id === id);
+      if (!item) throw fail('BAD_PIECE', 'A piece is not part of this set.');
+      if (quantity > item.quantity)
         throw fail(
           'BAD_PIECE',
-          `${product.name} has ${c.quantity} ${c.piece.name}: the customer cannot take more.`,
+          `${product.name} has ${item.quantity} × ${item.item.name}: the customer cannot take more.`,
         );
     }
-    /** Units of a piece taken per set: all, fewer (3 of 4 chairs), or none (removed). */
-    const takenOf = (pieceId: string, quantity: number) =>
-      removed.has(pieceId) ? 0 : (fewer.get(pieceId) ?? quantity);
-    const changed = size.components.some((c) => takenOf(c.pieceId, c.quantity) < c.quantity);
+    /** Units of an item taken per set: all, fewer (3 of 4 chairs), or none (removed). */
+    const takenOf = (id: string, quantity: number) =>
+      removed.has(id) ? 0 : (fewer.get(id) ?? quantity);
+    const changed = items.some((i) => takenOf(i.id, i.quantity) < i.quantity);
     if (changed) {
       if (!product.allowPieceRemoval)
-        throw fail('PIECE_REMOVAL_NOT_ALLOWED', `Pieces cannot be removed from ${product.name}.`);
+        throw fail(
+          'PIECE_REMOVAL_NOT_ALLOWED',
+          `${product.name} is sold complete only: pieces cannot be left out.`,
+        );
       if (!viewer.permissions.has('SET_PIECE_REMOVE'))
         throw new AppError(
           'FORBIDDEN',
@@ -296,54 +476,68 @@ export async function priceCart(
           HttpStatus.FORBIDDEN,
         );
     }
-    const parts = size.components.map((c) => {
-      const sku = setSkus.find((s) => s.variantId === line.variantId && s.pieceId === c.pieceId);
-      const full = sku ? skuById.get(sku.id) : undefined;
-      if (!full || full.productId !== product.id)
-        throw fail('NOT_FOR_SALE', `${product.name}: this colour has no ${c.piece.name}.`);
-      if (!full.isActive || !full.variant.isActive)
+    const parts = items.map((item) => {
+      const link = item.skus.find((x) => x.variantId === variant.id);
+      const sku = link ? skuById.get(link.skuId) : undefined;
+      if (!link || !sku)
+        throw fail('NOT_FOR_SALE', `${product.name} (${variant.name}) has no ${item.item.name}.`);
+      if (!sku.isActive || !sku.variant.isActive || !sku.product.isActive)
         throw fail(
           'NOT_FOR_SALE',
-          `${product.name} (${full.variant.name}) is not for sale any more.`,
+          `${item.item.name} (${sku.variant.name}) is not for sale any more, so ${product.name} cannot be sold.`,
         );
-      return { c, sku: full, taken: takenOf(c.pieceId, c.quantity) };
+      return {
+        item,
+        sku,
+        priceInSet: link.priceInSet.toFixed(2),
+        taken: takenOf(item.id, item.quantity),
+      };
     });
     if (parts.every((p) => p.taken === 0))
       throw fail('NO_PIECES_TAKEN', 'Choose at least one piece of the set.');
+    const S = variant.setPrice.toFixed(2);
     const unitPrice = setPrice({
-      setPrice: size.price.toFixed(2),
+      setPrice: S,
       pieces: parts.map((p) => ({
-        individualPrice: p.sku.price.toFixed(2),
-        quantity: p.c.quantity,
+        individualPrice: p.priceInSet,
+        quantity: p.item.quantity,
         takenQuantity: p.taken,
       })),
       rule: product.pieceRemovalRule,
     }).toFixed(2);
     const taken = parts.filter((p) => p.taken > 0);
-    const colour = parts[0]!.sku.variant.name;
-    const without = parts.filter((p) => p.taken === 0).map((p) => p.c.piece.name);
+    const without = parts.filter((p) => p.taken === 0).map((p) => p.item.item.name);
     const partial = parts
-      .filter((p) => p.taken > 0 && p.taken < p.c.quantity)
-      .map((p) => `${p.taken} of ${p.c.quantity} ${p.c.piece.name}`);
+      .filter((p) => p.taken > 0 && p.taken < p.item.quantity)
+      .map((p) => `${p.taken} of ${p.item.quantity} ${p.item.item.name}`);
+    const F = sum(parts.map((p) => money(p.priceInSet).times(p.item.quantity)));
+    const setDiscount = F.minus(S);
+    const priceNote = !changed
+      ? null
+      : product.pieceRemovalRule === 'INDIVIDUAL_PRICES'
+        ? setDiscount.greaterThan(0)
+          ? `Pieces left out: the set discount ($${setDiscount.toFixed(2)}) no longer applies; each piece keeps its own discount.`
+          : 'Pieces left out: each piece at its price in the set.'
+        : 'Pieces left out: the set discount is shared by the pieces taken.';
     return {
       line,
-      description: `${product.name}${size.name !== 'Full set' ? ` (${size.name})` : ''}`,
-      detail: `${colour} · ${
+      description: product.name,
+      detail: `${variant.name} · ${
         [...partial, ...(without.length ? [`without ${without.join(', ')}`] : [])].join(', ') ||
-        `Set: ${taken.map((p) => p.c.piece.name).join(' + ')}`
+        `Set: ${taken.map((p) => (p.taken > 1 ? `${p.taken} × ${p.item.item.name}` : p.item.item.name)).join(' + ')}`
       }`,
       productId: product.id,
-      variantId: line.variantId,
-      setSizeId: size.id,
+      variantId: variant.id,
       priceRule: changed ? product.pieceRemovalRule : null,
+      priceNote,
       unitPrice: fixed?.unitPrice ?? unitPrice,
       discount: fixed ? fixed.discount : (line.discount ?? null),
       components: taken.map((p) => ({
         skuId: p.sku.id,
         code: p.sku.code,
-        pieceName: p.c.piece.name,
+        pieceName: p.item.item.name,
         quantity: p.taken * line.quantity,
-        individualPrice: p.sku.price.toFixed(2),
+        individualPrice: p.priceInSet,
         unitCost: p.sku.avgCost.toFixed(4),
       })),
       cost: sum(
@@ -353,10 +547,22 @@ export async function priceCart(
   });
 
   // ── §1 line amounts, §2 bill discount ────────────────────────────────────
-  const amounts = drafts.map((d) =>
-    lineAmounts({ quantity: d.line.quantity, unitPrice: d.unitPrice, discount: d.discount }),
+  const amounts = drafts.map((d) => {
+    if (!d.service)
+      return lineAmounts({
+        quantity: d.line.quantity,
+        unitPrice: d.unitPrice,
+        discount: d.discount,
+      });
+    const amount = serviceAmount(d.line.quantity, d.unitPrice);
+    return { lineGross: amount, discountAmount: round2('0'), lineTotal: amount };
+  });
+  // Services (§20) take no discount: a bill discount is for the products only.
+  const productIndexes = drafts.flatMap((d, i) => (d.service ? [] : [i]));
+  const serviceAmounts = drafts.flatMap((d, i) =>
+    d.service ? [{ amount: amounts[i]!.lineTotal, taxable: d.service.taxable }] : [],
   );
-  const afterOwn = amounts.map((a) => a.lineTotal);
+  const afterOwn = productIndexes.map((i) => amounts[i]!.lineTotal);
   let billDiscountAmount = round2('0');
   if (options.billDiscountAmount !== undefined) {
     billDiscountAmount = round2(options.billDiscountAmount);
@@ -367,14 +573,32 @@ export async function priceCart(
         ? percentOf(base, cart.billDiscount.value)
         : round2(cart.billDiscount.value);
   }
-  const shares = spreadBillDiscount(afterOwn, billDiscountAmount);
+  if (!productIndexes.length && cart.billDiscount && money(cart.billDiscount.value).greaterThan(0))
+    throw fail('NO_PRODUCTS', 'A bill discount is for products: add one, or remove the discount.');
+  /** Product shares back on every line of the cart (0 for services). */
+  const perLine = (values: ReturnType<typeof spreadBillDiscount>) =>
+    drafts.map((_, i) => {
+      const k = productIndexes.indexOf(i);
+      return k < 0 ? round2('0') : values[k]!;
+    });
+  const shares = perLine(
+    productIndexes.length ? spreadBillDiscount(afterOwn, billDiscountAmount) : [],
+  );
+  // §20: a price taken off lowers what each product's pieces are worth (refunds, lowest price).
+  const takenOff = perLine(
+    priceReductionShares(
+      productIndexes.map((i) => amounts[i]!.lineTotal.minus(shares[i]!)),
+      serviceAmounts,
+    ),
+  );
 
   // ── §3 totals and GST ────────────────────────────────────────────────────
   const totals = documentTotals({
-    lines: amounts.map((a, i) => ({
-      lineGross: a.lineGross,
-      discountAmount: a.discountAmount.plus(shares[i]!),
+    lines: productIndexes.map((i) => ({
+      lineGross: amounts[i]!.lineGross,
+      discountAmount: amounts[i]!.discountAmount.plus(shares[i]!),
     })),
+    services: serviceAmounts,
     deliveryCharge: cart.deliveryCharge,
     taxRatePct,
   });
@@ -391,24 +615,42 @@ export async function priceCart(
     const discountAmount = a.discountAmount.plus(share);
     const lineTotal = a.lineGross.minus(discountAmount);
     // §6: share the line between its pieces.
-    const allocation = allocateSetLine(
-      lineTotal,
-      d.components.map((c) => ({ individualPrice: c.individualPrice, quantity: c.quantity })),
-    );
-    const check = a.lineGross.greaterThan(0)
-      ? checkLinePrice({
-          lineGross: a.lineGross,
-          totalDiscount: discountAmount,
-          cost: round2(d.cost),
-          minProfitPct: settings.minProfitPct.toString(),
-          belowFloorAction: settings.belowFloorAction,
-          discountLimitPct: options.skipLimitCheck ? '100' : discountLimit,
-        })
-      : null;
+    const allocation = d.service
+      ? []
+      : allocateSetLine(
+          lineTotal.minus(takenOff[index]!),
+          d.components.map((c) => ({ individualPrice: c.individualPrice, quantity: c.quantity })),
+        );
+    const priceCheck = (totalDiscount: typeof discountAmount) =>
+      checkLinePrice({
+        lineGross: a.lineGross,
+        totalDiscount,
+        cost: round2(d.cost),
+        minProfitPct: settings.minProfitPct.toString(),
+        belowFloorAction: settings.belowFloorAction,
+        discountLimitPct: options.skipLimitCheck ? '100' : discountLimit,
+      });
+    // The lowest allowed price also counts a price taken off (§20); the person's own discount
+    // limit is about discounts only (a price taken off needs APPROVE_DISCOUNT instead).
+    const checked = !d.service && a.lineGross.greaterThan(0);
+    const check = checked ? priceCheck(discountAmount.plus(takenOff[index]!)) : null;
+    const overLimit = checked && priceCheck(discountAmount).reasons.includes('OVER_DISCOUNT_LIMIT');
+    const found: PriceReason[] = [
+      ...(check?.reasons.includes('BELOW_PROFIT_FLOOR') ? (['BELOW_PROFIT_FLOOR'] as const) : []),
+      ...(overLimit ? (['OVER_DISCOUNT_LIMIT'] as const) : []),
+      ...(d.service && lineTotal.isNegative() && !viewer.permissions.has('APPROVE_DISCOUNT')
+        ? (['PRICE_TAKEN_OFF'] as const)
+        : []),
+    ];
     // A valid quotation's prices were approved when it was made: no PIN again when converting.
-    const reasons = options.skipLimitCheck ? [] : (check?.reasons ?? []);
+    const reasons = options.skipLimitCheck ? [] : found;
     const result: PricedLine['check']['result'] =
-      check?.result === 'blocked' ? 'blocked' : reasons.length ? 'needsPin' : 'ok';
+      // … and "Block" does not stop a price guaranteed on an accepted estimate (cost rose since).
+      check?.result === 'blocked' && !options.skipLimitCheck
+        ? 'blocked'
+        : reasons.length
+          ? 'needsPin'
+          : 'ok';
     if (result === 'blocked')
       problems.push(
         `${d.description}: below the lowest allowed price (${check!.lowestAllowedPrice.toFixed(2)}).`,
@@ -426,14 +668,16 @@ export async function priceCart(
         `${d.description} (${d.detail.split(' · ')[0]}): only ${Math.max(0, short.free)} ${short.c.pieceName} available, ${short.needed} needed.`,
       );
     }
-    const available = Math.max(
-      0,
-      Math.min(
-        ...d.components.map((c) =>
-          Math.floor(availableOf(c.skuId) / (c.quantity / d.line.quantity)),
-        ),
-      ),
-    );
+    const available = d.service
+      ? 1000 // a service never runs out
+      : Math.max(
+          0,
+          Math.min(
+            ...d.components.map((c) =>
+              Math.floor(availableOf(c.skuId) / (c.quantity / d.line.quantity)),
+            ),
+          ),
+        );
     const profit = lineTotal.minus(round2(d.cost));
     return {
       index,
@@ -442,9 +686,10 @@ export async function priceCart(
       detail: d.detail,
       productId: d.productId,
       variantId: d.variantId,
-      setSizeId: d.setSizeId,
-      removedPieceIds: d.line.kind === 'SET' ? d.line.removedPieceIds : [],
+      ...(d.service ? { service: d.service } : {}),
+      removedSetItemIds: d.line.kind === 'SET' ? d.line.removedSetItemIds : [],
       priceRule: d.priceRule,
+      priceNote: d.priceNote,
       quantity: d.line.quantity,
       unitPrice: money(d.unitPrice).toFixed(2),
       lineGross: a.lineGross.toFixed(2),
@@ -475,7 +720,7 @@ export async function priceCart(
     };
   });
 
-  const productsTotal = sum(lines.map((l) => l.lineTotal));
+  const itemsNet = sum(lines.map((l) => l.lineTotal));
   const profit = sum(lines.map((l) => money(l.lineTotal).minus(round2(drafts[l.index]!.cost))));
   const priceKey = createHash('sha256')
     .update(
@@ -486,6 +731,7 @@ export async function priceCart(
           l.components.map((c) => [c.skuId, c.quantity]),
           l.unitPrice,
           l.discountAmount,
+          ...(l.service ? [l.service.id, l.quantity, l.service.taxable] : []),
         ]),
         d: totals.deliveryCharge.toFixed(2),
       }),
@@ -502,6 +748,7 @@ export async function priceCart(
       discountTotal: totals.discountTotal.toFixed(2),
       deliveryCharge: totals.deliveryCharge.toFixed(2),
       subtotal: totals.subtotal.toFixed(2),
+      taxableBase: totals.taxableBase.toFixed(2),
       taxRatePct: taxRatePct.toFixed(4),
       taxTotal: totals.taxTotal.toFixed(2),
       total: totals.total.toFixed(2),
@@ -518,8 +765,8 @@ export async function priceCart(
       ? {
           owner: {
             profit: round2(profit).toFixed(2),
-            marginPct: productsTotal.greaterThan(0)
-              ? round2(profit.dividedBy(productsTotal).times(100)).toFixed(1)
+            marginPct: itemsNet.greaterThan(0)
+              ? round2(profit.dividedBy(itemsNet).times(100)).toFixed(1)
               : null,
             minProfitPct: settings.minProfitPct.toFixed(0),
           },

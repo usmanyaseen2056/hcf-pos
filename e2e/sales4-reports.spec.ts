@@ -19,6 +19,13 @@ test.beforeAll(async ({ request }) => {
 
 const id = (page: Page, testId: string) => page.getByTestId(testId);
 
+/** Clicks a period and waits for its own figures: two periods can share an amount (expenses). */
+async function choosePeriod(page: Page, name: 'today' | 'week' | 'month') {
+  await id(page, `period-${name}`).click();
+  await expect(id(page, `period-${name}`)).toHaveAttribute('aria-pressed', 'true');
+  await expect(id(page, 'report')).toHaveAttribute('aria-busy', 'false');
+}
+
 /** "$1,234.56" / "-$12.00" / "−$12.00" → cents, so the sums are exact. */
 async function cents(page: Page, testId: string): Promise<number> {
   const text = (await id(page, testId).innerText()).trim();
@@ -36,7 +43,7 @@ test('09 checklist: $27.35 expense, net profit, weekly totals, GST, dashboards, 
 
   // 1. Profit report for today: the three sample expenses, net of GST = $372.38.
   await page.goto('/reports/profit');
-  await id(page, 'period-today').click();
+  await choosePeriod(page, 'today');
   await expect(id(page, 'profit-expenses')).toHaveText('$372.38');
   const netBefore = await cents(page, 'profit-net');
   expect(netBefore).toBe((await cents(page, 'profit-gross')) - 37_238);
@@ -59,13 +66,13 @@ test('09 checklist: $27.35 expense, net profit, weekly totals, GST, dashboards, 
 
   // 3. Net profit for today went down by exactly 26.05; expenses are now 398.43.
   await page.goto('/reports/profit');
-  await id(page, 'period-today').click();
+  await choosePeriod(page, 'today');
   await expect(id(page, 'profit-expenses')).toHaveText('$398.43');
   expect(await cents(page, 'profit-net')).toBe(netBefore - 2_605);
 
   // 4. Sales report, this week: the days add up to the week's total.
   await page.goto('/reports/sales');
-  await id(page, 'period-week').click();
+  await choosePeriod(page, 'week');
   const days = page.getByTestId('daily-table').locator('[data-testid^="day-sales-"]');
   await expect(days).toHaveCount(7);
   let sum = 0;
@@ -78,14 +85,14 @@ test('09 checklist: $27.35 expense, net profit, weekly totals, GST, dashboards, 
 
   // 5. Profit for the same week: net = gross − expenses.
   await page.goto('/reports/profit');
-  await id(page, 'period-week').click();
+  await choosePeriod(page, 'week');
   expect(await cents(page, 'profit-net')).toBe(
     (await cents(page, 'profit-gross')) - (await cents(page, 'profit-expenses')),
   );
 
   // 6. GST this month: net = collected − refunded − paid (refunded and paid shown as minus).
   await page.goto('/reports/gst');
-  await id(page, 'period-month').click();
+  await choosePeriod(page, 'month');
   const collected = await cents(page, 'gst-collected');
   const refunded = Math.abs(await cents(page, 'gst-refunded'));
   const paid = Math.abs(await cents(page, 'gst-paid'));

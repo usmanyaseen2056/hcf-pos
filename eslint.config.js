@@ -45,6 +45,37 @@ export default tseslint.config(
     rules: reactHooks.configs.recommended.rules,
   },
   {
+    // Calendar dates come from packages/core/src/shopTime.ts only: the shop's time zone, never UTC or
+    // the computer's own (11:30 pm in Calgary is tomorrow in UTC).
+    files: ['apps/*/src/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.ts', '**/*.test.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            "CallExpression[callee.property.name=/^(slice|split|substring)$/][callee.object.callee.property.name='toISOString']",
+          message:
+            'This is the UTC date. Use shopDate(moment, timeZone), or columnDay(value) for a date column.',
+        },
+        {
+          selector: 'TemplateElement[value.raw=/T(00:00|12:00)/]',
+          message:
+            'Use dayColumn(day) (a date column) or startOfShopDay(day, timeZone) (a moment).',
+        },
+        {
+          selector:
+            'CallExpression[callee.property.name=/^(get|set)(FullYear|Month|Date|Day|Hours|Minutes)$/]',
+          message: "This uses the computer's time zone. Use shopDate / localParts from @hcf/core.",
+        },
+        {
+          selector: "NewExpression[callee.name='Date'][arguments.length>1]",
+          message: "This uses the computer's time zone. Use zonedTimeToUtc from @hcf/core.",
+        },
+      ],
+    },
+  },
+  {
     // Test responses (supertest, Playwright) are untyped by nature; checking them is the test.
     files: ['**/test/**/*.ts', '**/*.test.ts', '**/*.test.tsx', 'e2e/**/*.ts'],
     rules: {

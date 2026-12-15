@@ -2,10 +2,19 @@
  * Sales & Invoices: the list (with estimates and quotations), one invoice with its payments,
  * deliveries and history, and cancelling an order that has not been delivered (SRS 5.4):
  * Manager/Owner PIN, reason, a credit note for the whole invoice, reservations released, and the
- * advance refunded or kept as store credit. Nothing is deleted.
+ * money paid back the way it was paid, the rest as store credit (calculations §21). Nothing is deleted.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { creditNote, formatMoney, money, round2 } from '@hcf/core';
+import {
+  cancelRefund,
+  columnDay,
+  creditNote,
+  creditNoteRowTax,
+  formatMoney,
+  money,
+  round2,
+  type PaymentMethod,
+} from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -18,6 +27,9 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { customerName, invoiceOwing, methodLabel } from './customers.service.js';
 import { DeliveriesService, STATUS_LABEL } from './deliveries.service.js';
+import { quoteLabel, quoteName } from './doc-labels.js';
+import { serviceDetail } from './sales.service.js';
+import { invoiceServices, serviceCreditLines } from './services.service.js';
 
 export const CancelSchema = z.object({
   reason: z.enum(['Customer changed mind', 'Item not available', 'Price disagreement', 'Other']),
@@ -27,18 +39,51 @@ export const CancelSchema = z.object({
     .max(300)
     .nullish()
     .transform((v) => v || null),
-  /** What happens to money already paid. */
-  advance: z.enum(['REFUND', 'STORE_CREDIT']).default('STORE_CREDIT'),
-  refundMethod: z.enum(['CARD', 'ETRANSFER', 'CASH']).nullish(),
+  /**
+   * Money already paid (calculations §21): REFUND = back the way it was paid, the rest as store
+   * credit; STORE_CREDIT = all of it as store credit (the Owner's choice).
+   */
+  advance: z.enum(['REFUND', 'STORE_CREDIT']).default('REFUND'),
+  /** "Paid" as the screen showed it with the split: refused when a payment changed it since. */
+  paidShown: z
+    .string()
+    .regex(/^\d{1,10}\.\d{2}$/)
+    .nullish(),
   approverId: z.uuid().nullish(),
   pin: z.string().max(10).nullish(),
 });
 
+/** "older": quotations and rough estimates from before 2026-12-11 (readable only). */
 export type ListFilter =
-  'all' | 'estimates' | 'quotations' | 'delivery' | 'balance' | 'completed' | 'cancelled';
+  'all' | 'estimates' | 'older' | 'delivery' | 'balance' | 'completed' | 'cancelled';
 
 const PAGE = 50;
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
+
+type PaidOn = {
+  amount: { toString(): string };
+  payment: { method: PaymentMethod; status: string };
+};
+
+/** calculations §21 for the confirmed payments of an invoice. */
+const refundOf = (allocations: PaidOn[], allToStoreCredit = false) =>
+  cancelRefund({
+    payments: allocations
+      .filter((a) => a.payment.status === 'CONFIRMED')
+      .map((a) => ({ method: a.payment.method, amount: a.amount.toString() })),
+    allToStoreCredit,
+  });
+
+const splitOut = (s: ReturnType<typeof cancelRefund>) => ({
+  refunds: s.refunds.map((r) => ({
+    method: r.method,
+    label: methodLabel(r.method),
+    paid: r.paid.toFixed(2),
+    cashRounding: r.cashRounding.toFixed(2),
+    refund: r.refund.toFixed(2),
+  })),
+  storeCredit: s.storeCredit.toFixed(2),
+});
 
 @Injectable()
 export class InvoicesService {
@@ -75,7 +120,7 @@ export class InvoicesService {
       status: string;
     }[] = [];
     const skip = (query.page - 1) * PAGE;
-    const wantInvoices = !['estimates', 'quotations'].includes(query.filter);
+    const wantInvoices = !['estimates', 'older'].includes(query.filter);
     if (wantInvoices) {
       const where: Prisma.InvoiceWhereInput = {
         ...(q
@@ -117,7 +162,7 @@ export class InvoicesService {
           total: i.total.toFixed(2),
           balance: i.status === 'CANCELLED' ? null : owing.toFixed(2),
           delivery: next
-            ? `${next.type === 'PICKUP' ? 'Pickup' : 'Delivery'} ${next.scheduledDate?.toISOString().slice(0, 10) ?? '(no date)'}`
+            ? `${next.type === 'PICKUP' ? 'Pickup' : 'Delivery'} ${columnDay(next.scheduledDate) ?? '(no date)'}`
             : i.status === 'COMPLETED'
               ? 'Done'
               : '—',
@@ -136,35 +181,41 @@ export class InvoicesService {
         });
       }
     }
-    if (['all', 'quotations'].includes(query.filter)) {
+    if (['all', 'estimates', 'older'].includes(query.filter)) {
+      // Estimates (E-…, client 2026-12-11) and the older quotations (Q-…) share this table.
       const quotes = await this.prisma.quotation.findMany({
-        where: q
-          ? {
-              OR: [
-                ...(num ? [{ number: Number(num) }] : []),
-                ...(customerWhere ? [{ customer: customerWhere }] : []),
-              ],
-            }
-          : {},
+        where: {
+          ...(query.filter === 'estimates' ? { kind: 'ESTIMATE' as const } : {}),
+          ...(query.filter === 'older' ? { kind: 'QUOTATION' as const } : {}),
+          ...(q
+            ? {
+                OR: [
+                  ...(num ? [{ number: Number(num) }] : []),
+                  ...(customerWhere ? [{ customer: customerWhere }] : []),
+                ],
+              }
+            : {}),
+        },
         include: { customer: true },
-        orderBy: { number: 'desc' },
-        skip: query.filter === 'quotations' ? skip : 0,
+        orderBy: { issuedAt: 'desc' },
+        skip: query.filter === 'estimates' ? skip : 0,
         take: PAGE + 1,
       });
       for (const x of quotes)
         rows.push({
           kind: 'QUOTATION',
           id: x.id,
-          label: `Quotation Q-${x.number}`,
+          label: `${quoteName(x)} ${quoteLabel(x)}`,
           at: x.issuedAt.toISOString(),
           customer: customerName(x.customer),
           total: x.total.toFixed(2),
           balance: null,
-          delivery: `Valid until ${x.validUntil.toISOString().slice(0, 10)}`,
+          delivery: `Valid until ${columnDay(x.validUntil)}`,
           status: x.status.charAt(0) + x.status.slice(1).toLowerCase(),
         });
     }
-    if (['all', 'estimates'].includes(query.filter)) {
+    if (['all', 'older'].includes(query.filter)) {
+      // Rough estimates from before 2026-12-11 (price not fixed), readable only.
       const estimates = await this.prisma.estimate.findMany({
         where: q
           ? {
@@ -176,14 +227,14 @@ export class InvoicesService {
           : {},
         include: { customer: true },
         orderBy: { number: 'desc' },
-        skip: query.filter === 'estimates' ? skip : 0,
+        skip: 0,
         take: PAGE + 1,
       });
       for (const e of estimates)
         rows.push({
           kind: 'ESTIMATE',
           id: e.id,
-          label: `Estimate E-${e.number}`,
+          label: `Old estimate E-${e.number}`,
           at: e.issuedAt.toISOString(),
           customer: e.customer ? customerName(e.customer) : '—',
           total: `≈ ${e.estTotal.toFixed(2)}`,
@@ -214,18 +265,28 @@ export class InvoicesService {
           },
         },
         allocations: {
-          include: { payment: { include: { receivedBy: { select: { fullName: true } } } } },
+          include: {
+            payment: {
+              include: {
+                receivedBy: { select: { fullName: true } },
+                financeCompany: { select: { name: true } },
+              },
+            },
+          },
         },
         creditNotes: true,
         deliveries: { include: { deliveryPerson: true, items: true }, orderBy: { number: 'asc' } },
         expenses: { where: { voidedAt: null }, include: { category: true } },
-        quotation: { select: { id: true, number: true } },
+        quotation: { select: { id: true, number: true, kind: true } },
       },
     });
     if (!i) throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
     const pending = await this.prisma.payment.findMany({
       where: { forInvoiceId: id, status: { in: ['PENDING_VERIFICATION', 'VOID'] } },
-      include: { receivedBy: { select: { fullName: true } } },
+      include: {
+        receivedBy: { select: { fullName: true } },
+        financeCompany: { select: { name: true } },
+      },
     });
     const history = await this.prisma.activityLog.findMany({
       where: {
@@ -306,6 +367,9 @@ export class InvoicesService {
     }
     const seeCost = viewer.permissions.has('SEE_COST_PROFIT');
     const owing = invoiceOwing(i);
+    const canCancel =
+      i.status !== 'CANCELLED' &&
+      i.lines.every((l) => l.components.every((c) => c.deliveredQty === 0));
     const payments = [
       ...i.allocations.map((a) => ({ p: a.payment, applied: a.amount.toFixed(2) })),
       ...pending.map((p) => ({ p, applied: null })),
@@ -314,11 +378,14 @@ export class InvoicesService {
       id: i.id,
       number: i.number,
       issuedAt: i.issuedAt.toISOString(),
+      paymentDueDate: columnDay(i.paymentDueDate),
       status: i.status,
       servedBy: i.createdBy.fullName,
       workstation: i.workstation?.name ?? null,
       notes: i.notes,
-      quotation: i.quotation ? { id: i.quotation.id, label: `Q-${i.quotation.number}` } : null,
+      quotation: i.quotation
+        ? { id: i.quotation.id, label: `${quoteName(i.quotation)} ${quoteLabel(i.quotation)}` }
+        : null,
       customer: {
         id: i.customer.id,
         name: customerName(i.customer),
@@ -348,6 +415,8 @@ export class InvoicesService {
               : null,
         lineTotal: l.lineTotal.toFixed(2),
         fulfilment: l.fulfilment,
+        /** SERVICE: its note and "No GST". */
+        note: serviceDetail(l) || null,
         approvedBy: l.approvedBy?.fullName ?? null,
         components: l.components.map((c) => ({
           id: c.id,
@@ -383,6 +452,8 @@ export class InvoicesService {
         receipt: `R-${p.number}`,
         at: p.receivedAt.toISOString(),
         method: methodLabel(p.method),
+        methodCode: p.method,
+        financeCompany: p.financeCompany?.name ?? null,
         amount: p.amount.toFixed(2),
         applied,
         reference: p.reference,
@@ -404,7 +475,7 @@ export class InvoicesService {
         status: d.status,
         statusLabel:
           d.type === 'PICKUP' && d.status === 'DONE' ? 'Picked up' : STATUS_LABEL[d.status],
-        date: d.scheduledDate?.toISOString().slice(0, 10) ?? null,
+        date: columnDay(d.scheduledDate),
         window: d.windowStart ? `${d.windowStart}–${d.windowEnd ?? ''}` : null,
         address: d.addressText,
         deliveryPerson: d.deliveryPerson
@@ -426,9 +497,9 @@ export class InvoicesService {
         amount: r.amount.toFixed(2),
         creditNote: r.creditNote ? `CN-${r.creditNote.number}` : null,
       })),
-      canCancel:
-        i.status !== 'CANCELLED' &&
-        i.lines.every((l) => l.components.every((c) => c.deliveredQty === 0)),
+      canCancel,
+      /** Shown before confirming "Cancel order": where the money paid would go (§21). */
+      cancelRefund: canCancel ? splitOut(refundOf(i.allocations)) : null,
     };
   }
 
@@ -446,7 +517,12 @@ export class InvoicesService {
       await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${id}::uuid FOR UPDATE`;
       const i = await tx.invoice.findUniqueOrThrow({
         where: { id },
-        include: { lines: { include: { components: true } }, creditNotes: true, customer: true },
+        include: {
+          lines: { include: { components: true } },
+          creditNotes: true,
+          customer: true,
+          allocations: { include: { payment: { select: { method: true, status: true } } } },
+        },
       });
       if (i.status === 'CANCELLED')
         throw refuse('ALREADY_CANCELLED', `Invoice #${i.number} is already cancelled.`);
@@ -469,16 +545,77 @@ export class InvoicesService {
           'PENDING_PAYMENT',
           'An e-Transfer for this invoice is still pending: confirm it or mark it not received first.',
         );
-      if (input.advance === 'REFUND' && i.amountPaid.greaterThan(0) && !input.refundMethod)
-        throw refuse('REFUND_METHOD', 'Choose how the advance is refunded.');
+      const paid = round2(i.amountPaid.toString());
+      if (input.paidShown && !money(input.paidShown).equals(paid))
+        throw refuse(
+          'PAYMENTS_CHANGED',
+          `The payments on this invoice changed: ${formatMoney(paid)} is paid now. Check the refund again.`,
+        );
+      // §21: back the way it was paid (cash to 5¢), the rest as store credit; a Finance sale: all of
+      // it as store credit.
+      const normal = refundOf(i.allocations);
+      const allToStoreCredit = input.advance === 'STORE_CREDIT';
+      if (allToStoreCredit && normal.refunds.length && !(await this.approvals.isOwner(approvedBy)))
+        throw new AppError(
+          'OWNER_ONLY_STORE_CREDIT',
+          'Only the Owner (PIN) may keep all the money as store credit. Otherwise it goes back the way it was paid.',
+          HttpStatus.FORBIDDEN,
+        );
+      const split = allToStoreCredit ? refundOf(i.allocations, true) : normal;
+      const settled = split.refunds.reduce((t, r) => t.plus(r.paid), split.storeCredit);
+      if (!settled.equals(paid))
+        throw new Error(
+          `Invoice ${i.number}: payments ${settled.toFixed(2)} ≠ paid ${paid.toFixed(2)}`,
+        );
+      const splitText = [
+        ...split.refunds.map(
+          (r) =>
+            `${methodLabel(r.method)} ${r.refund.toFixed(2)}${r.cashRounding.isZero() ? '' : ` (cash rounding ${r.cashRounding.toFixed(2)})`}`,
+        ),
+        ...(split.storeCredit.greaterThan(0)
+          ? [`Store credit ${split.storeCredit.toFixed(2)}`]
+          : []),
+      ].join(' · ');
+      // Finance sale (client 2026-12-11, calculations §19): only the Owner's PIN may cancel it, and
+      // everything paid (also by card or cash) becomes store credit, as for returns (§21).
+      const finance = await tx.payment.count({
+        where: { forInvoiceId: id, method: 'FINANCE', status: 'CONFIRMED' },
+      });
+      if (finance) {
+        if (!(await this.approvals.isOwner(approvedBy)))
+          throw new AppError(
+            'FINANCE_NO_RETURNS',
+            'Finance sale — only the Owner (PIN) can cancel it, and all the money paid becomes store credit.',
+            HttpStatus.FORBIDDEN,
+          );
+        await this.activity.log(
+          {
+            action: 'FINANCE_RETURN_ALLOWED',
+            userId: by.userId,
+            workstationId: by.workstationId,
+            entityType: 'Invoice',
+            entityId: i.id,
+            details: {
+              invoice: i.number,
+              kind: 'CANCEL',
+              approvedBy:
+                (await tx.user.findUnique({ where: { id: approvedBy } }))?.fullName ?? approvedBy,
+              refund: splitText,
+            },
+          },
+          tx,
+        );
+      }
 
       // calculations §7: every piece comes back and the delivery charge is refunded → the credit
       // note equals the invoice (last-return rule: GST = the invoice's GST).
+      const services = invoiceServices(i);
       const note = creditNote({
         invoice: {
           taxRatePct: i.taxRatePct.toString(),
           taxTotal: i.taxTotal.toFixed(2),
           deliveryCharge: i.deliveryCharge.toFixed(2),
+          ...(services ? { services } : {}),
         },
         components: components.map((c) => ({
           allocatedAmount: c.allocatedAmount.toFixed(2),
@@ -490,9 +627,31 @@ export class InvoicesService {
         taxAlreadyCredited: '0',
         deliveryAlreadyRefunded: false,
         refundDelivery: true,
+        refundServices: true,
       });
+      const rows = [
+        ...components.map((c, k) => ({
+          componentId: c.id,
+          description: c.pieceName,
+          quantity: c.quantity,
+          amount: note.componentAmounts[k]!.toFixed(2),
+          taxable: true,
+        })),
+        ...(services ? serviceCreditLines(i, services.amount.toFixed(2)) : []),
+        ...(note.deliveryRefund.greaterThan(0)
+          ? [
+              {
+                description: 'Delivery charge',
+                quantity: 1,
+                amount: note.deliveryRefund.toFixed(2),
+                taxable: true,
+              },
+            ]
+          : []),
+      ];
+      // GST is worked out once for the note; each row keeps its share (§7: they add up exactly).
+      const rowTax = creditNoteRowTax(rows, note.taxTotal);
       const num = await nextNumber(tx, 'CREDIT_NOTE');
-      const paid = round2(i.amountPaid.toString());
       const cn = await tx.creditNote.create({
         data: {
           number: num.number,
@@ -505,52 +664,35 @@ export class InvoicesService {
           createdById: by.userId,
           approvedById: approvedBy,
           lines: {
-            create: [
-              ...components.map((c, k) => ({
-                componentId: c.id,
-                description: c.pieceName,
-                quantity: c.quantity,
-                amount: note.componentAmounts[k]!.toFixed(2),
-                taxAmount: '0',
-              })),
-              ...(note.deliveryRefund.greaterThan(0)
-                ? [
-                    {
-                      description: 'Delivery charge',
-                      quantity: 1,
-                      amount: note.deliveryRefund.toFixed(2),
-                      taxAmount: '0',
-                    },
-                  ]
-                : []),
-            ],
+            create: rows.map(({ taxable: _, ...r }, n) => ({
+              ...r,
+              taxAmount: rowTax[n]!.toFixed(2),
+            })),
           },
         },
       });
-      // Money already paid leaves the invoice: refunded, or kept as the customer's store credit.
-      if (paid.greaterThan(0)) {
-        if (input.advance === 'REFUND') {
-          await tx.refund.create({
-            data: {
-              customerId: i.customerId,
-              creditNoteId: cn.id,
-              method: input.refundMethod!,
-              amount: paid.toFixed(2),
-              processedById: by.userId,
-            },
-          });
-        } else {
-          await tx.storeCreditTransaction.create({
-            data: {
-              customerId: i.customerId,
-              amount: paid.toFixed(2),
-              source: 'CREDIT_NOTE',
-              sourceId: cn.id,
-              note: `Advance from cancelled invoice #${i.number}`,
-            },
-          });
-        }
-      }
+      // Money already paid leaves the invoice: handed back, and / or kept as store credit (§21).
+      for (const r of split.refunds)
+        await tx.refund.create({
+          data: {
+            customerId: i.customerId,
+            creditNoteId: cn.id,
+            method: r.method,
+            amount: r.refund.toFixed(2),
+            cashRounding: r.cashRounding.toFixed(2),
+            processedById: by.userId,
+          },
+        });
+      if (split.storeCredit.greaterThan(0))
+        await tx.storeCreditTransaction.create({
+          data: {
+            customerId: i.customerId,
+            amount: split.storeCredit.toFixed(2),
+            source: 'CREDIT_NOTE',
+            sourceId: cn.id,
+            note: `Advance from cancelled invoice #${i.number}`,
+          },
+        });
       await tx.invoice.update({
         where: { id: i.id },
         data: { status: 'CANCELLED', amountPaid: '0', amountCredited: note.total.toFixed(2) },
@@ -573,19 +715,28 @@ export class InvoicesService {
             reason: input.reason,
             ...(input.note ? { note: input.note } : {}),
             approvedBy,
+            // What was paid and where it went (each refund also has its own line in the history).
             ...(paid.greaterThan(0)
               ? {
-                  advance:
-                    input.advance === 'REFUND'
-                      ? `${paid.toFixed(2)} refunded (${methodLabel(input.refundMethod!)})`
-                      : `${paid.toFixed(2)} kept as store credit`,
+                  advance: splitText,
+                  ...(split.storeCredit.greaterThan(0)
+                    ? { storeCredit: split.storeCredit.toFixed(2) }
+                    : {}),
+                  ...(allToStoreCredit && normal.refunds.length
+                    ? { ownerChose: 'All to store credit' }
+                    : {}),
                 }
               : {}),
           },
         },
         tx,
       );
-      return { creditNote: num.label, total: note.total.toFixed(2) };
+      return {
+        creditNote: num.label,
+        total: note.total.toFixed(2),
+        refunds: splitOut(split).refunds,
+        storeCredit: split.storeCredit.toFixed(2),
+      };
     });
   }
 }

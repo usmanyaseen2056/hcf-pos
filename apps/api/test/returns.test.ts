@@ -5,6 +5,7 @@
 import { roundToNickel } from '@hcf/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemoSales } from '../src/seed/demo-sales.js';
+import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
 import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
 
@@ -17,7 +18,6 @@ const ids = {
   daniel: '',
   osloWalnut: '',
   osloOak: '',
-  sofaFullSet: '',
   sofaGrey: '',
   owner: '',
   maria: '',
@@ -46,9 +46,8 @@ beforeAll(async () => {
   ids.osloOak = (await sku('OSL-CT-OAK')).id;
   const sofa = await t.prisma.product.findFirstOrThrow({
     where: { name: 'Modern Sofa Set' },
-    include: { setSizes: true, variants: true },
+    include: { variants: true },
   });
-  ids.sofaFullSet = sofa.setSizes.find((s) => s.name === 'Full set')!.id;
   ids.sofaGrey = sofa.variants.find((v) => v.name === 'Grey')!.id;
   ids.owner = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'owner' } })).id;
   ids.maria = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'maria' } })).id;
@@ -142,15 +141,15 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
     const { id, comps } = await finishedSale([
       {
         kind: 'SET',
-        setSizeId: ids.sofaFullSet,
         variantId: ids.sofaGrey,
-        removedPieceIds: [],
+        removedSetItemIds: [],
+        setItemQuantities: [],
         quantity: 1,
         discount: null,
         fulfilment: 'PICKUP',
       },
     ]);
-    const chair = comps.find((c) => c.pieceName === 'Chair')!;
+    const chair = comps.find((c) => c.pieceName === 'Modern Chair')!;
     const level = () =>
       t.prisma.stockLevel.findUniqueOrThrow({
         where: { skuId_locationId: { skuId: chair.skuId, locationId: ids.showroom } },
@@ -202,7 +201,7 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
     ]);
     expect(
       cn.lines.map((l) => [l.description, l.amount.toFixed(2), l.taxAmount.toFixed(2)]),
-    ).toEqual([['Modern Sofa Set — Chair', '757.89', '37.89']]);
+    ).toEqual([['Modern Sofa Set — Modern Chair', '757.89', '37.89']]);
     expect(cn.refunds.map((r) => [r.method, r.amount.toFixed(2)])).toEqual([['CARD', '795.78']]);
     expect((await level()).onHand).toBe(before + 1);
     // The same chair cannot come back twice.
@@ -234,6 +233,12 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
     expect(first.status).toBe(201);
     expect(first.body).toMatchObject({ total: '329.81', refunded: '329.81' });
     expect((await ayesha.get(`/api/customers/${ids.sarah}`)).body.storeCredit).toBe('329.81');
+    // The printed credit note is the customer's proof (owner 2026-12-14).
+    const note = await t.prisma.creditNote.findFirstOrThrow({
+      where: { invoiceId: sample183 },
+    });
+    const printed = await t.app.get(DocumentsService).html('credit-note', note.id);
+    expect(printed.html).toContain('Store credit $329.81 — balance now $329.81');
 
     const second = await post(ayesha, '/api/returns', {
       invoiceId: sample183,
@@ -392,5 +397,66 @@ describe('Phase 07 — returns, exchanges, credit notes, store credit', () => {
       paidOut: '366.40',
       cashRounding: '-0.02',
     });
+  });
+
+  it('the same piece listed twice in one return is refused, and nothing is saved', async () => {
+    const sale = await finishedSale([pickup(ids.osloWalnut)]);
+    const item = {
+      componentId: sale.comps[0]!.id,
+      quantity: 1,
+      locationId: ids.showroom,
+    };
+    const twice = await post(ayesha, '/api/returns', {
+      invoiceId: sale.id,
+      items: [item, { ...item, condition: 'DAMAGED' }],
+      reason: 'Changed mind',
+      refundMethod: 'CARD',
+      approvalToken: await approval(sale.id),
+    });
+    expect(twice.status).toBe(409);
+    expect(twice.body.code).toBe('DUPLICATE_LINE');
+    expect(await t.prisma.creditNote.count({ where: { invoiceId: sale.id } })).toBe(0);
+  });
+
+  it('cash rounding (§4): the exact balance in cash, and a cash refund when an order is cancelled', async () => {
+    const make = async (off: string) => {
+      const s = await post(ayesha, '/api/sales', {
+        customerId: ids.sarah,
+        lines: [pickup(ids.osloWalnut, { type: 'AMOUNT', value: off })],
+        billDiscount: null,
+        deliveryCharge: '0',
+      });
+      expect(s.status, JSON.stringify(s.body)).toBe(201);
+      return s.body as { id: string; total: string };
+    };
+    // 348.99 + 17.45 = 366.44 → cash due 366.45 (+0.01).
+    const up = await make('0.01');
+    expect(up.total).toBe('366.44');
+    const short = await post(ayesha, `/api/invoices/${up.id}/payments`, {
+      method: 'CASH',
+      amount: '366.44',
+      tendered: '366.44',
+    });
+    expect(short.body.code).toBe('NOT_ENOUGH_CASH');
+    const paid = await post(ayesha, `/api/invoices/${up.id}/payments`, {
+      method: 'CASH',
+      amount: '366.44',
+      tendered: '370',
+    });
+    expect(paid.status, JSON.stringify(paid.body)).toBe(201);
+    const p = await t.prisma.payment.findFirstOrThrow({ where: { forInvoiceId: up.id } });
+    expect([p.cashRounding.toFixed(2), p.changeGiven!.toFixed(2)]).toEqual(['0.01', '3.55']);
+
+    const cancel = await post(owner, `/api/invoices/${up.id}/cancel`, {
+      reason: 'Customer changed mind',
+      advance: 'REFUND',
+      approverId: ids.maria,
+      pin: '2468',
+    });
+    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+    const r = await t.prisma.refund.findFirstOrThrow({
+      where: { creditNote: { invoiceId: up.id } },
+    });
+    expect([r.amount.toFixed(2), r.cashRounding.toFixed(2)]).toEqual(['366.45', '0.01']);
   });
 });

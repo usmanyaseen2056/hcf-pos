@@ -15,13 +15,16 @@ import {
   round2,
   taxRateOn,
   weightedAverageCost,
+  DEFAULT_TIME_ZONE,
+  columnDay,
+  dayColumn,
+  shopDate,
 } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import type { PurchaseOrderStatus } from '../generated/prisma/enums.js';
@@ -95,9 +98,6 @@ export const STATUS_LABEL: Record<PurchaseOrderStatus, string> = {
   CANCELLED: 'Cancelled',
 };
 
-const dateOnly = (d: string | null | undefined) => (d ? new Date(`${d}T00:00:00Z`) : null);
-const dayText = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
-
 /** "Milano Sofa 3-Seater", "Modern Sofa Set — Chair". */
 export function itemName(sku: {
   product: { name: string; sellAs: string };
@@ -127,10 +127,10 @@ export class OrdersService {
     return taxRateOn(
       rates.map((r) => ({
         ratePct: r.ratePct.toString(),
-        effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
-        effectiveTo: r.effectiveTo?.toISOString().slice(0, 10) ?? null,
+        effectiveFrom: columnDay(r.effectiveFrom),
+        effectiveTo: columnDay(r.effectiveTo),
       })),
-      shopDate(this.clock.now(), settings?.timeZone || DEFAULT_TIME_ZONE),
+      shopDate(this.clock.now(), settings?.timeZone),
     ).toString();
   }
 
@@ -158,8 +158,8 @@ export class OrdersService {
         label: `PO-${o.number}`,
         supplier: o.supplier.name,
         supplierId: o.supplierId,
-        date: dayText(o.orderedAt),
-        expectedAt: dayText(o.expectedAt),
+        date: columnDay(o.orderedAt),
+        expectedAt: columnDay(o.expectedAt),
         status: o.status,
         statusLabel: STATUS_LABEL[o.status],
         subtotal: t.subtotal.toFixed(2),
@@ -215,8 +215,8 @@ export class OrdersService {
       },
       status: o.status,
       statusLabel: STATUS_LABEL[o.status],
-      orderedAt: dayText(o.orderedAt),
-      expectedAt: dayText(o.expectedAt),
+      orderedAt: columnDay(o.orderedAt),
+      expectedAt: columnDay(o.expectedAt),
       notes: o.notes,
       createdBy: o.createdBy.fullName,
       /** The lines may still be changed (nothing has arrived yet). */
@@ -383,8 +383,8 @@ export class OrdersService {
         data: {
           number: n.number,
           supplierId: input.supplierId,
-          orderedAt: dateOnly(input.orderedAt),
-          expectedAt: dateOnly(input.expectedAt),
+          orderedAt: dayColumn(input.orderedAt),
+          expectedAt: dayColumn(input.expectedAt),
           notes: input.notes,
           createdById: by.userId,
           lines: {
@@ -421,8 +421,8 @@ export class OrdersService {
       await tx.purchaseOrder.update({
         where: { id },
         data: {
-          orderedAt: dateOnly(input.orderedAt),
-          expectedAt: dateOnly(input.expectedAt),
+          orderedAt: dayColumn(input.orderedAt),
+          expectedAt: dayColumn(input.expectedAt),
           notes: input.notes,
           lines: {
             create: input.lines.map((l) => ({
@@ -471,7 +471,7 @@ export class OrdersService {
         where: { id },
         data: {
           status,
-          ...(action === 'send' && !po.orderedAt ? { orderedAt: dateOnly(today) } : {}),
+          ...(action === 'send' && !po.orderedAt ? { orderedAt: dayColumn(today) } : {}),
         },
       });
       const actionCode = { send: 'PO_SENT', cancel: 'PO_CANCELLED', close: 'PO_CLOSED' }[action];
@@ -594,7 +594,7 @@ export class OrdersService {
       const today = shopDate(this.clock.now(), await this.timeZone(tx));
       await tx.purchaseOrder.update({
         where: { id: po.id },
-        data: { status, ...(po.orderedAt ? {} : { orderedAt: dateOnly(today) }) },
+        data: { status, ...(po.orderedAt ? {} : { orderedAt: dayColumn(today) }) },
       });
       await this.log(tx, by, 'GOODS_RECEIVED', receipt.id, {
         receipt: gr.label,

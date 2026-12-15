@@ -34,6 +34,9 @@ export interface PublicSettings {
   businessName: string;
   timeZone: string;
   hasLogo: boolean;
+  /** Show the 80 mm receipt option (Settings; off by default). */
+  thermalReceiptEnabled?: boolean;
+  paymentDueDays?: number;
 }
 
 /** Who is signed in. `null` = nobody (sign-in screen). */

@@ -1,9 +1,9 @@
+import { shopDateTime } from '@hcf/core';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../api/client';
 import { usePublicSettings } from '../api/session';
 import { ListTable } from '../components/ListTable';
-import { formatLogTime } from '../time';
 
 /** Entries per page, as the API sends them. */
 const PAGE_SIZE = 50;
@@ -38,6 +38,9 @@ const ACTION_LABEL: Record<string, string> = {
   SETTINGS_CHANGED: 'Settings',
   TAX_RATE_ADDED: 'Tax rate',
   DELIVERY_PERSON_ADDED: 'Delivery person added',
+  SUPPLIER_FILE_ADDED: 'Supplier file added',
+  SUPPLIER_FILE_DEACTIVATED: 'Supplier file deactivated',
+  SUPPLIER_FILE_REACTIVATED: 'Supplier file shown again',
   DELIVERY_PERSON_UPDATED: 'Delivery person changed',
   PRODUCT_CREATED: 'Product added',
   PRODUCT_UPDATED: 'Product changed',
@@ -56,10 +59,16 @@ const ACTION_LABEL: Record<string, string> = {
   PAYMENT_VOIDED: 'e-Transfer not received',
   ORDER_CANCELLED: 'Order cancelled',
   ESTIMATE_CREATED: 'Estimate',
+  ESTIMATE_STATUS: 'Estimate status',
+  ESTIMATE_CONVERTED: 'Estimate → invoice',
+  FINANCE_COMPANY_ADDED: 'Finance company added',
+  FINANCE_COMPANY_CHANGED: 'Finance company changed',
+  FINANCE_RECEIVED: 'Finance money received',
+  FINANCE_RETURN_ALLOWED: 'Finance sale — Owner allowed store credit',
   QUOTATION_CREATED: 'Quotation',
   QUOTATION_STATUS: 'Quotation status',
   QUOTATION_CONVERTED: 'Quotation → invoice',
-  QUOTATIONS_EXPIRED: 'Quotations expired',
+  QUOTATIONS_EXPIRED: 'Estimates expired',
   DELIVERY_SCHEDULED: 'Delivery scheduled',
   PICKUP_SCHEDULED: 'Pickup scheduled',
   DELIVERY_UPDATED: 'Delivery changed',
@@ -74,15 +83,17 @@ const ACTION_LABEL: Record<string, string> = {
 };
 
 /** A value from the log as plain text; empty values show as a dash. */
-function shown(v: unknown): string {
+function shown(v: unknown, timeZone?: string): string {
   if (v === null || v === undefined || v === '') return '—';
-  if (typeof v === 'string') return v;
+  // Moments are kept in UTC ("2026-12-14T06:30:00.000Z"): show the shop's time.
+  if (typeof v === 'string')
+    return /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(v) ? shopDateTime(new Date(v), timeZone) : v;
   if (typeof v === 'number' || typeof v === 'boolean') return String(v);
   return JSON.stringify(v);
 }
 
 /** Short readable details: "attempt 1 of 5", "gstNumber: [GST number] → 123…". */
-export function describeDetails(details: unknown): string {
+export function describeDetails(details: unknown, timeZone?: string): string {
   if (!details || typeof details !== 'object') return '';
   const d = details as Record<string, unknown>;
   const parts: string[] = [];
@@ -90,7 +101,7 @@ export function describeDetails(details: unknown): string {
   if (d.changes && typeof d.changes === 'object') {
     for (const [field, change] of Object.entries(d.changes as Record<string, unknown>)) {
       const [from, to]: unknown[] = Array.isArray(change) ? (change as unknown[]) : [null, change];
-      parts.push(`${field}: ${shown(from)} → ${shown(to)}`);
+      parts.push(`${field}: ${shown(from, timeZone)} → ${shown(to, timeZone)}`);
     }
   }
   if (typeof d.reason === 'string') parts.push(d.reason);
@@ -101,10 +112,13 @@ export function describeDetails(details: unknown): string {
   }
   if (d.automatic === true) parts.push('automatically after 15 minutes');
   if (typeof d.action === 'string') parts.push(d.action);
+  // A cancelled order: where the money paid went.
+  if (typeof d.advance === 'string') parts.push(`Money paid: ${d.advance}`);
+  if (typeof d.ownerChose === 'string') parts.push(`Owner chose: ${d.ownerChose}`);
   if (parts.length === 0) {
     const plain = Object.entries(d)
       .filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))
-      .map(([k, v]) => `${k}: ${String(v)}`);
+      .map(([k, v]) => `${k}: ${shown(v, timeZone)}`);
     parts.push(...plain);
   }
   return parts.join(' · ');
@@ -203,11 +217,11 @@ export function ActivityTab() {
       >
         {log.data?.entries.map((e) => (
           <tr key={e.id}>
-            <td className="nowrap">{formatLogTime(new Date(e.at), timeZone)}</td>
+            <td className="nowrap">{shopDateTime(new Date(e.at), timeZone)}</td>
             <td>{e.user ?? 'unknown'}</td>
             <td>{e.workstation ?? '—'}</td>
             <td>{ACTION_LABEL[e.action] ?? e.action}</td>
-            <td>{describeDetails(e.details)}</td>
+            <td>{describeDetails(e.details, timeZone)}</td>
           </tr>
         ))}
       </ListTable>

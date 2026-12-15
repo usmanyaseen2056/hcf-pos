@@ -19,10 +19,12 @@ import {
   round2,
   sharePct,
   sum,
+  DEFAULT_TIME_ZONE,
+  shopDate,
+  monthOf,
 } from '@hcf/core';
 import type { AuthContext } from '../auth/auth-context.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import type { PaymentMethod } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { invoiceOwing } from '../sales/customers.service.js';
@@ -31,7 +33,6 @@ import {
   dayLabel,
   eachDay,
   monthLabel,
-  monthOf,
   parseMonth,
   periodLabel,
   previousMonth,
@@ -65,6 +66,7 @@ export const METHOD_LABELS: Record<PaymentMethod, string> = {
   ETRANSFER: 'Interac e-Transfer',
   CASH: 'Cash',
   STORE_CREDIT: 'Store credit',
+  FINANCE: 'Finance (to collect from the company)',
 };
 
 export interface Viewer {
@@ -303,6 +305,12 @@ export class ReportsService {
     for (const i of data.invoices) {
       for (const l of i.lines)
         for (const c of l.components) add(c.category, money(c.allocatedAmount));
+      // Services (§20): what is left after a price taken off was shared over the products, so the
+      // rows still add up to the month's sales.
+      if (i.lines.some((l) => l.lineType === 'SERVICE')) {
+        const pieces = sum(i.lines.flatMap((l) => l.components.map((c) => c.allocatedAmount)));
+        add('Services', money(i.subtotal).minus(i.deliveryCharge).minus(pieces));
+      }
       if (money(i.deliveryCharge).greaterThan(0)) add('Delivery charges', money(i.deliveryCharge));
     }
     for (const n of data.creditNotes)
@@ -311,7 +319,7 @@ export class ReportsService {
     const products = new Map<string, { units: number; sales: Decimal }>();
     for (const i of data.invoices)
       for (const l of i.lines) {
-        if (l.lineType === 'DELIVERY_CHARGE') continue;
+        if (l.lineType === 'DELIVERY_CHARGE' || l.lineType === 'SERVICE') continue;
         const p = products.get(l.product) ?? { units: 0, sales: money('0') };
         p.units += l.quantity;
         p.sales = p.sales.plus(l.lineTotal);

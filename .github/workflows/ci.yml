@@ -44,6 +44,21 @@ jobs:
       - name: Production build
         run: pnpm build
 
+      # The installer, upgrade, restore and health scripts run on the shop's main PC with the
+      # Windows PowerShell 5.1 that comes with Windows 11: they must at least parse there.
+      - name: Windows scripts parse in Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $failed = $false
+          foreach ($f in (Get-ChildItem scripts\windows\*.ps1) + (Get-ChildItem scripts\ci\*.ps1)) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $failed = $true; $errors | ForEach-Object { Write-Host "$($f.Name): $($_.Message) (line $($_.Extent.StartLineNumber))" } }
+          }
+          if ($failed) { exit 1 }
+          Write-Host 'All Windows scripts parse.'
+
   # API and database tests on BOTH systems. PostgreSQL 16 is installed natively on the runner
   # (no Docker), the way it runs on the shop's main PC. The tests create their own throw-away
   # database (<name>_test) for every run.
@@ -101,3 +116,56 @@ jobs:
         run: pnpm test
         env:
           DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
+
+      # SRS §24 item 16: search < 1 s, invoice save < 2 s with 10,000 SKUs and 50,000 customers.
+      - name: Speed test (10,000 SKUs, 50,000 customers)
+        run: pnpm --filter @hcf/api exec vitest run test/performance.test.ts
+        env:
+          DATABASE_URL: ${{ steps.postgres.outputs.connection-uri }}
+          HCF_PERFORMANCE: '1'
+
+  # The real install on a clean Windows PC (CLAUDE.md: production is the client's Windows 11 PCs):
+  # install.ps1 with the official PostgreSQL 16 installer, health.ps1, sign-in over HTTP, a backup,
+  # upgrade.ps1 (backup first) and restore.ps1 into a fresh database. Windows PowerShell 5.1.
+  windows-install:
+    name: Windows install smoke test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PG_INSTALLER_URL: https://get.enterprisedb.com/postgresql/postgresql-16.11-1-windows-x64.exe
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter @hcf/api prisma:generate
+
+      - name: Build the Windows package (what goes on the USB stick)
+        run: pnpm deploy:windows
+
+      - name: Cache the PostgreSQL 16 installer
+        id: pgcache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\pg16.exe
+          key: pg16-installer-16.11-1
+
+      - name: Download the PostgreSQL 16 installer
+        if: steps.pgcache.outputs.cache-hit != 'true'
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri $env:PG_INSTALLER_URL -OutFile "$env:RUNNER_TEMP\pg16.exe"
+
+      - name: Install, check, back up, upgrade and restore
+        shell: powershell
+        run: >
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci\windows-install-smoke.ps1
+          -Package "$env:GITHUB_WORKSPACE\dist\windows\HCF-POS" -PgInstaller "$env:RUNNER_TEMP\pg16.exe"

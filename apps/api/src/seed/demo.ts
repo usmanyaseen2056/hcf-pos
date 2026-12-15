@@ -6,6 +6,7 @@
  * always together with its StockMovement (CLAUDE.md rule 8), so running it again never doubles stock.
  */
 import { readFile } from 'node:fs/promises';
+import { setFromPieces } from '@hcf/core';
 import { hash } from '@node-rs/argon2';
 import { saveAsset } from '../assets/asset-store.js';
 import { DEFAULT_DATA_DIR } from '../config.js';
@@ -17,11 +18,14 @@ import {
   DEMO_CUSTOMERS,
   DEMO_LOGO,
   DEMO_DELIVERY_PEOPLE,
+  DEMO_FINANCE_COMPANIES,
   DEMO_PRODUCTS,
+  DEMO_SETS,
   DEMO_SUPPLIERS,
   DEMO_USERS,
   DEMO_WORKSTATIONS,
   type DemoProduct,
+  type DemoSet,
 } from './demo-data.js';
 
 export class DemoSeedRefusedError extends Error {
@@ -123,6 +127,10 @@ export async function seedDemo(
         const existing = await tx.deliveryPerson.findFirst({ where: { name: person.name } });
         if (!existing) await tx.deliveryPerson.create({ data: person });
       }
+      for (const company of DEMO_FINANCE_COMPANIES) {
+        const existing = await tx.financeCompany.findFirst({ where: { name: company.name } });
+        if (!existing) await tx.financeCompany.create({ data: company });
+      }
       for (const supplier of DEMO_SUPPLIERS) {
         await tx.supplier.upsert({ where: { name: supplier.name }, update: {}, create: supplier });
       }
@@ -133,6 +141,7 @@ export async function seedDemo(
         create: { name: 'Accessories' },
       });
       for (const product of DEMO_PRODUCTS) await seedProduct(tx, product, ownerId);
+      for (const set of DEMO_SETS) await seedSet(tx, set);
 
       for (const c of DEMO_CUSTOMERS) {
         const existing = await tx.customer.findFirst({
@@ -173,7 +182,6 @@ async function seedProduct(tx: Tx, p: DemoProduct, ownerId: string): Promise<voi
         description: p.description ?? null,
         sellAs: p.sellAs,
         attributes: p.attributes ?? {},
-        allowPieceRemoval: p.allowPieceRemoval ?? false,
       },
     }));
 
@@ -190,22 +198,6 @@ async function seedProduct(tx: Tx, p: DemoProduct, ownerId: string): Promise<voi
       },
     });
     pieceIds.set(piece.name, row.id);
-  }
-
-  for (const [sortOrder, size] of (p.setSizes ?? []).entries()) {
-    const row = await tx.setSize.upsert({
-      where: { productId_name: { productId: product.id, name: size.name } },
-      update: {},
-      create: { productId: product.id, name: size.name, price: size.price, sortOrder },
-    });
-    for (const component of size.components) {
-      const pieceId = pieceIds.get(component.piece) as string;
-      await tx.setSizeComponent.upsert({
-        where: { setSizeId_pieceId: { setSizeId: row.id, pieceId } },
-        update: {},
-        create: { setSizeId: row.id, pieceId, quantity: component.quantity },
-      });
-    }
   }
 
   const locations = new Map((await tx.location.findMany()).map((l) => [l.name, l.id] as const));
@@ -279,5 +271,67 @@ async function seedProduct(tx: Tx, p: DemoProduct, ownerId: string): Promise<voi
         });
       }
     }
+  }
+}
+
+/** A set built from the demo items: piece prices and the set price by calculations.md §18. */
+async function seedSet(tx: Tx, p: DemoSet): Promise<void> {
+  const category = await tx.category.findUniqueOrThrow({ where: { name: p.category } });
+  if (await tx.product.findFirst({ where: { name: p.name, categoryId: category.id } })) return;
+  const taxCategory = await tx.taxCategory.findUniqueOrThrow({ where: { name: 'Taxable (GST)' } });
+  const set = await tx.product.create({
+    data: {
+      name: p.name,
+      categoryId: category.id,
+      taxCategoryId: taxCategory.id,
+      description: p.description ?? null,
+      sellAs: 'SET',
+      attributes: p.attributes ?? {},
+      allowPieceRemoval: p.allowPieceRemoval,
+      pieceRemovalRule: p.pieceRemovalRule,
+      setDiscountType: p.setDiscount?.type ?? null,
+      setDiscountValue: p.setDiscount?.value ?? null,
+    },
+  });
+  const items = [];
+  for (const [sortOrder, i] of p.items.entries()) {
+    const item = await tx.product.findFirstOrThrow({
+      where: { name: i.product, sellAs: 'SINGLE' },
+    });
+    const row = await tx.setItem.create({
+      data: {
+        setId: set.id,
+        itemId: item.id,
+        quantity: i.quantity,
+        discountType: i.discount?.type ?? null,
+        discountValue: i.discount?.value ?? null,
+        sortOrder,
+      },
+    });
+    items.push({ ...i, id: row.id });
+  }
+  for (const v of p.versions) {
+    const skus = await Promise.all(
+      items.map((i) => tx.sku.findUniqueOrThrow({ where: { code: v.skus[i.product]! } })),
+    );
+    const figures = setFromPieces({
+      pieces: items.map((i, k) => ({
+        price: skus[k]!.price.toFixed(2),
+        quantity: i.quantity,
+        discount: i.discount ?? null,
+      })),
+      setDiscount: p.setDiscount,
+    });
+    const variant = await tx.variant.create({
+      data: { productId: set.id, name: v.name, setPrice: figures.setPrice.toFixed(2) },
+    });
+    await tx.setItemSku.createMany({
+      data: items.map((i, k) => ({
+        setItemId: i.id,
+        variantId: variant.id,
+        skuId: skus[k]!.id,
+        priceInSet: figures.pieces[k]!.priceInSet.toFixed(2),
+      })),
+    });
   }
 }

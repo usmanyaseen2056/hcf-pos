@@ -92,6 +92,13 @@ export class InventoryController {
     private readonly restock: RestockService,
   ) {}
 
+  /** The cards above the list: products, low stock, damaged; stock value with SEE_COST_PROFIT. */
+  @SignedIn()
+  @Get('summary')
+  summary(@Auth() auth: AuthContext) {
+    return this.inventory.summary(auth);
+  }
+
   /** Everyone signed in may look at stock; purchase cost only with SEE_COST_PROFIT. */
   @SignedIn()
   @Get()

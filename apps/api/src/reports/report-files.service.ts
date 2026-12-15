@@ -3,8 +3,7 @@
  * files uploaded to the Owner's Google Drive (Phase 10).
  */
 import { Injectable } from '@nestjs/common';
-import { formatMoney } from '@hcf/core';
-import { localParts } from '../common/shop-time.js';
+import { formatMoney, shopDateTime, changeText } from '@hcf/core';
 import { Clock } from '../common/clock.js';
 import { PdfService } from '../sales/documents/pdf.service.js';
 import { DocumentsService } from '../sales/documents/documents.service.js';
@@ -23,12 +22,13 @@ export interface ReportRequest {
   title?: string;
 }
 
-const METHODS: PaymentMethod[] = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT'];
+const METHODS: PaymentMethod[] = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT', 'FINANCE'];
+/** Card, e-Transfer and cash always; store credit and Finance only when used (they must add up). */
+const shown = (k: PaymentMethod, amount: string | undefined) =>
+  !['STORE_CREDIT', 'FINANCE'].includes(k) || (amount ?? '0.00') !== '0.00';
 const pctText = (v: string | null, word: string) => (v === null ? '' : `${v}% ${word}`);
 /** Shown as taken away: 1,234.00 → −$1,234.00 (0.00 stays 0.00). */
 const neg = (v: string): Cell => m(v === '0.00' ? v : v.startsWith('-') ? v.slice(1) : `-${v}`);
-const change = (v: string | null, than: string) =>
-  v === null ? '' : `${Number(v) >= 0 ? '▲' : '▼'} ${Math.abs(Number(v))}% vs ${than}`;
 
 @Injectable()
 export class ReportFilesService {
@@ -42,9 +42,7 @@ export class ReportFilesService {
   /** "Made 2026-12-03 14:05 by Owner" in the shop's time. */
   async made(by: string): Promise<string> {
     const tz = await this.reports.timeZone();
-    const p = localParts(this.clock.now(), tz);
-    const two = (x: number) => String(x).padStart(2, '0');
-    return `Made ${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)} ${by}`;
+    return `Made ${shopDateTime(this.clock.now(), tz)} ${by}`;
   }
 
   async doc(req: ReportRequest, viewer: Viewer, by: string): Promise<ReportDoc> {
@@ -82,7 +80,7 @@ export class ReportFilesService {
   private async salesDoc(req: ReportRequest, viewer: Viewer, made: string): Promise<ReportDoc> {
     const r = await this.reports.sales(req.period!, viewer);
     const t = r.totals;
-    const methods = METHODS.filter((k) => k !== 'STORE_CREDIT' || t.payments[k] !== '0.00');
+    const methods = METHODS.filter((k) => shown(k, t.payments[k]));
     return {
       title: req.title ?? (r.ownOnly ? 'My sales' : 'Sales report'),
       period: r.period.label,
@@ -92,7 +90,10 @@ export class ReportFilesService {
         {
           label: 'Sales (before GST)',
           value: m(t.sales),
-          note: change(r.previous.changePct, 'the period before'),
+          note: changeText(
+            { pct: r.previous.changePct, current: t.sales, previous: r.previous.sales },
+            'the period before',
+          ),
         },
         { label: 'GST (after returns)', value: m(t.gst) },
         { label: 'Invoices', value: t.invoices, note: `Average ${formatMoney(t.averageInvoice)}` },
@@ -182,7 +183,10 @@ export class ReportFilesService {
         {
           label: 'Sales (before GST)',
           value: m(t.sales),
-          note: change(r.previous.changePct, r.previous.label),
+          note: changeText(
+            { pct: r.previous.changePct, current: t.sales, previous: r.previous.sales },
+            r.previous.label,
+          ),
         },
         ...(p
           ? [
@@ -250,7 +254,7 @@ export class ReportFilesService {
         {
           title: 'Payments received',
           columns: [{ label: 'Payment method' }, { label: 'Received', num: true }],
-          rows: METHODS.filter((k) => k !== 'STORE_CREDIT' || t.payments[k] !== '0.00').map((k) => [
+          rows: METHODS.filter((k) => shown(k, t.payments[k])).map((k) => [
             METHOD_LABELS[k],
             m(t.payments[k]),
           ]),

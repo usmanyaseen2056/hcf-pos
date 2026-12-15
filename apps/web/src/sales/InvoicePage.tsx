@@ -1,4 +1,4 @@
-import { formatMoney, money } from '@hcf/core';
+import { formatMoney, money, shopDate, shopDateTime } from '@hcf/core';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
@@ -7,7 +7,6 @@ import { usePublicSettings, type Me } from '../api/session';
 import { Dialog } from '../components/Dialog';
 import { LoadState } from '../settings/common';
 import { describeDetails } from '../settings/ActivityTab';
-import { formatLogTime } from '../time';
 import {
   SALE_LISTS,
   openPdf,
@@ -15,9 +14,12 @@ import {
   useDeliveryPeople,
   useEmails,
   useInvoice,
+  type CancelSplit,
   type InvoiceDetail,
 } from './api';
 import { amountText } from '../numbers';
+import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
+import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
 
 const ACTION: Record<string, string> = {
   SALE_CREATED: 'Order confirmed & invoice issued',
@@ -59,13 +61,19 @@ export function historyWho(h: HistoryLine): string {
 }
 
 /** The details, without the approver's id or the refund already shown on its own line. */
-export function historyDetails(h: HistoryLine): string {
+export function historyDetails(h: HistoryLine, timeZone?: string): string {
   if (!h.details || typeof h.details !== 'object') return '';
   const d = { ...(h.details as Record<string, unknown>) };
   delete d.approvedBy;
-  if (h.action === 'ORDER_CANCELLED') delete d.advance;
+  if (h.action === 'ORDER_CANCELLED') {
+    delete d.advance;
+    const text = describeDetails(d, timeZone);
+    return typeof d.storeCredit === 'string'
+      ? `${text} · ${formatMoney(d.storeCredit)} to store credit`
+      : text;
+  }
   if (h.action === 'REFUND_GIVEN') return typeof d.refund === 'string' ? d.refund : '';
-  return describeDetails(d);
+  return describeDetails(d, timeZone);
 }
 
 /** Order / invoice detail (docs/screens/OrderDetail.dc.html). */
@@ -74,7 +82,8 @@ export function InvoicePage({ me }: { me: Me }) {
   const invoice = useInvoice(id);
   const [params] = useSearchParams();
   const [dialog, setDialog] = useState<'schedule' | 'cancel' | 'email' | null>(null);
-  const timeZone = usePublicSettings().data?.timeZone;
+  const publicSettings = usePublicSettings().data;
+  const timeZone = publicSettings?.timeZone;
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const i = invoice.data;
@@ -115,9 +124,22 @@ export function InvoicePage({ me }: { me: Me }) {
             Invoice #{i.number}
           </h2>
           <p className="muted" style={{ margin: 0 }}>
-            {i.customer.name} · {formatLogTime(new Date(i.issuedAt), timeZone)} · served by{' '}
+            {i.customer.name} · {shopDateTime(new Date(i.issuedAt), timeZone)} · served by{' '}
             {i.servedBy}
-            {i.quotation ? ` · from ${i.quotation.label}` : ''}
+            {i.quotation ? (
+              <span data-testid="invoice-from-estimate">
+                {' · from '}
+                <Link to={`/sales/quotations/${i.quotation.id}`}>{i.quotation.label}</Link>
+              </span>
+            ) : null}
+            {i.paymentDueDate ? (
+              <span data-testid="invoice-payment-due">
+                {' · payment due '}
+                {shopDate(new Date(i.issuedAt), timeZone) === i.paymentDueDate
+                  ? 'on receipt'
+                  : i.paymentDueDate}
+              </span>
+            ) : null}
           </p>
         </div>
         <span
@@ -169,13 +191,16 @@ export function InvoicePage({ me }: { me: Me }) {
                       <td>
                         <span className="strong">{l.description}</span>
                         <span className="muted small block">
-                          {l.kind === 'SET'
-                            ? l.components
-                                .map(
-                                  (c) => `${c.quantity / l.quantity} × ${c.pieceName} (${c.code})`,
-                                )
-                                .join(' · ')
-                            : `${l.components[0]?.colour ?? ''} · ${l.components[0]?.code ?? ''}`}
+                          {l.kind === 'SERVICE'
+                            ? ['Service', l.note].filter(Boolean).join(' · ')
+                            : l.kind === 'SET'
+                              ? l.components
+                                  .map(
+                                    (c) =>
+                                      `${c.quantity / l.quantity} × ${c.pieceName} (${c.code})`,
+                                  )
+                                  .join(' · ')
+                              : `${l.components[0]?.colour ?? ''} · ${l.components[0]?.code ?? ''}`}
                           {l.discountLabel ? ` · ${l.discountLabel}` : ''}
                           {l.fulfilment
                             ? ` · ${l.fulfilment === 'DELIVERY' ? 'Delivery' : 'Pickup'}`
@@ -185,13 +210,15 @@ export function InvoicePage({ me }: { me: Me }) {
                       </td>
                       <td className="num">{l.quantity}</td>
                       <td>
-                        {done
-                          ? 'Yes'
-                          : some
-                            ? 'Partly'
-                            : i.status === 'CANCELLED'
-                              ? '—'
-                              : 'Not yet'}
+                        {l.kind === 'SERVICE'
+                          ? '—'
+                          : done
+                            ? 'Yes'
+                            : some
+                              ? 'Partly'
+                              : i.status === 'CANCELLED'
+                                ? '—'
+                                : 'Not yet'}
                       </td>
                       <td className="num">{formatMoney(l.lineTotal)}</td>
                     </tr>
@@ -287,9 +314,9 @@ export function InvoicePage({ me }: { me: Me }) {
                 <li key={k} data-testid="history-line">
                   <span className="strong">{historyTitle(h)}</span>
                   <span className="muted small block">
-                    {formatLogTime(new Date(h.at), timeZone)}
+                    {shopDateTime(new Date(h.at), timeZone)}
                     {historyWho(h)}
-                    {historyDetails(h) ? ` · ${historyDetails(h)}` : ''}
+                    {historyDetails(h, timeZone) ? ` · ${historyDetails(h, timeZone)}` : ''}
                   </span>
                 </li>
               ))}
@@ -351,8 +378,8 @@ export function InvoicePage({ me }: { me: Me }) {
             </div>
             {i.payments.map((p) => (
               <div key={p.id} className="small">
-                {p.receipt} · {formatLogTime(new Date(p.at), timeZone)} · {p.method}{' '}
-                {formatMoney(p.amount)}
+                {p.receipt} · {shopDateTime(new Date(p.at), timeZone)} · {p.method}
+                {p.financeCompany ? ` (${p.financeCompany})` : ''} {formatMoney(p.amount)}
                 {p.reference ? ` · Ref ${p.reference}` : ''}
                 {p.status === 'PENDING_VERIFICATION' && (
                   <>
@@ -397,12 +424,14 @@ export function InvoicePage({ me }: { me: Me }) {
                   className="btn"
                   onClick={() => openPdf('receipt', lastReceipt.id)}
                 >
-                  Last receipt
+                  Payment receipt
                 </button>
               )}
-              <button type="button" className="btn" onClick={() => openPdf('thermal', i.id)}>
-                80 mm receipt
-              </button>
+              {publicSettings?.thermalReceiptEnabled && (
+                <button type="button" className="btn" onClick={() => openPdf('thermal', i.id)}>
+                  80 mm receipt
+                </button>
+              )}
               <button type="button" className="btn" onClick={() => setDialog('email')}>
                 Email invoice
               </button>
@@ -513,12 +542,15 @@ export function EmailDialog({
   defaultTo,
   title,
   onClose,
+  post,
 }: {
   kind: 'invoice' | 'receipt' | 'estimate' | 'quotation';
   documentId: string;
   defaultTo: string;
   title: string;
   onClose: () => void;
+  /** Send another way (an estimate's "Send estimate" also marks it Sent). */
+  post?: (to: string) => Promise<unknown>;
 }) {
   const [to, setTo] = useState(defaultTo);
   const [error, setError] = useState<string | null>(null);
@@ -526,7 +558,8 @@ export function EmailDialog({
   const send = async () => {
     setError(null);
     try {
-      await api('/email', { method: 'POST', body: { kind, id: documentId, to } });
+      if (post) await post(to);
+      else await api('/email', { method: 'POST', body: { kind, id: documentId, to } });
       // Try at once; if the internet or email is not working it simply stays queued.
       await api('/email/send-now', { method: 'POST', body: {} }).catch(() => undefined);
       await qc.invalidateQueries({ queryKey: ['email', documentId] });
@@ -588,8 +621,8 @@ function ScheduleDialog({
     i.lines.some((l) => l.fulfilment === 'DELIVERY') ? 'DELIVERY' : 'PICKUP',
   );
   const [date, setDate] = useState('');
-  const [windowStart, setWindowStart] = useState('10:00');
-  const [windowEnd, setWindowEnd] = useState('14:00');
+  const [windowStart, setWindowStart] = useState('');
+  const [windowEnd, setWindowEnd] = useState('');
   const [addressId, setAddressId] = useState(
     i.customer.addresses.find((a) => a.isDefault)?.id ?? '',
   );
@@ -600,16 +633,20 @@ function ScheduleDialog({
     Object.fromEntries(open.map((c) => [c.id, true])),
   );
   const [error, setError] = useState<string | null>(null);
+  // The times count only with a date (owner, 2026-12-09).
+  const withTimes = type === 'DELIVERY' && !!date;
   const save = async () => {
     setError(null);
+    const badTimes = withTimes ? timeWindowProblem(windowStart, windowEnd) : null;
+    if (badTimes) return setError(badTimes);
     try {
       await api(`/invoices/${i.id}/deliveries`, {
         method: 'POST',
         body: {
           type,
           date: date || null,
-          windowStart: type === 'DELIVERY' && windowStart ? windowStart : null,
-          windowEnd: type === 'DELIVERY' && windowEnd ? windowEnd : null,
+          windowStart: withTimes && windowStart ? windowStart : null,
+          windowEnd: withTimes && windowEnd ? windowEnd : null,
           addressId: type === 'DELIVERY' ? addressId || null : null,
           instructions: instructions || null,
           deliveryPersonId: type === 'DELIVERY' ? personId || null : null,
@@ -659,37 +696,21 @@ function ScheduleDialog({
         ))}
       </div>
       <div className="form-grid">
-        <div className="field">
-          <label htmlFor="sch-date">Date</label>
-          <input
-            id="sch-date"
-            className="input"
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-        </div>
+        <DeliveryWhenFields
+          idPrefix="sch"
+          dateLabel="Date"
+          date={date}
+          onDate={setDate}
+          from={windowStart}
+          to={windowEnd}
+          onTimes={(f, t) => {
+            setWindowStart(f);
+            setWindowEnd(t);
+          }}
+          showTimes={type === 'DELIVERY'}
+        />
         {type === 'DELIVERY' && (
           <>
-            <div className="field">
-              <span className="label">Time window</span>
-              <div className="row">
-                <input
-                  aria-label="Window from"
-                  className="input"
-                  type="time"
-                  value={windowStart}
-                  onChange={(e) => setWindowStart(e.target.value)}
-                />
-                <input
-                  aria-label="Window to"
-                  className="input"
-                  type="time"
-                  value={windowEnd}
-                  onChange={(e) => setWindowEnd(e.target.value)}
-                />
-              </div>
-            </div>
             <div className="field form-grid__full">
               <label htmlFor="sch-address">Address</label>
               <select
@@ -720,11 +741,7 @@ function ScheduleDialog({
                 }}
               >
                 <option value="">Not assigned yet</option>
-                {people.data?.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.name} ({x.kind === 'IN_HOUSE' ? 'in-house' : 'company'})
-                  </option>
-                ))}
+                <DeliveryPeopleOptions people={people.data ?? []} />
               </select>
             </div>
             <div className="field">
@@ -767,6 +784,21 @@ function ScheduleDialog({
   );
 }
 
+/** The refund of a cancelled order, line by line, as shown before confirming. */
+export function cancelSplitLines(split: CancelSplit, paid: string, allCredit: boolean): string[] {
+  if (allCredit) return [`${formatMoney(paid)} to store credit`];
+  return [
+    ...split.refunds.map(
+      (r) =>
+        `${formatMoney(r.refund)} back by ${r.method === 'ETRANSFER' ? 'e-Transfer' : r.label.toLowerCase()}` +
+        (money(r.cashRounding).isZero() ? '' : ` (${formatMoney(r.paid)} paid, rounded to 5¢)`),
+    ),
+    ...(money(split.storeCredit).greaterThan(0)
+      ? [`${formatMoney(split.storeCredit)} to store credit`]
+      : []),
+  ];
+}
+
 /** Cancel order (docs/screens/CancelOrder.dc.html). */
 function CancelDialog({
   invoice: i,
@@ -777,14 +809,24 @@ function CancelDialog({
   onClose: () => void;
   onDone: () => Promise<unknown>;
 }) {
-  const approvers = useApprovers();
+  // The money paid goes back the way it was paid (calculations §21); all of it to store credit is
+  // the Owner's choice. A finance sale: Owner's PIN only, always all to store credit.
+  // The server works out the split and checks the same.
+  const finance = i.payments.some((p) => p.methodCode === 'FINANCE' && p.status === 'CONFIRMED');
+  const [allCredit, setAllCredit] = useState(false);
+  const ownerOnly = finance || allCredit;
+  const approvers = useApprovers(ownerOnly);
+  const qc = useQueryClient();
   const [reason, setReason] = useState('Customer changed mind');
-  const [advance, setAdvance] = useState<'STORE_CREDIT' | 'REFUND'>('STORE_CREDIT');
-  const [refundMethod, setRefundMethod] = useState<'CARD' | 'ETRANSFER' | 'CASH'>('CARD');
   const [approverId, setApproverId] = useState('');
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const paid = money(i.totals.amountPaid);
+  const choose = (all: boolean) => {
+    setAllCredit(all);
+    setApproverId(''); // the list of approvers changes with the choice
+    setPin('');
+  };
   const submit = async () => {
     setError(null);
     try {
@@ -792,8 +834,8 @@ function CancelDialog({
         method: 'POST',
         body: {
           reason,
-          advance,
-          refundMethod: advance === 'REFUND' ? refundMethod : null,
+          advance: allCredit ? 'STORE_CREDIT' : 'REFUND',
+          paidShown: i.totals.amountPaid,
           approverId: approverId || null,
           pin: pin || null,
         },
@@ -803,6 +845,8 @@ function CancelDialog({
     } catch (e) {
       setError(errorMessage(e));
       setPin('');
+      // A payment may have changed meanwhile: show the split as it is now.
+      await qc.invalidateQueries({ queryKey: ['invoice', i.id] });
     }
   };
   return (
@@ -826,60 +870,51 @@ function CancelDialog({
           )}
         </select>
       </div>
-      {paid.greaterThan(0) && (
+      {finance && (
+        <p className="alert alert--danger" data-testid="cancel-finance">
+          Finance sale — only the Owner (with PIN) can cancel it, and all the money paid goes to the
+          customer&apos;s store credit.
+        </p>
+      )}
+      {paid.greaterThan(0) && i.cancelRefund && (
         <>
           <span className="label strong">
             What happens to the {formatMoney(i.totals.amountPaid)} advance?
           </span>
-          <div className="choice-group" role="group" aria-label="Advance">
-            <button
-              type="button"
-              className="choice"
-              aria-pressed={advance === 'REFUND'}
-              onClick={() => setAdvance('REFUND')}
-            >
-              Refund
-              <span className="muted small block">On the card machine, e-Transfer or cash</span>
-            </button>
-            <button
-              type="button"
-              className="choice"
-              aria-pressed={advance === 'STORE_CREDIT'}
-              onClick={() => setAdvance('STORE_CREDIT')}
-            >
-              Keep as store credit
-              <span className="muted small block">Customer can use it later</span>
-            </button>
-            <button
-              type="button"
-              className="choice"
-              disabled
-              title="Deposit policy not decided yet (spec open item 5)"
-            >
-              Keep advance (non-refundable)
-              <span className="muted small block">Not available yet</span>
-            </button>
-          </div>
-          {advance === 'REFUND' && (
-            <div className="field">
-              <label htmlFor="cancel-refund">Refund by</label>
-              <select
-                id="cancel-refund"
-                className="input"
-                value={refundMethod}
-                onChange={(e) => setRefundMethod(e.target.value as typeof refundMethod)}
+          {i.cancelRefund.refunds.length > 0 && (
+            <div className="choice-group" role="group" aria-label="Advance">
+              <button
+                type="button"
+                className="choice"
+                aria-pressed={!allCredit}
+                onClick={() => choose(false)}
               >
-                <option value="CARD">Card (card machine)</option>
-                <option value="ETRANSFER">e-Transfer</option>
-                <option value="CASH">Cash</option>
-              </select>
+                Back the way it was paid
+                <span className="muted small block">The rest goes to store credit</span>
+              </button>
+              <button
+                type="button"
+                className="choice"
+                aria-pressed={allCredit}
+                onClick={() => choose(true)}
+              >
+                All to store credit
+                <span className="muted small block">Owner only (PIN)</span>
+              </button>
             </div>
           )}
+          <ul style={{ margin: 0 }} data-testid="cancel-split" aria-label="Refund">
+            {cancelSplitLines(i.cancelRefund, i.totals.amountPaid, allCredit).map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
         </>
       )}
       <div className="form-grid">
         <div className="field">
-          <label htmlFor="cancel-approver">Approved by</label>
+          <label htmlFor="cancel-approver">
+            {ownerOnly ? 'Approved by (Owner only)' : 'Approved by'}
+          </label>
           <select
             id="cancel-approver"
             className="input"

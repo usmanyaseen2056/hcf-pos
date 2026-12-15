@@ -7,11 +7,12 @@
  * exchange, cancellation, correction) lowers sales, GST and cost on the day it is issued. A cancelled
  * invoice therefore still counts on its own day and its cancellation credit note takes it away again.
  */
-import { money, round2, sum, type MoneyInput } from '@hcf/core';
+import { money, round2, sum, type MoneyInput, shopDate } from '@hcf/core';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { PaymentMethod } from '../generated/prisma/enums.js';
 import type { Tx } from '../db/transaction.js';
-import { dayOf, utcRange, type Period } from './period.js';
+import { SERVICE_PREFIX } from '../sales/services.service.js';
+import { utcRange, type Period } from './period.js';
 
 type Decimal = ReturnType<typeof money>;
 
@@ -142,7 +143,7 @@ export async function loadSales(
     invoices: invoices.map((i) => ({
       id: i.id,
       number: i.number,
-      day: dayOf(i.issuedAt, timeZone),
+      day: shopDate(i.issuedAt, timeZone),
       customer: name(i.customer),
       createdById: i.createdById,
       createdBy: i.createdBy.fullName,
@@ -169,7 +170,7 @@ export async function loadSales(
     creditNotes: creditNotes.map((n) => ({
       id: n.id,
       number: n.number,
-      day: dayOf(n.issuedAt, timeZone),
+      day: shopDate(n.issuedAt, timeZone),
       reason: n.reason,
       invoiceNumber: n.invoice.number,
       invoiceCreatedById: n.invoice.createdById,
@@ -180,18 +181,22 @@ export async function loadSales(
         quantity: l.quantity,
         amount: l.amount.toFixed(2),
         unitCost: l.component ? l.component.unitCost.toFixed(4) : '0',
-        category: l.component ? l.component.sku.product.category.name : null,
+        category: l.component
+          ? l.component.sku.product.category.name
+          : l.description.startsWith(SERVICE_PREFIX)
+            ? 'Services'
+            : null,
       })),
     })),
     payments: payments.map((p) => ({
-      day: dayOf(p.receivedAt, timeZone),
+      day: shopDate(p.receivedAt, timeZone),
       method: p.method,
       amount: p.amount.toFixed(2),
       cashRounding: p.cashRounding.toFixed(2),
       userId: p.receivedById,
     })),
     refunds: refunds.map((r) => ({
-      day: dayOf(r.at, timeZone),
+      day: shopDate(r.at, timeZone),
       method: r.method,
       amount: r.amount.toFixed(2),
       cashRounding: r.cashRounding.toFixed(2),
@@ -210,7 +215,7 @@ export const returnedItems = (n: CreditRow) =>
 /** Money totals as Decimals. */
 export const total = (values: readonly MoneyInput[]): Decimal => round2(sum(values));
 
-export const METHODS: PaymentMethod[] = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT'];
+export const METHODS: PaymentMethod[] = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT', 'FINANCE'];
 
 /** Payments received (or refunds paid out) per method, after cash rounding. */
 export function byMethod(rows: readonly MoneyRow[]): Record<PaymentMethod, Decimal> {

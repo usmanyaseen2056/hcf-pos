@@ -6,11 +6,14 @@ import { runInTransaction, type Tx } from '../../db/transaction.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import type { ProductInput } from '../product-input.js';
 import { ProductsService } from '../products.service.js';
+import type { SetInput } from '../set-input.js';
+import { SetsService } from '../sets.service.js';
 import {
   checkImport,
   type ImportContext,
   type ImportReport,
   type PlannedProduct,
+  type PlannedSet,
 } from './check.js';
 import { readImportFile } from './read-file.js';
 import { buildTemplate } from './template.js';
@@ -23,6 +26,7 @@ export class ImportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly products: ProductsService,
+    private readonly sets: SetsService,
     private readonly activity: ActivityService,
   ) {}
 
@@ -61,7 +65,7 @@ export class ImportService {
       this.prisma,
       async (tx) => {
         const ctx = await this.context(tx, by);
-        const { report, plan } = checkImport(file, ctx);
+        const { report, plan, sets } = checkImport(file, ctx);
         if (report.problems.length && mode === 'all') {
           throw new AppError(
             'IMPORT_HAS_PROBLEMS',
@@ -69,7 +73,7 @@ export class ImportService {
             HttpStatus.CONFLICT,
           );
         }
-        if (plan.length === 0) {
+        if (plan.length === 0 && sets.length === 0) {
           throw new AppError(
             'NOTHING_TO_IMPORT',
             report.duplicates
@@ -103,8 +107,13 @@ export class ImportService {
             );
           }
         }
+        // Sets last: their pieces may be the items just created above.
+        for (const set of sets) {
+          await this.sets.saveInTx(tx, null, await this.newSet(tx, set, taxable.id));
+        }
         const imported = {
           products: report.newProducts,
+          sets: report.newSets,
           colours: report.newColours,
           skus: report.newSkus,
           openingUnits: report.openingUnits,
@@ -124,6 +133,7 @@ export class ImportService {
               badRowsSkipped: report.needFixing,
               problems: report.problems.length,
               newProducts: imported.products,
+              newSets: imported.sets,
               newColoursOnExistingProducts: imported.colours,
               newSkus: imported.skus,
               openingUnits: imported.openingUnits,
@@ -148,19 +158,29 @@ export class ImportService {
           name: true,
           categoryId: true,
           sellAs: true,
+          isActive: true,
           pieces: { select: { id: true, name: true } },
           variants: { select: { id: true, name: true } },
-          skus: { select: { code: true, variantId: true, pieceId: true } },
+          skus: {
+            select: { code: true, variantId: true, pieceId: true, price: true, isActive: true },
+          },
         },
       }),
     ]);
     const skuCodes = new Map<string, string>();
+    const skus: ImportContext['skus'] = new Map();
     for (const p of products) {
       for (const s of p.skus) {
-        skuCodes.set(
-          s.code,
-          `${p.name} · ${p.variants.find((v) => v.id === s.variantId)?.name ?? ''}`,
-        );
+        const colour = p.variants.find((v) => v.id === s.variantId)?.name ?? '';
+        skuCodes.set(s.code, `${p.name} · ${colour}`);
+        skus.set(s.code, {
+          productId: p.id,
+          product: p.name,
+          colour,
+          price: s.price.toFixed(2),
+          sellAs: p.sellAs,
+          isActive: p.isActive && s.isActive,
+        });
       }
     }
     return {
@@ -180,12 +200,12 @@ export class ImportService {
       suppliers,
       products,
       skuCodes,
+      skus,
       canSetCost: by.permissions.has('SEE_COST_PROFIT'),
     };
   }
 
   private newProduct(p: PlannedProduct, taxCategoryId: string, canSetCost: boolean): ProductInput {
-    const pieceKey = (name: string) => `p${p.pieces.findIndex((x) => x.name === name)}`;
     const colours = [...new Map(p.skus.map((s) => [s.colour.toLowerCase(), s.colour])).values()];
     const variantKey = (name: string) =>
       `v${colours.findIndex((c) => c.toLowerCase() === name.toLowerCase())}`;
@@ -196,21 +216,14 @@ export class ImportService {
       newSupplierName: p.supplierName,
       taxCategoryId,
       description: p.description,
-      sellAs: p.sellAs,
+      sellAs: 'SINGLE',
       attributes: p.attributes,
-      allowPieceRemoval: false,
-      pieceRemovalRule: 'KEEP_SET_DISCOUNT',
       isActive: true,
-      pieces: p.pieces.map((x, i) => ({
-        key: `p${i}`,
-        name: x.name,
-        dimensions: x.dimensions,
-        sellSeparately: x.sellSeparately,
-      })),
+      pieces: [{ key: 'p0', name: p.name, dimensions: p.dimensions }],
       variants: colours.map((name, i) => ({ key: `v${i}`, name, isActive: true })),
       skus: p.skus.map((s) => ({
         variantKey: variantKey(s.colour),
-        pieceKey: p.sellAs === 'SET' ? pieceKey(s.piece) : 'p0',
+        pieceKey: 'p0',
         code: s.code,
         price: s.price,
         ...(canSetCost ? { cost: s.cost } : {}),
@@ -220,14 +233,38 @@ export class ImportService {
         openingShowroom: s.showroom,
         openingWarehouse: s.warehouse,
       })),
-      setSizes: p.setSizes.map((size) => ({
-        name: size.name,
-        price: size.price,
+    };
+  }
+
+  /** A set from the "Sets" sheet, with its SKU codes looked up (items may be new from this file). */
+  private async newSet(tx: Tx, set: PlannedSet, taxCategoryId: string): Promise<SetInput> {
+    const codes = set.versions.flatMap((v) => Object.values(v.codes));
+    const skus = await tx.sku.findMany({ where: { code: { in: codes } } });
+    const skuOf = (code: string) => skus.find((s) => s.code === code)!;
+    const itemIdOf = (key: string) => skuOf(set.versions[0]!.codes[key]!).productId;
+    return {
+      name: set.name,
+      categoryId: set.categoryId,
+      taxCategoryId,
+      description: set.description,
+      attributes: set.attributes,
+      isActive: true,
+      allowPieceRemoval: set.allowPieceRemoval,
+      pieceRemovalRule: 'INDIVIDUAL_PRICES',
+      setDiscount: set.setDiscount
+        ? { type: set.setDiscount.type, value: String(set.setDiscount.value) }
+        : null,
+      items: set.items.map((i) => ({
+        itemId: itemIdOf(i.key),
+        quantity: i.quantity,
+        discount: i.discount ? { type: i.discount.type, value: String(i.discount.value) } : null,
+      })),
+      versions: set.versions.map((v) => ({
+        name: v.name,
         isActive: true,
-        components: size.components.map((c) => ({
-          pieceKey: pieceKey(c.piece),
-          quantity: c.quantity,
-        })),
+        skus: Object.fromEntries(
+          Object.entries(v.codes).map(([key, code]) => [itemIdOf(key), skuOf(code).id]),
+        ),
       })),
     };
   }
@@ -236,16 +273,10 @@ export class ImportService {
   private async withNewColours(tx: Tx, p: PlannedProduct): Promise<ProductInput> {
     const e = await tx.product.findUniqueOrThrow({
       where: { id: p.existingId! },
-      include: {
-        pieces: true,
-        variants: true,
-        skus: true,
-        setSizes: { include: { components: true } },
-      },
+      include: { pieces: true, variants: true, skus: true },
     });
     const colours = [...new Map(p.skus.map((s) => [s.colour.toLowerCase(), s.colour])).values()];
-    const pieceKeyOf = (name: string) =>
-      e.pieces.find((x) => x.name.toLowerCase() === name.toLowerCase())?.id ?? e.pieces[0]!.id;
+    const piece = [...e.pieces].sort((a, b) => a.sortOrder - b.sortOrder)[0]!;
     return {
       name: e.name,
       categoryId: e.categoryId,
@@ -253,20 +284,10 @@ export class ImportService {
       newSupplierName: null,
       taxCategoryId: e.taxCategoryId,
       description: e.description,
-      sellAs: e.sellAs,
+      sellAs: 'SINGLE',
       attributes: e.attributes as Record<string, string | number>,
-      allowPieceRemoval: e.allowPieceRemoval,
-      pieceRemovalRule: e.pieceRemovalRule,
       isActive: e.isActive,
-      pieces: [...e.pieces]
-        .sort((a, b) => a.sortOrder - b.sortOrder)
-        .map((x) => ({
-          id: x.id,
-          key: x.id,
-          name: x.name,
-          dimensions: x.dimensions,
-          sellSeparately: x.sellSeparately,
-        })),
+      pieces: [{ id: piece.id, key: piece.id, name: piece.name, dimensions: piece.dimensions }],
       variants: [
         ...e.variants.map((v) => ({ id: v.id, key: v.id, name: v.name, isActive: v.isActive })),
         ...colours.map((name, i) => ({ key: `new${i}`, name, isActive: true })),
@@ -284,7 +305,7 @@ export class ImportService {
         })),
         ...p.skus.map((s) => ({
           variantKey: `new${colours.findIndex((c) => c.toLowerCase() === s.colour.toLowerCase())}`,
-          pieceKey: pieceKeyOf(s.piece),
+          pieceKey: piece.id,
           code: s.code,
           price: s.price,
           cost: s.cost,
@@ -295,13 +316,6 @@ export class ImportService {
           openingWarehouse: s.warehouse,
         })),
       ],
-      setSizes: e.setSizes.map((size) => ({
-        id: size.id,
-        name: size.name,
-        price: size.price.toFixed(2),
-        isActive: size.isActive,
-        components: size.components.map((c) => ({ pieceKey: c.pieceId, quantity: c.quantity })),
-      })),
     };
   }
 }

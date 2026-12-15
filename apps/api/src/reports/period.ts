@@ -2,9 +2,17 @@
  * Report periods in shop days ("YYYY-MM-DD", inclusive), turned into UTC instants with the shop's
  * time zone (CLAUDE.md rule 12). Weeks run Monday–Sunday (WeeklyReport mock-up).
  */
+import {
+  dayColumn,
+  addDays,
+  daysBetween,
+  startOfShopDay,
+  weekOf,
+  monthOf,
+  weekdayIndex,
+} from '@hcf/core';
 import { HttpStatus } from '@nestjs/common';
 import { AppError } from '../common/app-error.js';
-import { shopDate, zonedTimeToUtc } from '../common/shop-time.js';
 
 export interface Period {
   /** First shop day, "YYYY-MM-DD". */
@@ -13,39 +21,12 @@ export interface Period {
   to: string;
 }
 
-const DAY_MS = 24 * 3600 * 1000;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-
-/** "2026-12-03" + 1 → "2026-12-04" (date arithmetic in UTC; no time zone involved). */
-export function addDays(day: string, n: number): string {
-  return new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-}
-
-export function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
-}
 
 /** Every day of the period. */
 export function eachDay(p: Period): string[] {
   const n = daysBetween(p.from, p.to);
   return Array.from({ length: n + 1 }, (_, i) => addDays(p.from, i));
-}
-
-/** 0 = Monday … 6 = Sunday. */
-export function weekdayIndex(day: string): number {
-  return (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
-}
-
-export function weekOf(day: string): Period {
-  const from = addDays(day, -weekdayIndex(day));
-  return { from, to: addDays(from, 6) };
-}
-
-export function monthOf(day: string): Period {
-  const [y, m] = day.split('-').map(Number) as [number, number];
-  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const mm = String(m).padStart(2, '0');
-  return { from: `${y}-${mm}-01`, to: `${y}-${mm}-${String(last).padStart(2, '0')}` };
 }
 
 /** "2026-10" → the month; refuses anything else. */
@@ -98,22 +79,12 @@ export function parsePeriod(query: { from?: string; to?: string }, fallback: Per
 
 /** UTC instants: [start of `from`, start of the day after `to`). */
 export function utcRange(p: Period, timeZone: string): { gte: Date; lt: Date } {
-  const at = (day: string) => {
-    const [year, month, d] = day.split('-').map(Number) as [number, number, number];
-    return zonedTimeToUtc({ year, month, day: d, hour: 0, minute: 0 }, timeZone);
-  };
-  return { gte: at(p.from), lt: at(addDays(p.to, 1)) };
+  return { gte: startOfShopDay(p.from, timeZone), lt: startOfShopDay(addDays(p.to, 1), timeZone) };
 }
-
-/** The shop day of an instant. */
-export const dayOf = (instant: Date, timeZone: string) => shopDate(instant, timeZone);
-
-/** A date-only column (stored as midnight UTC) → "YYYY-MM-DD". */
-export const dateOnly = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Date-only range for @db.Date columns (expenses, supplier bills). */
 export function dateRange(p: Period): { gte: Date; lte: Date } {
-  return { gte: new Date(`${p.from}T00:00:00Z`), lte: new Date(`${p.to}T00:00:00Z`) };
+  return { gte: dayColumn(p.from), lte: dayColumn(p.to) };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

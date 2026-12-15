@@ -60,6 +60,8 @@ export async function startTestApp(
     clock?: TestClock;
     config?: Partial<AppConfig>;
     imports?: (Type | DynamicModule)[];
+    /** false = base data only, no users (the first-run wizard). */
+    demo?: boolean;
   } = {},
 ): Promise<TestApp> {
   const clock = options.clock ?? new TestClock();
@@ -76,7 +78,7 @@ export async function startTestApp(
   await app.init();
   const prisma = app.get(PrismaService);
   await seedBase(prisma, { counterStarts: { ...DEMO_COUNTER_STARTS } });
-  await seedDemo(prisma, {});
+  if (options.demo !== false) await seedDemo(prisma, {});
   const server = app.getHttpServer() as Server;
   return {
     app,

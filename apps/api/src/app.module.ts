@@ -18,6 +18,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { PurchasingModule } from './purchasing/purchasing.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { SalesModule } from './sales/sales.module.js';
+import { SetupModule } from './setup/setup.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { UsersModule } from './users/users.module.js';
 
@@ -52,6 +53,7 @@ export const REDACTED_PATHS = [
     ClockModule,
     PrismaModule,
     AuthModule,
+    SetupModule,
     HealthModule,
     UsersModule,
     SettingsModule,

@@ -27,6 +27,7 @@ import {
   ProfitReportPage,
   SalesReportPage,
 } from './reports/ReportPages';
+import { FinanceToCollectPage } from './sales/FinancePage';
 import { InvoicePage } from './sales/InvoicePage';
 import { PaymentPage } from './sales/PaymentPage';
 import { ReturnsPage } from './sales/ReturnsPage';
@@ -38,7 +39,8 @@ import {
   SupplierReturnsPage,
 } from './purchasing/PurchasingPages';
 import { SuppliersPage } from './purchasing/SuppliersPage';
-import { EstimatePage, NewEstimatePage, QuotationPage, SalesListPage } from './sales/SalesPages';
+import { EstimatePage, SalesListPage } from './sales/SalesPages';
+import { EstimatesListPage, QuotationPage } from './sales/EstimatePages';
 
 /** A page only for people with one of these permissions. The API refuses the rest anyway. */
 function Guard({
@@ -124,6 +126,10 @@ export function AppRoutes({ me }: { me: Me }) {
           path="inventory/products/:id"
           element={guard(['PRODUCTS_MANAGE'], <ProductFormPage me={me} />)}
         />
+        <Route
+          path="inventory/sets/:id"
+          element={guard(['PRODUCTS_MANAGE'], <ProductFormPage me={me} sellAs="SET" />)}
+        />
         <Route path="inventory/skus/:id" element={<SkuHistoryPage me={me} />} />
         <Route path="inventory/adjust" element={guard(['STOCK_MANAGE'], <StockAdjustPage />)} />
         <Route path="inventory/damaged" element={guard(['STOCK_MANAGE'], <DamagedPage />)} />
@@ -163,12 +169,16 @@ export function AppRoutes({ me }: { me: Me }) {
         <Route path="pos" element={guard(['SALE_CREATE'], <PosPage me={me} />)} />
         <Route path="sales" element={guard(['SALE_CREATE'], <SalesListPage />)} />
         <Route
+          path="sales/finance"
+          element={guard(['PAYMENT_CONFIRM'], <FinanceToCollectPage />)}
+        />
+        <Route
           path="sales/invoices/:id"
           element={guard(['SALE_CREATE'], <InvoicePage me={me} />)}
         />
         <Route path="sales/invoices/:id/pay" element={guard(['SALE_CREATE'], <PaymentPage />)} />
         <Route path="sales/quotations/:id" element={guard(['SALE_CREATE'], <QuotationPage />)} />
-        <Route path="sales/estimates/new" element={guard(['SALE_CREATE'], <NewEstimatePage />)} />
+        <Route path="sales/estimates" element={guard(['SALE_CREATE'], <EstimatesListPage />)} />
         <Route path="sales/estimates/:id" element={guard(['SALE_CREATE'], <EstimatePage />)} />
         <Route
           path="customers"

@@ -6,6 +6,7 @@
  * then is anything replaced. The old data folder is kept next to it ("…before-restore-<time>"),
  * never deleted.
  */
+import { shopDateTime } from '@hcf/core';
 import { mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import pg from 'pg';
@@ -29,6 +30,11 @@ export async function restoreBackup(opts: {
   file: string;
   password: string | null;
   databaseUrl: string;
+  /**
+   * An account that may drop and create databases (the PostgreSQL superuser, its password typed at
+   * run time). The app's own account cannot (install.ps1). Default: databaseUrl (development).
+   */
+  adminUrl?: string;
   dataDir: string;
   tools: PgTools;
   /** Replace a database and data folder that already have something in them. */
@@ -38,7 +44,10 @@ export async function restoreBackup(opts: {
 }): Promise<BackupManifest> {
   const say = opts.say ?? (() => undefined);
   const target = parseDatabaseUrl(opts.databaseUrl);
-  const admin = new pg.Client({ connectionString: withDatabase(opts.databaseUrl, 'postgres') });
+  const adminUrl = opts.adminUrl ?? opts.databaseUrl;
+  const admin = new pg.Client({ connectionString: withDatabase(adminUrl, 'postgres') });
+  // The restored database belongs to the app's account, as the installer made it.
+  const otherOwner = parseDatabaseUrl(adminUrl).user !== target.user;
 
   // 1. Unpack and check everything first, next to the data folder (same drive: quick move).
   const parent = dirname(opts.dataDir);
@@ -50,7 +59,7 @@ export async function restoreBackup(opts: {
     say('Checking the backup file and the password…');
     const manifest = await readBackup(opts.file, opts.password, work);
     say(
-      `Backup made ${manifest.createdAt} (app ${manifest.app}): database + ${manifest.dataFiles} data files.`,
+      `Backup made ${shopDateTime(new Date(manifest.createdAt), manifest.timeZone)} (app ${manifest.app}): database + ${manifest.dataFiles} data files.`,
     );
 
     // 2. Is the target empty? Refuse to overwrite unless asked to.
@@ -69,13 +78,17 @@ export async function restoreBackup(opts: {
     say(`Restoring the database "${target.database}"…`);
     if (found.rowCount)
       await admin.query(`DROP DATABASE ${quoteIdent(target.database)} WITH (FORCE)`);
-    await admin.query(`CREATE DATABASE ${quoteIdent(target.database)}`);
+    await admin.query(
+      `CREATE DATABASE ${quoteIdent(target.database)}${otherOwner ? ` OWNER ${quoteIdent(target.user)}` : ''}`,
+    );
+    if (otherOwner)
+      await admin.query(`REVOKE ALL ON DATABASE ${quoteIdent(target.database)} FROM PUBLIC`);
     await opts.tools.restore(join(work, 'database.dump'), opts.databaseUrl);
 
     // 4. Data folder: keep the old one, put the backup's in its place.
     say('Restoring the data folder (photos, logos)…');
     if (!dataEmpty) {
-      const stamp = (opts.now ?? new Date()).toISOString().replace(/[:.]/g, '-');
+      const stamp = shopDateTime(opts.now ?? new Date(), manifest.timeZone).replace(/[ :]/g, '-');
       const keep = join(parent, `${basename(opts.dataDir)}.before-restore-${stamp}`);
       await rename(opts.dataDir, keep);
       say(`The old data folder is kept as ${keep}.`);

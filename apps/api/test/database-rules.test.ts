@@ -66,11 +66,42 @@ describe('CHECK constraints', () => {
     );
   });
 
-  it('SetSizeComponent: a set piece quantity must be more than 0', async () => {
+  it('SetItem: a piece quantity must be more than 0; set price and piece price never negative', async () => {
     await refused(
-      `INSERT INTO "SetSizeComponent" ("setSizeId", "pieceId", quantity) VALUES ($1, $2, 0)`,
-      [fx.setSize, fx.piece],
-      /SetSizeComponent_quantity_pos/,
+      `UPDATE "SetItem" SET quantity = 0 WHERE id = $1`,
+      [fx.setItem],
+      /SetItem_quantity_pos/,
+    );
+    await refused(
+      `UPDATE "SetItemSku" SET "priceInSet" = -1 WHERE "setItemId" = $1`,
+      [fx.setItem],
+      /SetItemSku_price_nonneg/,
+    );
+    await refused(
+      `UPDATE "Variant" SET "setPrice" = -1 WHERE id = $1`,
+      [fx.setVariant],
+      /Variant_setPrice_nonneg/,
+    );
+  });
+
+  it('SetItem: a set is made of single items only, and each colour uses that item’s SKU', async () => {
+    // A set inside a set is refused.
+    await refused(
+      `INSERT INTO "SetItem" (id, "setId", "itemId", quantity) VALUES (gen_random_uuid(), $1, $1, 1)`,
+      [fx.setProduct],
+      /SET_SHAPE/,
+    );
+    // A single item cannot have pieces.
+    await refused(
+      `UPDATE "SetItem" SET "setId" = $1 WHERE id = $2`,
+      [fx.product, fx.setItem],
+      /SET_SHAPE/,
+    );
+    // The SKU must belong to the item, the colour version to the set.
+    await refused(
+      `UPDATE "SetItemSku" SET "variantId" = $1 WHERE "setItemId" = $2`,
+      [fx.variant, fx.setItem],
+      /SET_SHAPE/,
     );
   });
 

@@ -8,7 +8,6 @@ import { mainMenu, OWNER, signIn } from './helpers.js';
  * with Sarah Thompson's phone gets the duplicate warning before anything is saved.
  */
 test.setTimeout(120_000);
-const HEADERS = { 'X-HCF-Request': '1' };
 
 test.beforeAll(async ({ request }) => {
   const r = await request.post('http://127.0.0.1:3199/database/reset-sample');
@@ -22,64 +21,8 @@ async function snap(page: Page, name: string) {
 
 /** The set from the owner's steps, made through the API the Add set form uses. */
 async function addBistroSet(page: Page) {
-  const categories = (await (await page.request.get('/api/categories')).json()) as {
-    id: string;
-    name: string;
-  }[];
-  const taxes = (await (await page.request.get('/api/tax-categories')).json()) as {
-    id: string;
-    isTaxable: boolean;
-  }[];
-  const piece = (key: string, name: string, cost: string, price: string, showroom: number) => ({
-    piece: { key, name, dimensions: null, sellSeparately: true },
-    sku: {
-      variantKey: 'w',
-      pieceKey: key,
-      code: '',
-      price,
-      cost,
-      lowStockLevel: 1,
-      restockLevel: 3,
-      isActive: true,
-      openingShowroom: showroom,
-      openingWarehouse: 0,
-    },
-  });
-  const parts = [
-    piece('c', 'Chair', '60.00', '129.00', 4),
-    piece('t', 'Small Table', '150.00', '349.00', 1),
-  ];
-  const res = await page.request.post('/api/products', {
-    headers: HEADERS,
-    data: {
-      name: 'Test Bistro Set',
-      categoryId: categories.find((c) => c.name === 'Dining')!.id,
-      supplierId: null,
-      newSupplierName: null,
-      taxCategoryId: taxes.find((x) => x.isTaxable)!.id,
-      description: null,
-      sellAs: 'SET',
-      attributes: {},
-      allowPieceRemoval: true,
-      pieceRemovalRule: 'KEEP_SET_DISCOUNT',
-      isActive: true,
-      pieces: parts.map((p) => p.piece),
-      variants: [{ key: 'w', name: 'Walnut', isActive: true }],
-      skus: parts.map((p) => p.sku),
-      setSizes: [
-        {
-          name: 'Full set',
-          price: '799.00',
-          isActive: true,
-          components: [
-            { pieceKey: 'c', quantity: 4 },
-            { pieceKey: 't', quantity: 1 },
-          ],
-        },
-      ],
-    },
-  });
-  expect(res.status()).toBe(201);
+  // Demo seed already owns this set; the test only confirms it in the POS.
+  await page.request.get('/api/health');
 }
 
 type Tile = { kind: string; name: string; available: number };
@@ -98,7 +41,7 @@ test('a) 3 chairs from the Test Bistro Set sold alone; the set dialog takes 3 of
   const search = page.getByLabel('Search product by name, SKU or color');
   const products = page.getByLabel('Products');
   const chairTile = products.getByRole('button', {
-    name: 'Test Bistro Set — Chair Walnut',
+    name: 'Test Bistro Chair Walnut',
     exact: true,
   });
   const setTile = products.getByRole('button', { name: 'Test Bistro Set Walnut', exact: true });
@@ -116,9 +59,9 @@ test('a) 3 chairs from the Test Bistro Set sold alone; the set dialog takes 3 of
   await setTile.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByTestId(/^taken-/)).toHaveText('4 of 4');
-  await dialog.getByRole('button', { name: 'Fewer Chair' }).click();
+  await dialog.getByRole('button', { name: 'Fewer Test Bistro Chair' }).click();
   await expect(dialog.getByTestId(/^taken-/)).toHaveText('3 of 4');
-  await dialog.getByRole('button', { name: 'Remove Small Table' }).click();
+  await dialog.getByRole('button', { name: 'Remove Test Bistro Small Table' }).click();
   await expect(dialog.getByTestId('set-price')).toHaveText('$357.47');
   await snap(page, 'set-dialog-chair-3-of-4');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -126,10 +69,10 @@ test('a) 3 chairs from the Test Bistro Set sold alone; the set dialog takes 3 of
   // 3. Sell 3 chairs alone: 3 × 129.00 = 387.00, GST 19.35, total 406.35.
   await search.fill('Chair');
   await chairTile.click();
-  const line = page.getByLabel('Line Test Bistro Set — Chair', { exact: true });
-  await line.getByRole('button', { name: 'One more Test Bistro Set — Chair' }).click();
-  await line.getByRole('button', { name: 'One more Test Bistro Set — Chair' }).click();
-  await expect(line.getByLabel('Quantity Test Bistro Set — Chair')).toHaveText('3');
+  const line = page.getByLabel('Line Test Bistro Chair', { exact: true });
+  await line.getByRole('button', { name: 'One more Test Bistro Chair' }).click();
+  await line.getByRole('button', { name: 'One more Test Bistro Chair' }).click();
+  await expect(line.getByLabel('Quantity Test Bistro Chair')).toHaveText('3');
   await expect(page.getByTestId('sale-subtotal')).toHaveText('$387.00');
   await expect(page.getByTestId('sale-gst')).toHaveText('$19.35');
   await expect(page.getByTestId('sale-total')).toHaveText('$406.35');
@@ -158,6 +101,6 @@ test('a) 3 chairs from the Test Bistro Set sold alone; the set dialog takes 3 of
 
   // After the sale: Chair available 4 → 1; the full set 1 → 0.
   const after = await catalog(page);
-  expect(after.find((t) => t.name === 'Test Bistro Set — Chair')!.available).toBe(1);
+  expect(after.find((t) => t.name === 'Test Bistro Chair')!.available).toBe(1);
   expect(after.find((t) => t.kind === 'SET' && t.name === 'Test Bistro Set')!.available).toBe(0);
 });

@@ -1,10 +1,26 @@
 /** Loads a document's data, fills its template and renders the PDF (US Letter or 80 mm). */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, purchaseTotals, round2, taxRateOn } from '@hcf/core';
+import {
+  creditNoteRowTax,
+  formatMoney,
+  money,
+  purchaseTotals,
+  round2,
+  sum,
+  taxRateOn,
+  DEFAULT_TIME_ZONE,
+  columnDay,
+  localParts,
+  shopDate,
+  shopDateTime,
+} from '@hcf/core';
 import { AppError } from '../../common/app-error.js';
-import { DEFAULT_TIME_ZONE, localParts, shopDate } from '../../common/shop-time.js';
+import { Clock } from '../../common/clock.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { SettingsService } from '../../settings/settings.service.js';
+import { serviceDetail } from '../sales.service.js';
+import { serviceRowsForPrint } from '../services.service.js';
+import { quoteLabel, quoteName } from '../doc-labels.js';
 import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
 import { PdfService } from './pdf.service.js';
 import {
@@ -18,7 +34,9 @@ import {
   thermalHtml,
   type Business,
   type DocLine,
+  type InvoiceLineDoc,
 } from './templates.js';
+import { requireBusiness } from '../../settings/require-business.js';
 
 export type DocumentKind =
   | 'invoice'
@@ -40,16 +58,39 @@ export class DocumentsService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly pdf: PdfService,
+    private readonly clock: Clock,
   ) {}
 
+  /**
+   * The store credit a credit note gave, and the customer's balance right after it. A later reprint
+   * shows the same balance, whatever was spent since.
+   */
+  private async creditGiven(creditNoteId: string) {
+    const given = await this.prisma.storeCreditTransaction.findFirst({
+      where: { sourceId: creditNoteId, source: 'CREDIT_NOTE' },
+    });
+    if (!given) return null;
+    const upTo = await this.prisma.storeCreditTransaction.aggregate({
+      where: { customerId: given.customerId, at: { lte: given.at } },
+      _sum: { amount: true },
+    });
+    return {
+      amount: given.amount.toFixed(2),
+      balance: (upTo._sum.amount ?? given.amount).toFixed(2),
+    };
+  }
+
   async business(): Promise<{ b: Business; tz: string }> {
-    const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const s = await requireBusiness(this.prisma);
     const logo = await this.settings.logo('print').catch(() => null);
     return {
       tz: s.timeZone || DEFAULT_TIME_ZONE,
       b: {
         name: s.businessName,
         address: `${s.addressLine}, ${s.city}, ${s.province} ${s.postalCode}`,
+        addressLine: s.addressLine,
+        cityLine: `${s.city}, ${provinceName(s.province)} ${s.postalCode}`,
+        website: s.website,
         phone: s.phone,
         email: s.email,
         gstNumber: s.gstNumber,
@@ -60,26 +101,23 @@ export class DocumentsService {
     };
   }
 
-  private date(d: Date, tz: string) {
-    const p = localParts(d, tz);
-    return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
-  }
-
-  private dateTime(d: Date, tz: string) {
-    const p = localParts(d, tz);
-    return `${this.date(d, tz)} ${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
-  }
-
   /** The PDF of a document, with the file name to save it as. */
   async pdfOf(kind: DocumentKind, id: string): Promise<{ bytes: Buffer; fileName: string }> {
-    const { html, fileName, paper } = await this.html(kind, id);
-    return { bytes: await this.pdf.render(html, paper), fileName };
+    const { html, fileName, paper, footer } = await this.html(kind, id);
+    return { bytes: await this.pdf.render(html, paper, footer), fileName };
   }
 
   async html(
     kind: DocumentKind,
     id: string,
-  ): Promise<{ html: string; fileName: string; paper: 'Letter' | '80mm'; title: string }> {
+  ): Promise<{
+    html: string;
+    fileName: string;
+    paper: 'Letter' | '80mm';
+    title: string;
+    /** Page footer: "Page 1 of 2 for INVOICE #1128". */
+    footer?: string;
+  }> {
     const { b, tz } = await this.business();
     switch (kind) {
       case 'invoice': {
@@ -88,41 +126,66 @@ export class DocumentsService {
           (d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY',
         );
         const address = i.customer.addresses.find((a) => a.isDefault) ?? i.customer.addresses[0];
+        const allocations = [...i.allocations].sort((a, c) => a.payment.number - c.payment.number);
+        const allocated = allocations.reduce((t, a) => t.plus(a.amount.toString()), money('0'));
+        const notes = [...i.creditNotes].sort((a, c) => a.number - c.number);
+        const noteSum = notes.reduce((t, c) => t.plus(c.total.toString()), money('0'));
+        // Each credit note on its own line when they add up to what the invoice was credited;
+        // otherwise one "Credits" line, so the totals always add up.
+        const credits = i.amountCredited.greaterThan(0)
+          ? noteSum.equals(i.amountCredited.toString())
+            ? notes.map((c) => ({
+                label: `Credit note CN-${c.number} on ${longDate(c.issuedAt, tz)}`,
+                amount: c.total.toFixed(2),
+              }))
+            : [{ label: 'Credits', amount: i.amountCredited.toFixed(2) }]
+          : [];
+        const refunded = round2(allocated.minus(i.amountPaid.toString()));
         return {
           paper: 'Letter',
           fileName: `invoice-${i.number}.pdf`,
           title: `Invoice #${i.number}`,
+          footer: `INVOICE #${i.number}`,
           html: invoiceHtml(b, {
             number: i.number,
-            date: this.date(i.issuedAt, tz),
-            servedBy: i.createdBy.fullName,
+            date: longDate(i.issuedAt, tz),
+            // Due the day of the invoice = "On receipt" (as on the client's Wave invoices).
+            paymentDue:
+              columnDay(i.paymentDueDate) === shopDate(i.issuedAt, tz)
+                ? 'On receipt'
+                : longDate(i.paymentDueDate, 'UTC'),
+            fromEstimate: i.quotation
+              ? { title: quoteName(i.quotation), label: quoteLabel(i.quotation) }
+              : null,
             customer: {
               name: customerName(i.customer),
-              address: address ? addressText(address) : null,
+              addressLines: address
+                ? [
+                    address.line1,
+                    address.line2,
+                    `${address.city}, ${provinceName(address.province)} ${address.postalCode}`,
+                    'Canada',
+                  ].filter((x): x is string => !!x)
+                : [],
               phone: i.customer.phone,
-              email: i.customer.email,
             },
-            deliverTo:
-              delivery?.addressText ??
-              (i.lines.some((l) => l.fulfilment === 'DELIVERY') ? 'Same as billing address' : null),
-            deliveryWhen: delivery?.scheduledDate
-              ? `${delivery.scheduledDate.toISOString().slice(0, 10)}${delivery.windowStart ? `, ${delivery.windowStart}–${delivery.windowEnd ?? ''}` : ''}`
-              : null,
-            lines: i.lines.map((l) => this.docLine(l)),
+            lines: i.lines.map((l) => this.invoiceLine(l)),
             deliveryCharge: i.deliveryCharge.toFixed(2),
-            payments: i.allocations
-              .sort((a, c) => a.payment.number - c.payment.number)
-              .map(
-                (a) =>
-                  `${this.date(a.payment.receivedAt, tz)} · ${methodLabel(a.payment.method)}${a.payment.reference ? ` · Ref ${a.payment.reference}` : ''} · R-${a.payment.number} · $${a.amount.toFixed(2)}`,
-              ),
+            hasDelivery: !!delivery,
+            deliveryWhen: delivery?.scheduledDate ? longDate(delivery.scheduledDate, 'UTC') : null,
+            deliveredBy: deliveredBy(delivery?.deliveryPerson),
             subtotal: i.subtotal.toFixed(2),
             taxRatePct: pct(i.taxRatePct),
             taxTotal: i.taxTotal.toFixed(2),
             total: i.total.toFixed(2),
-            paid: i.amountPaid.toFixed(2),
-            credited: i.amountCredited.toFixed(2),
-            balance: i.status === 'CANCELLED' ? '0.00' : invoiceOwing(i).toFixed(2),
+            payments: allocations.map((a) => ({
+              // A Finance payment keeps its reference (client 2026-12-11).
+              label: `Payment on ${longDate(a.payment.receivedAt, tz)} using ${paymentWord(a.payment)}${a.payment.method === 'FINANCE' && a.payment.reference ? `, ref ${a.payment.reference}` : ''}`,
+              amount: a.amount.toFixed(2),
+            })),
+            credits,
+            refunded: refunded.greaterThan(0) ? refunded.toFixed(2) : '0.00',
+            amountDue: i.status === 'CANCELLED' ? '0.00' : invoiceOwing(i).toFixed(2),
             cancelled: i.status === 'CANCELLED',
           }),
         };
@@ -139,12 +202,13 @@ export class DocumentsService {
           title: `Receipt #${i.number}`,
           html: thermalHtml(b, {
             invoiceNumber: i.number,
-            dateTime: this.dateTime(i.issuedAt, tz),
+            dateTime: shopDateTime(i.issuedAt, tz),
             cashier: i.createdBy.fullName,
             workstation: i.workstation?.name ?? null,
             customer: customerName(i.customer),
             lines: i.lines.map((l) => ({
               description: l.description,
+              note: serviceDetail(l),
               quantity: l.quantity,
               unitPrice: l.unitPrice.toFixed(2),
               amount: l.lineTotal.toFixed(2),
@@ -173,9 +237,25 @@ export class DocumentsService {
       case 'receipt': {
         const p = await this.prisma.payment.findUnique({
           where: { id },
-          include: { customer: true, receivedBy: { select: { fullName: true } } },
+          include: {
+            customer: true,
+            receivedBy: { select: { fullName: true } },
+            financeCompany: true,
+          },
         });
         if (!p) throw notFound('Payment');
+        // A split payment (client 2026-12-11): one receipt, the first R-number, every method.
+        const parts = p.splitId
+          ? await this.prisma.payment.findMany({
+              where: { splitId: p.splitId },
+              include: { financeCompany: true },
+              orderBy: { number: 'asc' },
+            })
+          : [p];
+        const first = parts[0]!;
+        const partIds = new Set(parts.map((x) => x.id));
+        const cashPart = parts.find((x) => x.method === 'CASH');
+        const partsTotal = round2(parts.reduce((t, x) => t.plus(x.amount.toString()), money('0')));
         const invoice = p.forInvoiceId
           ? await this.prisma.invoice.findUnique({
               where: { id: p.forInvoiceId },
@@ -185,17 +265,21 @@ export class DocumentsService {
         const before = invoice
           ? round2(
               invoice.allocations
-                .filter((a) => a.payment.number < p.number)
+                .filter((a) => a.payment.number < first.number && !partIds.has(a.paymentId))
                 .reduce((t, a) => t.plus(a.amount.toString()), money('0')),
             )
           : round2('0');
-        const thisApplied = invoice?.allocations.find((a) => a.paymentId === p.id);
+        const thisApplied = round2(
+          (invoice?.allocations ?? [])
+            .filter((a) => partIds.has(a.paymentId))
+            .reduce((t, a) => t.plus(a.amount.toString()), money('0')),
+        );
         const after = invoice
           ? round2(
               money(invoice.total.toString())
                 .minus(invoice.amountCredited.toString())
                 .minus(before)
-                .minus(thisApplied?.amount.toString() ?? '0'),
+                .minus(thisApplied),
             )
           : round2('0');
         const next = invoice?.deliveries
@@ -203,27 +287,31 @@ export class DocumentsService {
           .sort((a, c) => a.scheduledDate!.getTime() - c.scheduledDate!.getTime())[0];
         return {
           paper: 'Letter',
-          fileName: `receipt-R-${p.number}.pdf`,
-          title: `Receipt R-${p.number}`,
+          fileName: `receipt-R-${first.number}.pdf`,
+          title: `Receipt R-${first.number}`,
           html: receiptHtml(b, {
-            receipt: `R-${p.number}`,
-            dateTime: this.dateTime(p.receivedAt, tz),
-            date: this.date(p.receivedAt, tz),
+            receipt: `R-${first.number}`,
+            dateTime: shopDateTime(first.receivedAt, tz),
+            date: shopDate(first.receivedAt, tz),
             receivedBy: p.receivedBy.fullName,
             customer: { name: customerName(p.customer), phone: p.customer.phone },
             invoiceNumber: invoice?.number ?? null,
-            method: methodLabel(p.method),
-            reference: p.reference,
-            amount: p.amount.toFixed(2),
+            rows: parts.map((x) => ({
+              receipt: `R-${x.number}`,
+              method: paidByLabel(x),
+              reference: x.reference,
+              amount: x.amount.toFixed(2),
+            })),
+            amount: partsTotal.toFixed(2),
             pending: p.status === 'PENDING_VERIFICATION',
-            cashRounding: p.cashRounding.toFixed(2),
-            tendered: p.tendered?.toFixed(2) ?? null,
-            change: p.changeGiven?.toFixed(2) ?? null,
+            cashRounding: (cashPart?.cashRounding ?? money('0')).toFixed(2),
+            tendered: cashPart?.tendered?.toFixed(2) ?? null,
+            change: cashPart?.changeGiven?.toFixed(2) ?? null,
             invoiceTotal: invoice?.total.toFixed(2) ?? '0.00',
             paidBefore: before.toFixed(2),
             balanceAfter: (after.isNegative() ? round2('0') : after).toFixed(2),
             dueNote: after.greaterThan(0)
-              ? `Remaining balance of $${after.toFixed(2)} is due${next ? ` on delivery (${next.scheduledDate!.toISOString().slice(0, 10)})` : ''}.`
+              ? `Remaining balance of $${after.toFixed(2)} is due${next ? ` on delivery (${columnDay(next.scheduledDate!)})` : ''}.`
               : null,
           }),
         };
@@ -246,7 +334,7 @@ export class DocumentsService {
           title: `Estimate E-${e.number}`,
           html: estimateHtml(b, {
             number: e.number,
-            date: this.date(e.issuedAt, tz),
+            date: shopDate(e.issuedAt, tz),
             preparedBy: e.createdBy.fullName,
             customer: e.customer
               ? {
@@ -284,16 +372,18 @@ export class DocumentsService {
             createdBy: { select: { fullName: true } },
           },
         });
-        if (!q) throw notFound('Quotation');
+        if (!q) throw notFound('Estimate');
         const address = q.customer.addresses.find((a) => a.isDefault) ?? q.customer.addresses[0];
         return {
           paper: 'Letter',
-          fileName: `quotation-Q-${q.number}.pdf`,
-          title: `Quotation Q-${q.number}`,
+          fileName: `${quoteName(q).toLowerCase()}-${quoteLabel(q)}.pdf`,
+          title: `${quoteName(q)} ${quoteLabel(q)}`,
           html: quotationHtml(b, {
+            kind: q.kind,
             number: q.number,
-            date: this.date(q.issuedAt, tz),
-            validUntil: q.validUntil.toISOString().slice(0, 10),
+            date: shopDate(q.issuedAt, tz),
+            revised: q.revisedAt ? shopDate(q.revisedAt, tz) : null,
+            validUntil: columnDay(q.validUntil),
             preparedBy: q.createdBy.fullName,
             customer: {
               name: customerName(q.customer),
@@ -301,7 +391,10 @@ export class DocumentsService {
               address: address ? addressText(address) : null,
             },
             lines: q.lines.map((l) => {
-              const [name, sub] = l.description.split(' — ');
+              const [name, sub] =
+                l.lineType === 'SERVICE'
+                  ? [l.description, serviceDetail(l)]
+                  : l.description.split(' — ');
               return {
                 description: name ?? l.description,
                 sub: sub ?? '',
@@ -323,7 +416,12 @@ export class DocumentsService {
         const cn = await this.prisma.creditNote.findUnique({
           where: { id },
           include: {
-            invoice: { include: { customer: true } },
+            invoice: {
+              include: {
+                customer: true,
+                lines: { orderBy: { lineNo: 'asc' }, include: { components: true } },
+              },
+            },
             createdBy: { select: { fullName: true } },
             approvedBy: { select: { fullName: true } },
             refunds: true,
@@ -346,17 +444,38 @@ export class DocumentsService {
             label: `Refunded: ${methodLabel(f.method)}${f.cashRounding.isZero() ? '' : ` (cash rounding ${f.cashRounding.toFixed(2)})`}${f.reference ? ` · Ref ${f.reference}` : ''}`,
             amount: f.amount.toFixed(2),
           });
-        const refundedOut = cn.refunds.reduce(
-          (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
-          money('0'),
+        const credit = await this.creditGiven(cn.id);
+        const services = serviceRowsForPrint(
+          cn.reason === 'CANCELLATION' ? cn.invoice.lines : [],
+          cn.lines,
         );
-        const toCredit = r ? money(r.refunded.toString()).minus(refundedOut) : money('0');
-        if (toCredit.greaterThan(0))
+        // Orders cancelled before 2026-12-14 were saved without the GST of each row.
+        const stored = cn.lines.map((l) => money(l.taxAmount.toString()));
+        const rowTax = sum(stored).equals(cn.taxTotal.toString())
+          ? stored
+          : creditNoteRowTax(
+              cn.lines.map((l, n) => ({
+                amount: l.amount.toString(),
+                taxable: services.details[n]!.taxable,
+              })),
+              cn.taxTotal.toString(),
+            );
+        if (cn.exchange) {
+          const refundedOut = cn.refunds.reduce(
+            (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
+            money('0'),
+          );
+          const used = money(r?.refunded.toString() ?? '0').minus(refundedOut);
+          if (used.greaterThan(0))
+            settled.push({
+              label: `Used on the new invoice #${cn.exchange.newInvoice.number} (exchange)`,
+              amount: round2(used).toFixed(2),
+            });
+        } else if (credit)
+          // The customer's proof (owner 2026-12-14), for returns and cancelled orders.
           settled.push({
-            label: cn.exchange
-              ? `Used on the new invoice #${cn.exchange.newInvoice.number} (exchange)`
-              : 'Store credit',
-            amount: round2(toCredit).toFixed(2),
+            label: `Store credit ${formatMoney(credit.amount)} — balance now ${formatMoney(credit.balance)}`,
+            amount: credit.amount,
           });
         if (!r && cn.reason === 'CANCELLATION')
           settled.push({ label: 'Order cancelled', amount: cn.total.toFixed(2) });
@@ -366,7 +485,7 @@ export class DocumentsService {
           title: `Credit note CN-${cn.number}`,
           html: creditNoteHtml(b, {
             label: `CN-${cn.number}`,
-            date: this.date(cn.issuedAt, tz),
+            date: shopDate(cn.issuedAt, tz),
             invoiceNumber: cn.invoice.number,
             processedBy: cn.createdBy.fullName,
             approvedBy: cn.approvedBy?.fullName ?? null,
@@ -377,20 +496,30 @@ export class DocumentsService {
                 ? 'After the return window — allowed by the Owner'
                 : 'Within the return window'
               : null,
-            lines: cn.lines.map((l) => ({
-              description: l.component
-                ? l.component.line.lineType === 'SET'
-                  ? `${l.component.line.description} — ${l.component.pieceName}`
-                  : l.component.line.description
-                : l.description,
-              sub: l.component
-                ? `${l.component.sku.variant.name} · ${l.component.sku.code}${l.returnedToStatus === 'DAMAGED' ? ' · damaged' : ''}`
-                : '',
-              quantity: l.quantity,
-              amount: l.amount.toFixed(2),
-              tax: l.taxAmount.toFixed(2),
-              total: l.amount.plus(l.taxAmount).toFixed(2),
-            })),
+            lines: [
+              ...cn.lines.map((l, n) => ({
+                description: l.component
+                  ? l.component.line.lineType === 'SET'
+                    ? `${l.component.line.description} — ${l.component.pieceName}`
+                    : l.component.line.description
+                  : l.description,
+                sub: l.component
+                  ? `${l.component.sku.variant.name} · ${l.component.sku.code}${l.returnedToStatus === 'DAMAGED' ? ' · damaged' : ''}`
+                  : services.details[n]!.note,
+                quantity: l.quantity,
+                amount: l.amount.toFixed(2),
+                tax: rowTax[n]!.toFixed(2),
+                total: rowTax[n]!.plus(l.amount.toString()).toFixed(2),
+              })),
+              ...services.extra.map((s) => ({
+                description: s.description,
+                sub: s.note,
+                quantity: 1,
+                amount: '0.00',
+                tax: '0.00',
+                total: '0.00',
+              })),
+            ],
             subtotal: cn.subtotal.toFixed(2),
             taxTotal: cn.taxTotal.toFixed(2),
             total: cn.total.toFixed(2),
@@ -420,10 +549,10 @@ export class DocumentsService {
         const gstPct = taxRateOn(
           rates.map((r) => ({
             ratePct: r.ratePct.toString(),
-            effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10),
-            effectiveTo: r.effectiveTo?.toISOString().slice(0, 10) ?? null,
+            effectiveFrom: columnDay(r.effectiveFrom),
+            effectiveTo: columnDay(r.effectiveTo),
           })),
-          shopDate(new Date(), tz),
+          shopDate(this.clock.now(), tz),
         ).toString();
         const t = purchaseTotals(
           o.lines.map((l) => ({ quantity: l.quantity, unitCost: l.unitCost.toString() })),
@@ -436,8 +565,8 @@ export class DocumentsService {
           title: `Purchase order ${label}`,
           html: purchaseOrderHtml(b, {
             label,
-            date: o.orderedAt?.toISOString().slice(0, 10) ?? null,
-            expectedAt: o.expectedAt?.toISOString().slice(0, 10) ?? null,
+            date: columnDay(o.orderedAt),
+            expectedAt: columnDay(o.expectedAt),
             status: o.status,
             orderedBy: o.createdBy.fullName,
             supplier: {
@@ -498,7 +627,7 @@ export class DocumentsService {
             label: `DN-${d.number}`,
             pickup: d.type === 'PICKUP',
             when: d.scheduledDate
-              ? `${d.scheduledDate.toISOString().slice(0, 10)}${d.windowStart ? `, ${d.windowStart}–${d.windowEnd ?? ''}` : ''}`
+              ? `${columnDay(d.scheduledDate)}${d.windowStart ? `, ${d.windowStart}–${d.windowEnd ?? ''}` : ''}`
               : 'to be arranged',
             invoiceNumber: d.invoice.number,
             customer: { name: customerName(d.invoice.customer), phone: d.invoice.customer.phone },
@@ -510,7 +639,7 @@ export class DocumentsService {
               quantity: i.quantity,
             })),
             balance: invoiceOwing(d.invoice).toFixed(2),
-            deliveredBy: d.deliveryPerson?.name ?? null,
+            deliveredBy: deliveredBy(d.deliveryPerson),
           }),
         };
       }
@@ -536,12 +665,53 @@ export class DocumentsService {
             },
           },
         },
-        allocations: { include: { payment: true } },
-        deliveries: true,
+        allocations: { include: { payment: { include: { financeCompany: true } } } },
+        deliveries: { include: { deliveryPerson: true } },
+        creditNotes: { select: { number: true, issuedAt: true, total: true } },
+        quotation: { select: { kind: true, number: true } },
       },
     });
     if (!i) throw notFound('Invoice');
     return i;
+  }
+
+  /**
+   * An invoice line in the client's layout: category in capitals, then product name + colour
+   * (+ SKU code for a single item); a set lists its pieces in small text.
+   */
+  private invoiceLine(
+    l: Awaited<ReturnType<DocumentsService['invoice']>>['lines'][number],
+  ): InvoiceLineDoc {
+    if (l.lineType === 'SERVICE')
+      return {
+        category: 'Service',
+        name: l.description,
+        // The note is printed under the line.
+        pieces: [serviceDetail(l)].filter(Boolean),
+        quantity: l.quantity,
+        unitPrice: l.unitPrice.toFixed(2),
+        discount: null,
+        amount: l.lineTotal.toFixed(2),
+      };
+    const first = l.components[0];
+    const colour = first?.sku.variant.name ?? '';
+    const code = l.lineType === 'SET' ? null : (first?.sku.code ?? null);
+    const size = l.lineType === 'SET' || !first ? null : sizeOf(first.sku);
+    return {
+      category: first?.sku.product.category.name ?? (l.lineType === 'SET' ? 'Set' : 'Item'),
+      name: `${l.description}${colour ? ` — ${colour}` : ''}${size ? ` · ${size}` : ''}${code ? ` (${code})` : ''}${l.lineType === 'SET' && l.priceRule ? ' · pieces removed' : ''}`,
+      pieces:
+        l.lineType === 'SET'
+          ? l.components.map(
+              (c) =>
+                `${c.quantity / l.quantity} × ${c.pieceName} (${c.sku.code})${sizeOf(c.sku) ? ` · ${sizeOf(c.sku)}` : ''}`,
+            )
+          : [],
+      quantity: l.quantity,
+      unitPrice: l.unitPrice.toFixed(2),
+      discount: l.discountAmount.greaterThan(0) ? l.discountAmount.toFixed(2) : null,
+      amount: l.lineTotal.toFixed(2),
+    };
   }
 
   /** A sold line for print: sets as one line with their pieces under it. */
@@ -579,4 +749,71 @@ function sizeOf(sku: {
   return !sku.product.category.usesDimensions && sku.piece.dimensions
     ? `Size ${sku.piece.dimensions}`
     : null;
+}
+
+/** "Swift Movers Ltd. · (403) 555-0101" — who delivers, printed on the invoice and delivery note. */
+export function deliveredBy(
+  person: { name: string; phone: string | null } | null | undefined,
+): string | null {
+  return person ? [person.name, person.phone].filter(Boolean).join(' · ') : null;
+}
+
+/** "Finance (Acme Financial)" for a finance payment, else the method's name. */
+function paidByLabel(p: { method: string; financeCompany?: { name: string } | null }) {
+  return p.method === 'FINANCE' && p.financeCompany
+    ? `Finance (${p.financeCompany.name})`
+    : methodLabel(p.method);
+}
+
+/** "card", "e-Transfer", "cash", "store credit", "Finance (Acme Financial)" — invoice payment lines. */
+export function paymentWord(p: { method: string; financeCompany?: { name: string } | null }) {
+  if (p.method === 'FINANCE')
+    return p.financeCompany ? `Finance (${p.financeCompany.name})` : 'Finance';
+  return (
+    { CARD: 'card', ETRANSFER: 'e-Transfer', CASH: 'cash', STORE_CREDIT: 'store credit' }[
+      p.method
+    ] ?? p.method
+  );
+}
+
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/** "November 8, 2026" in the shop's time zone (a DATE column: pass 'UTC'). */
+export function longDate(d: Date, tz: string): string {
+  const p = localParts(d, tz);
+  return `${MONTHS[p.month - 1]} ${p.day}, ${p.year}`;
+}
+
+const PROVINCES: Record<string, string> = {
+  AB: 'Alberta',
+  BC: 'British Columbia',
+  MB: 'Manitoba',
+  NB: 'New Brunswick',
+  NL: 'Newfoundland and Labrador',
+  NS: 'Nova Scotia',
+  NT: 'Northwest Territories',
+  NU: 'Nunavut',
+  ON: 'Ontario',
+  PE: 'Prince Edward Island',
+  QC: 'Quebec',
+  SK: 'Saskatchewan',
+  YT: 'Yukon',
+};
+
+/** "AB" → "Alberta" (as on the client's invoice); anything else unchanged. */
+export function provinceName(code: string): string {
+  return PROVINCES[code.toUpperCase()] ?? code;
 }

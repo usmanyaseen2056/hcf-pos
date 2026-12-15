@@ -5,8 +5,10 @@ import { api } from '../api/client';
 import type { Me } from '../api/session';
 import { PrintHeader } from '../layout/PrintHeader';
 import { LoadState } from '../settings/common';
-import { Bars, Change, ExportButtons, Kpi, METHOD_LABEL, PeriodPicker, usePeriod } from './common';
+import { Change, ExportButtons, Kpi, METHOD_LABEL, PeriodPicker, usePeriod } from './common';
 import type { SalesReport } from './ReportPages';
+import { SalesChart } from './SalesChart';
+import { groupingOf } from './chartRules';
 
 /** Reports (docs/screens/Reports.dc.html): the period's numbers and every report. */
 export function ReportsPage({ me }: { me: Me }) {
@@ -103,7 +105,14 @@ export function ReportsPage({ me }: { me: Me }) {
               label="Sales (before GST)"
               value={formatMoney(r.totals.sales)}
               testId="hub-sales"
-              note={<Change pct={r.previous.changePct} than="the period before" />}
+              note={
+                <Change
+                  pct={r.previous.changePct}
+                  current={r.totals.sales}
+                  previous={r.previous.sales}
+                  than="the period before"
+                />
+              }
             />
             <Kpi label="GST (after returns)" value={formatMoney(r.totals.gst)} />
             {r.profit && (
@@ -121,13 +130,8 @@ export function ReportsPage({ me }: { me: Me }) {
           </div>
           <div className="two-col">
             <section className="card">
-              <h2 className="card__title">Sales by day</h2>
-              <Bars
-                label="Sales by day"
-                items={r.days
-                  .slice(-31)
-                  .map((d) => ({ key: d.day, label: d.label, value: d.sales }))}
-              />
+              <h2 className="card__title">Sales by {groupingOf(r.days.length)}</h2>
+              <SalesChart days={r.days} />
             </section>
             <section className="card">
               <h2 className="card__title">Payment methods</h2>

@@ -6,6 +6,7 @@
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP_HEADER, createUser, signIn, startTestApp, type TestApp } from './support/app.js';
+import { makeItem, makeSet } from './support/sets.js';
 
 let t: TestApp;
 let owner: ReturnType<TestApp['browser']>;
@@ -66,63 +67,50 @@ afterAll(async () => {
   await t.close();
 });
 
-/** A dining set: table + 4 or 6 chairs, with the given stock, alert and Re-stock to per piece. */
-function diningSet(
+/**
+ * A dining table and a chair (single items from the test supplier), and two sets built from them:
+ * "<name> 4" = table + 4 chairs (1,499.00) and "<name> 6" = table + 6 chairs (1,799.00).
+ */
+async function diningSet(
   name: string,
   table: { stock: number; low: number; restock: number },
   chair: { stock: number; low: number; restock: number },
 ) {
-  const sku = (key: string, price: string, cost: string, s: typeof table) => ({
-    variantKey: 'g',
-    pieceKey: key,
-    code: '',
-    price,
-    cost,
-    lowStockLevel: s.low,
-    restockLevel: s.restock,
-    isActive: true,
-    openingShowroom: 0,
-    openingWarehouse: s.stock,
-  });
-  return {
-    name,
-    categoryId: ids.sofas,
-    supplierId: null,
-    newSupplierName: supplier,
-    taxCategoryId: ids.gst,
-    description: null,
-    sellAs: 'SET',
-    attributes: {},
-    allowPieceRemoval: false,
-    pieceRemovalRule: 'KEEP_SET_DISCOUNT',
-    isActive: true,
-    pieces: [
-      { key: 't', name: 'Table', dimensions: null, sellSeparately: true },
-      { key: 'c', name: 'Chair', dimensions: null, sellSeparately: true },
-    ],
-    variants: [{ key: 'g', name: 'Grey', isActive: true }],
-    skus: [sku('t', '899.00', '400.00', table), sku('c', '199.00', '80.00', chair)],
-    setSizes: [
-      {
-        name: 'Table + 4 chairs',
-        price: '1499.00',
-        isActive: true,
-        components: [
-          { pieceKey: 't', quantity: 1 },
-          { pieceKey: 'c', quantity: 4 },
-        ],
+  const item = (n: string, price: string, cost: string, s: typeof table) =>
+    makeItem(owner, {
+      name: n,
+      categoryId: ids.sofas,
+      taxCategoryId: ids.gst,
+      newSupplierName: supplier,
+      price,
+      cost,
+      warehouse: s.stock,
+      lowStockLevel: s.low,
+      restockLevel: s.restock,
+    });
+  const t = await item(`${name} Table`, '899.00', '400.00', table);
+  const c = await item(`${name} Chair`, '199.00', '80.00', chair);
+  for (const [chairs, price] of [
+    [4, '1499.00'],
+    [6, '1799.00'],
+  ] as const) {
+    const res = await makeSet(owner, {
+      name: `${name} ${chairs}`,
+      categoryId: ids.sofas,
+      taxCategoryId: ids.gst,
+      items: [
+        { item: t, quantity: 1 },
+        { item: c, quantity: chairs },
+      ],
+      setDiscount: {
+        type: 'AMOUNT',
+        value: (899 + 199 * chairs - Number(price)).toFixed(2),
       },
-      {
-        name: 'Table + 6 chairs',
-        price: '1799.00',
-        isActive: true,
-        components: [
-          { pieceKey: 't', quantity: 1 },
-          { pieceKey: 'c', quantity: 6 },
-        ],
-      },
-    ],
-  };
+      allowPieceRemoval: false,
+    });
+    expect(res.status).toBe(201);
+  }
+  return { table: t, chair: c };
 }
 
 describe('the Re-stock list', () => {
@@ -132,29 +120,19 @@ describe('the Re-stock list', () => {
   beforeAll(async () => {
     // Table: 1 left, alert 1, Re-stock to 4 → Low, order 3. Chair: 4 left, alert 2 → blocks the
     // 6-chair set (vector 15.8), order 2. A third set with plenty of stock is not listed.
-    const saved = await owner
-      .post('/api/products')
-      .set(APP_HEADER)
-      .send(diningSet(name, { stock: 1, low: 1, restock: 4 }, { stock: 4, low: 2, restock: 0 }));
-    expect(saved.status).toBe(201);
-    const fine = await owner
-      .post('/api/products')
-      .set(APP_HEADER)
-      .send(
-        diningSet(
-          `${name} Plenty`,
-          { stock: 9, low: 1, restock: 4 },
-          { stock: 20, low: 2, restock: 0 },
-        ),
-      );
-    expect(fine.status).toBe(201);
+    await diningSet(name, { stock: 1, low: 1, restock: 4 }, { stock: 4, low: 2, restock: 0 });
+    await diningSet(
+      `${name} Plenty`,
+      { stock: 9, low: 1, restock: 4 },
+      { stock: 20, low: 2, restock: 0 },
+    );
     const res = await owner.get('/api/inventory/restock');
     expect(res.status).toBe(200);
     list = res.body as List;
   });
 
   it('suggests Re-stock to − available − on order for a low piece (15.1)', () => {
-    const table = lines(list).find((l) => l.product === name && l.piece === 'Table')!;
+    const table = lines(list).find((l) => l.product === `${name} Table`)!;
     expect(table).toMatchObject({
       available: 1,
       target: 4,
@@ -166,26 +144,24 @@ describe('the Re-stock list', () => {
   });
 
   it('lists the chair that blocks "Table + 6 chairs" and suggests only the missing pieces (15.8)', () => {
-    const chair = lines(list).find((l) => l.product === name && l.piece === 'Chair')!;
+    const chair = lines(list).find((l) => l.product === `${name} Chair`)!;
     expect(chair).toMatchObject({ available: 4, target: 6, suggested: 2, reasons: ['blocks-set'] });
-    expect(chair.blocked).toEqual([
-      'Table + 6 chairs blocked: needs 6 × Chair (Grey), only 4 available',
-    ]);
-    expect(lines(list).filter((l) => l.product === `${name} Plenty`)).toEqual([]);
+    expect(chair.blocked).toEqual([`Set blocked: ${name} 6 (Grey) — needs 6, only 4 available`]);
+    expect(lines(list).filter((l) => l.product.startsWith(`${name} Plenty`))).toEqual([]);
   });
 
   it('shows the demo Beige sofa set blocked by its sold-out chair, and not its other pieces (15.7)', () => {
     const beige = lines(list).filter(
-      (l) => l.product === 'Modern Sofa Set' && l.variant === 'Beige',
+      (l) => l.product.startsWith('Modern ') && l.variant === 'Beige',
     );
-    expect(beige.map((l) => l.piece)).toEqual(['Chair']);
+    expect(beige.map((l) => l.product)).toEqual(['Modern Chair']);
     expect(beige[0]).toMatchObject({ available: 0, suggested: 4, reasons: ['out', 'blocks-set'] });
-    expect(beige[0]!.blocked).toEqual(['Set blocked: Chair (Beige) out of stock']);
+    expect(beige[0]!.blocked).toEqual(['Set blocked: Modern Sofa Set (Beige) — out of stock']);
   });
 
   it('groups by supplier, and the count matches the lines', () => {
     const group = list.groups.find((g) => g.supplier === supplier)!;
-    expect(group.lines.map((l) => l.piece)).toEqual(['Chair', 'Table']);
+    expect(group.lines.map((l) => l.product)).toEqual([`${name} Chair`, `${name} Table`]);
     expect(list.count).toBe(lines(list).length);
     const names = list.groups.map((g) => g.supplier);
     expect(names).toEqual(
@@ -194,7 +170,7 @@ describe('the Re-stock list', () => {
   });
 
   it('shows the last purchase cost to the Owner only', async () => {
-    const table = lines(list).find((l) => l.product === name && l.piece === 'Table')!;
+    const table = lines(list).find((l) => l.product === `${name} Table`)!;
     expect(table.lastCost).toBe('400.00');
     const res = await stockManager.get('/api/inventory/restock');
     expect(res.status).toBe(200);
@@ -212,7 +188,7 @@ describe('the Re-stock list', () => {
   });
 
   it('exports the whole list to Excel with the quantities changed on screen', async () => {
-    const table = lines(list).find((l) => l.product === name && l.piece === 'Table')!;
+    const table = lines(list).find((l) => l.product === `${name} Table`)!;
     const res = await owner
       .post('/api/inventory/restock.xlsx')
       .set(APP_HEADER)
@@ -246,17 +222,38 @@ describe('the Re-stock list', () => {
 });
 
 describe('"Re-stock to" on products', () => {
+  const single = (name: string, low: number, restock: number) => ({
+    name,
+    categoryId: ids.sofas,
+    supplierId: null,
+    newSupplierName: null,
+    taxCategoryId: ids.gst,
+    description: null,
+    attributes: {},
+    isActive: true,
+    pieces: [{ key: 'main', name, dimensions: null }],
+    variants: [{ key: 'g', name: 'Grey', isActive: true }],
+    skus: [
+      {
+        variantKey: 'g',
+        pieceKey: 'main',
+        code: '',
+        price: '199.00',
+        cost: '80.00',
+        lowStockLevel: low,
+        restockLevel: restock,
+        isActive: true,
+        openingShowroom: 0,
+        openingWarehouse: 5,
+      },
+    ],
+  });
+
   it('must be more than the low-stock alert, or empty', async () => {
     const res = await owner
       .post('/api/products')
       .set(APP_HEADER)
-      .send(
-        diningSet(
-          `Restock Bad ${Date.now() % 100_000}`,
-          { stock: 1, low: 2, restock: 2 },
-          { stock: 1, low: 1, restock: 0 },
-        ),
-      );
+      .send(single(`Restock Bad ${Date.now() % 100_000}`, 2, 2));
     expect(res.status).toBe(400);
     expect(JSON.stringify(res.body)).toContain(
       'Re-stock to (2) must be more than the low-stock alert (2), or empty.',
@@ -264,18 +261,14 @@ describe('"Re-stock to" on products', () => {
   });
 
   it('is saved and read back with the product', async () => {
-    const name = `Restock Saved ${Date.now() % 100_000}`;
     const saved = await owner
       .post('/api/products')
       .set(APP_HEADER)
-      .send(diningSet(name, { stock: 5, low: 1, restock: 6 }, { stock: 12, low: 4, restock: 18 }));
+      .send(single(`Restock Saved ${Date.now() % 100_000}`, 4, 18));
     expect(saved.status).toBe(201);
     const product = (await owner.get(`/api/products/${saved.body.id as string}`)).body as {
       skus: { restockLevel: number; lowStockLevel: number }[];
     };
-    expect(product.skus.map((s) => [s.lowStockLevel, s.restockLevel]).sort()).toEqual([
-      [1, 6],
-      [4, 18],
-    ]);
+    expect(product.skus.map((s) => [s.lowStockLevel, s.restockLevel])).toEqual([[4, 18]]);
   });
 });

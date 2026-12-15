@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../api/client';
 import { useChangePassword, useSignIn, useSignOut, useUnlock, type Me } from '../api/session';
-import { Logo } from '../layout/Logo';
+import { FirstRunScreen } from './FirstRunScreen';
+import { Alert, AuthPage, Brand, Field } from './parts';
 import { savedWorkstation, saveWorkstation, type WorkstationChoice } from './workstation';
 
 interface UserTile {
@@ -13,57 +14,6 @@ interface UserTile {
   role: string;
 }
 
-function Brand({ subtitle }: { subtitle: string }) {
-  return (
-    <div className="auth-brand">
-      <Logo className="auth-brand__logo" fallback="HCF" />
-      <div>
-        <p className="auth-brand__name">Home Comfort Furniture</p>
-        <p className="muted auth-brand__sub">{subtitle}</p>
-      </div>
-    </div>
-  );
-}
-
-function AuthPage({ children, dark = false }: { children: ReactNode; dark?: boolean }) {
-  return (
-    <div className={`auth-page${dark ? ' auth-page--dark' : ''}`}>
-      <div className="auth-column">{children}</div>
-    </div>
-  );
-}
-
-function Field(props: {
-  id: string;
-  label: string;
-  type?: string;
-  value: string;
-  onChange: (value: string) => void;
-  autoFocus?: boolean;
-  autoComplete?: string;
-}) {
-  return (
-    <div className="field">
-      <label htmlFor={props.id}>{props.label}</label>
-      <input
-        id={props.id}
-        className="input"
-        type={props.type ?? 'text'}
-        value={props.value}
-        autoFocus={props.autoFocus}
-        autoComplete={props.autoComplete}
-        onChange={(e) => props.onChange(e.target.value)}
-      />
-    </div>
-  );
-}
-
-const Alert = ({ children }: { children: ReactNode }) => (
-  <p className="alert alert--danger" role="alert">
-    {children}
-  </p>
-);
-
 /** "Who is signing in?" — user tiles, then the password (docs/screens/Main.dc.html). */
 export function SignInScreen({ notice }: { notice?: string | undefined }) {
   const [workstation, setWorkstation] = useState<WorkstationChoice | null>(savedWorkstation);
@@ -71,6 +21,13 @@ export function SignInScreen({ notice }: { notice?: string | undefined }) {
   const [selected, setSelected] = useState<UserTile | null>(null);
   const [password, setPassword] = useState('');
   const signIn = useSignIn();
+  const setupStatus = useQuery({
+    queryKey: ['setup', 'status'],
+    queryFn: () =>
+      api<{ needsSetup: boolean; nextInvoiceNumber?: number }>('/setup/status', {
+        background: true,
+      }),
+  });
   const users = useQuery({
     queryKey: ['auth', 'users'],
     queryFn: () => api<UserTile[]>('/auth/users', { background: true }),
@@ -81,6 +38,9 @@ export function SignInScreen({ notice }: { notice?: string | undefined }) {
     queryKey: ['workstations'],
     queryFn: () => api<WorkstationChoice[]>('/workstations'),
   });
+
+  if (setupStatus.isSuccess && setupStatus.data.needsSetup)
+    return <FirstRunScreen nextInvoiceNumber={setupStatus.data.nextInvoiceNumber ?? 1} />;
 
   // A new computer: wait for the list of PCs, so "Who is signing in?" never flashes up before
   // "Which computer is this?".

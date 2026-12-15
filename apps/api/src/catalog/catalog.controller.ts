@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Res,
   UploadedFile,
   UseInterceptors,
@@ -26,8 +27,11 @@ import { ImportService } from './import/import.service.js';
 import { MAX_IMPORT_BYTES } from './import/template.js';
 import { ProductInputSchema } from './product-input.js';
 import { MAX_PHOTO_BYTES, ProductsService } from './products.service.js';
+import { SetInputSchema } from './set-input.js';
+import { SetsService } from './sets.service.js';
 
 class ProductDto extends zodDto(ProductInputSchema) {}
+class SetDto extends zodDto(SetInputSchema) {}
 class CategoryDto extends zodDto(
   z.object({
     name: z.string().trim().min(1).max(60),
@@ -53,6 +57,14 @@ class CategoryDto extends zodDto(
   }),
 ) {}
 
+class QuickCategoryDto extends zodDto(
+  z.object({
+    name: z.string().trim().min(1, 'Write the category name').max(60),
+    usesDimensions: z.boolean().default(true),
+    sizeOptions: z.array(z.string().trim().min(1).max(30)).max(20).default([]),
+  }),
+) {}
+
 type Upload = { buffer: Buffer; originalname: string } | undefined;
 const needFile = (file: Upload) => {
   if (!file) throw new AppError('FILE_MISSING', 'Choose a file.', HttpStatus.BAD_REQUEST);
@@ -64,6 +76,7 @@ export class CatalogController {
   constructor(
     private readonly categories: CategoriesService,
     private readonly products: ProductsService,
+    private readonly sets: SetsService,
     private readonly imports: ImportService,
     private readonly prisma: PrismaService,
   ) {}
@@ -73,6 +86,16 @@ export class CatalogController {
   @Get('categories')
   listCategories() {
     return this.categories.list();
+  }
+
+  /**
+   * "+ Add new category" on the product form (client request 1): people who add products may add
+   * a category by name and size type. Its extra fields are set in Settings → Categories.
+   */
+  @RequirePermission('PRODUCTS_MANAGE')
+  @Post('categories')
+  quickAddCategory(@Body() body: QuickCategoryDto, @Auth() auth: AuthContext) {
+    return this.categories.save(null, { ...body, isActive: true, attributes: [] }, auth);
   }
 
   @SignedIn()
@@ -149,6 +172,35 @@ export class CatalogController {
       body.mode === 'good-only' ? 'good-only' : 'all',
       auth,
     );
+  }
+
+  // ── Sets built from existing products (calculations.md §18) ──────────
+  @RequirePermission('PRODUCTS_MANAGE')
+  @Get('sets/items')
+  setItems(@Query('search') search: string | undefined, @Auth() auth: AuthContext) {
+    return this.sets.searchItems(search ?? '', auth);
+  }
+
+  @RequirePermission('PRODUCTS_MANAGE')
+  @Get('sets/:id')
+  set(@Param('id', ParseUUIDPipe) id: string, @Auth() auth: AuthContext) {
+    return this.sets.get(id, auth);
+  }
+
+  @RequirePermission('PRODUCTS_MANAGE')
+  @Post('sets')
+  createSet(@Body() body: SetDto, @Auth() auth: AuthContext) {
+    return this.sets.save(null, body, auth);
+  }
+
+  @RequirePermission('PRODUCTS_MANAGE')
+  @Put('sets/:id')
+  updateSet(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: SetDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.sets.save(id, body, auth);
   }
 
   // ── Products ─────────────────────────────────────────────────────────

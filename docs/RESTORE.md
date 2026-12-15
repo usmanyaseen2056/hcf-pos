@@ -34,9 +34,11 @@ You find backups in three places:
    ```
 4. Run (put your file's name):
    ```
-   .\scripts\windows\restore.ps1 -BackupFile "C:\Restore\HCF-backup-2026-12-03-2100.hcfbak" -Replace
+   powershell -ExecutionPolicy Bypass -File .\scripts\windows\restore.ps1 -BackupFile "C:\Restore\HCF-backup-2026-12-03-2100.hcfbak" -Replace
    ```
-5. Type `RESTORE`, then the **backup password** (nothing shows while you type) and press Enter.
+5. Type `RESTORE`, then the **backup password**, then the **PostgreSQL superuser password** that
+   was written down when the app was installed on this PC (nothing shows while you type; neither is
+   stored). On a new PC it is the one chosen when installing on that PC.
 6. Wait for **"Restore finished"**. It stops the app, checks the whole file first, puts back the
    database and the data folder, and starts the app again. The old data folder is **kept** as
    `data.before-restore-…` (nothing is deleted).
@@ -49,6 +51,7 @@ You find backups in three places:
 
 | Message | What to do |
 |---|---|
+| password authentication failed for user "postgres" | The PostgreSQL superuser password is wrong. Use the one written down when the app was installed on this PC. |
 | The backup password is not right for this file. | Type it again. A backup made before the password was changed needs the old password. |
 | The backup file is damaged / incomplete. | Use the backup of the day before, or the copy from another place (USB, Drive). |
 | The database … already exists. … run it again with -Replace | Add `-Replace` (step 4) if you really want to replace what is there. |

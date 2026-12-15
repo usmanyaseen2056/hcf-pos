@@ -1,17 +1,20 @@
 import type { Decimal } from 'decimal.js';
 import { CalculationError, check } from './errors.js';
 import { money, percentOf, round2, sum, type MoneyInput } from './money.js';
+import type { ServiceAmount } from './services.js';
 
 export interface TotalsLine {
   lineGross: MoneyInput;
   /** All discount on the line: its own discount plus its share of any bill discount. */
   discountAmount: MoneyInput;
-  /** Every line is taxable for now. An exempt line (false) is refused until the accountant decides. */
+  /** Every product is taxable. An exempt product (false) is refused until the accountant decides. */
   taxable?: boolean;
 }
 
 export interface TotalsInput {
   lines: readonly TotalsLine[];
+  /** Service lines (§20): their amount may be negative, and each says if GST applies. */
+  services?: readonly ServiceAmount[];
   deliveryCharge?: MoneyInput;
   /** GST rate in percent, e.g. "5" — snapshotted on the document. */
   taxRatePct: MoneyInput;
@@ -22,16 +25,19 @@ export interface Totals {
   discountTotal: Decimal;
   deliveryCharge: Decimal;
   subtotal: Decimal;
+  /** The part of the subtotal GST is charged on (all of it unless a service has no GST). */
+  taxableBase: Decimal;
   taxTotal: Decimal;
   total: Decimal;
 }
 
 /**
  * calculations.md §3 (used for invoices, estimates, quotations and exchanges):
- *   itemsTotal    = Σ lineGross
+ *   itemsTotal    = Σ lineGross + Σ services (§20)
  *   discountTotal = Σ discountAmount
- *   subtotal      = itemsTotal − discountTotal + deliveryCharge   (taxable base)
- *   taxTotal      = round2(subtotal × ratePct / 100)              — once per document
+ *   subtotal      = itemsTotal − discountTotal + deliveryCharge  
+ *   taxableBase   = subtotal − services without GST               (never below 0)
+ *   taxTotal      = round2(taxableBase × ratePct / 100)           — once per document
  *   total         = subtotal + taxTotal
  */
 export function documentTotals(input: TotalsInput): Totals {
@@ -59,15 +65,27 @@ export function documentTotals(input: TotalsInput): Totals {
     );
   }
 
-  const itemsTotal = round2(sum(input.lines.map((l) => l.lineGross)));
+  const services = input.services ?? [];
+  const itemsTotal = round2(
+    sum([...input.lines.map((l) => l.lineGross), ...services.map((s) => s.amount)]),
+  );
   const discountTotal = round2(sum(input.lines.map((l) => l.discountAmount)));
+  // The delivery charge is not for a price adjustment to use up: it can be refunded on its own.
+  if (itemsTotal.lessThan(discountTotal))
+    throw new CalculationError(
+      'TOTAL_BELOW_ZERO',
+      'The price adjustment is bigger than the items: the total cannot go below $0.',
+    );
   const subtotal = itemsTotal.minus(discountTotal).plus(deliveryCharge);
-  const taxTotal = percentOf(subtotal, ratePct);
+  const base = subtotal.minus(sum(services.filter((s) => !s.taxable).map((s) => s.amount)));
+  const taxableBase = base.isNegative() ? round2('0') : base;
+  const taxTotal = percentOf(taxableBase, ratePct);
   return {
     itemsTotal,
     discountTotal,
     deliveryCharge,
     subtotal,
+    taxableBase,
     taxTotal,
     total: subtotal.plus(taxTotal),
   };

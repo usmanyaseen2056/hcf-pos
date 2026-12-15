@@ -4,7 +4,7 @@
  * Last purchase cost only with SEE_COST_PROFIT.
  */
 import { Injectable } from '@nestjs/common';
-import { restockSuggestion, type RestockReason } from '@hcf/core';
+import { restockSuggestion, type RestockReason, shopDateTime } from '@hcf/core';
 import ExcelJS from 'exceljs';
 import type { AuthContext } from '../auth/auth-context.js';
 import { Clock } from '../common/clock.js';
@@ -19,7 +19,7 @@ export interface RestockLine {
   productId: string;
   product: string;
   variant: string;
-  /** Set pieces only ("Chair"); null for single items. */
+  /** Always null: every piece of a set is a single item now (kept for the screen and Excel). */
   piece: string | null;
   supplier: string | null;
   /** Units at each location, damaged ones included (as on the Inventory list). */
@@ -48,16 +48,13 @@ export interface RestockGroup {
   lines: RestockLine[];
 }
 
-/** Why a set size cannot be sold, written on the piece that blocks it. */
-function blockedMessages(row: InventoryRow, sku: SkuStock): string[] {
-  if (row.sellAs !== 'SET') return [];
-  const name = `${sku.piece} (${row.variant})`;
-  return row.setSizes.flatMap((size) => {
-    const c = size.components.find((x) => x.pieceId === sku.pieceId);
-    if (!c || sku.available >= c.quantity) return [];
-    const prefix = row.setSizes.length > 1 ? `${size.name} blocked` : 'Set blocked';
-    if (sku.available <= 0) return [`${prefix}: ${name} out of stock`];
-    return [`${prefix}: needs ${c.quantity} × ${name}, only ${sku.available} available`];
+/** Why a set cannot be sold, written on the item that blocks it (calculations §15, §18). */
+function blockedMessages(_row: InventoryRow, sku: SkuStock): string[] {
+  return sku.inSets.flatMap((use) => {
+    if (sku.available >= use.quantity) return [];
+    const prefix = `Set blocked: ${use.set} (${use.variant})`;
+    if (sku.available <= 0) return [`${prefix} — out of stock`];
+    return [`${prefix} — needs ${use.quantity}, only ${sku.available} available`];
   });
 }
 
@@ -123,7 +120,7 @@ export class RestockService {
       productId: row.productId,
       product: row.product,
       variant: row.variant,
-      piece: row.sellAs === 'SET' ? sku.piece : null,
+      piece: null,
       supplier: row.supplier,
       showroom: sku.showroom + sku.showroomDamaged,
       warehouse: sku.warehouse + sku.warehouseDamaged,
@@ -188,10 +185,14 @@ export class RestockService {
   async excel(viewer: AuthContext, quantities: Record<string, number> = {}): Promise<Buffer> {
     const r = await this.list(viewer);
     const seeCost = viewer.permissions.has('SEE_COST_PROFIT');
+    const settings = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Home Comfort POS';
     const sheet = wb.addWorksheet('Re-stock');
-    sheet.addRow(['Re-stock list', `As of ${r.asOf.slice(0, 16).replace('T', ' ')} UTC`]).font = {
+    sheet.addRow([
+      'Re-stock list',
+      `As of ${shopDateTime(new Date(r.asOf), settings?.timeZone)}`,
+    ]).font = {
       bold: true,
     };
     sheet.addRow([`${r.count} item${r.count === 1 ? '' : 's'}`]);

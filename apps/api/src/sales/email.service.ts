@@ -3,16 +3,16 @@
  * An email is queued first (OutboxEvent, entity "Email") and sent by the background job when the
  * internet and the SMTP settings work. It never blocks a sale: offline it simply stays "queued".
  */
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
-import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DocumentsService, type DocumentKind } from './documents/documents.service.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 export const EmailSchema = z.object({
   kind: z.enum(['invoice', 'receipt', 'estimate', 'quotation']),
@@ -20,8 +20,27 @@ export const EmailSchema = z.object({
   to: z.email('Write a valid email address').max(120),
 });
 
-/** Give up retrying after this many failed tries (about two days at one try a minute is plenty). */
+/**
+ * Give up after this many failed tries (about two days at one try a minute). Tries without internet
+ * are not counted: those emails wait until it is back (CLAUDE.md rule 13).
+ */
 export const MAX_ATTEMPTS = 3000;
+
+/** The mail server could not be reached at all (no internet, no DNS, timeout). */
+const OFFLINE_CODES = new Set([
+  'EDNS',
+  'ECONNECTION',
+  'ETIMEDOUT',
+  'ESOCKET',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+]);
+const isOffline = (error: unknown) =>
+  OFFLINE_CODES.has(String((error as { code?: unknown } | null)?.code));
 
 interface EmailPayload {
   to: string;
@@ -33,6 +52,7 @@ interface EmailPayload {
 @Injectable()
 export class EmailService {
   private transport: Transporter | null = null;
+  private sending: Promise<{ sent: number; failed: number }> | null = null;
   /** Tests replace the transport (no real email leaves a test run). */
   testTransport: Transporter | null = null;
 
@@ -47,7 +67,7 @@ export class EmailService {
   /** Put an email in the queue. Returns at once, online or not. */
   async queue(input: { kind: DocumentKind; id: string; to: string }, by: AuthContext) {
     const doc = await this.documents.html(input.kind, input.id);
-    const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const s = await requireBusiness(this.prisma);
     const payload: EmailPayload = {
       to: input.to,
       kind: input.kind,
@@ -104,8 +124,16 @@ export class EmailService {
     return this.transport;
   }
 
-  /** Send everything still queued (the background job runs this every minute). */
-  async sendQueued(): Promise<{ sent: number; failed: number }> {
+  /**
+   * Send everything still queued (the background job runs this every minute). One run at a time, so
+   * "Send now" and the job never send the same email twice.
+   */
+  sendQueued(): Promise<{ sent: number; failed: number }> {
+    this.sending ??= this.sendAll().finally(() => (this.sending = null));
+    return this.sending;
+  }
+
+  private async sendAll(): Promise<{ sent: number; failed: number }> {
     const rows = await this.prisma.outboxEvent.findMany({
       where: { entity: 'Email', sentAt: null, attempts: { lt: MAX_ATTEMPTS } },
       orderBy: { id: 'asc' },
@@ -120,7 +148,7 @@ export class EmailService {
         if (!transport)
           throw new Error('Email is not set up yet (SMTP settings in .env on the main PC).');
         const pdf = await this.documents.pdfOf(p.kind, p.id);
-        const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+        const s = await requireBusiness(this.prisma);
         await transport.sendMail({
           from:
             this.config.values.SMTP_FROM ?? this.config.values.SMTP_USER ?? s.email ?? undefined,
@@ -138,25 +166,17 @@ export class EmailService {
         sent += 1;
       } catch (error) {
         failed += 1;
+        const offline = isOffline(error);
         await this.prisma.outboxEvent.update({
           where: { id: row.id },
           data: {
-            attempts: { increment: 1 },
+            ...(offline ? {} : { attempts: { increment: 1 } }),
             lastError: (error instanceof Error ? error.message : String(error)).slice(0, 300),
           },
         });
+        if (offline) break; // the others would fail the same way; next try in a minute
       }
     }
     return { sent, failed };
-  }
-
-  async retryNow() {
-    const r = await this.sendQueued();
-    return r;
-  }
-
-  assertConfigured(): void {
-    if (!this.config.values.SMTP_HOST && !this.testTransport)
-      throw new AppError('EMAIL_NOT_SET_UP', 'Email is not set up yet.', HttpStatus.CONFLICT);
   }
 }

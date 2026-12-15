@@ -11,8 +11,7 @@
  *    Maria → Bilal "Count dining chairs in back room" (done).
  * Only "pnpm db:seed" runs it. Runs once.
  */
-import { gstIncluded } from '@hcf/core';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
+import { gstIncluded, dayColumn, shopDate, addDays } from '@hcf/core';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { DemoSeedRefusedError } from './demo.js';
 
@@ -40,8 +39,8 @@ export async function seedDemoOffice(prisma: PrismaClient, env: NodeJS.ProcessEn
   if (env.NODE_ENV === 'production') throw new DemoSeedRefusedError();
   if (await prisma.expense.findFirst({ where: { note: { endsWith: NOTE } } })) return;
   const settings = await prisma.businessSettings.findUnique({ where: { id: 1 } });
-  const today = shopDate(new Date(), settings?.timeZone || DEFAULT_TIME_ZONE);
-  const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 24 * 3600 * 1000);
+  const today = shopDate(new Date(), settings?.timeZone);
+  const tomorrow = dayColumn(addDays(today, 1));
   const user = (username: string) => prisma.user.findUniqueOrThrow({ where: { username } });
   const [owner, maria, ayesha, bilal] = await Promise.all(
     ['owner', 'maria', 'ayesha', 'bilal'].map(user),
@@ -55,7 +54,7 @@ export async function seedDemoOffice(prisma: PrismaClient, env: NodeJS.ProcessEn
       const category = await tx.expenseCategory.findUniqueOrThrow({ where: { name: e.category } });
       await tx.expense.create({
         data: {
-          date: new Date(`${today}T00:00:00Z`),
+          date: dayColumn(today),
           categoryId: category.id,
           amountTotal: e.amount,
           gstAmount: gstIncluded(e.amount, '5').toFixed(2),
@@ -70,7 +69,7 @@ export async function seedDemoOffice(prisma: PrismaClient, env: NodeJS.ProcessEn
         title: 'Call Sarah Thompson to confirm Tuesday delivery',
         createdById: maria!.id,
         assigneeId: ayesha!.id,
-        dueDate: new Date(`${today}T00:00:00Z`),
+        dueDate: dayColumn(today),
         invoiceId: sample183?.id ?? null,
         customerId: sample183?.customerId ?? null,
       },
@@ -92,7 +91,7 @@ export async function seedDemoOffice(prisma: PrismaClient, env: NodeJS.ProcessEn
         completedAt: new Date(),
         createdById: maria!.id,
         assigneeId: bilal!.id,
-        dueDate: new Date(`${today}T00:00:00Z`),
+        dueDate: dayColumn(today),
       },
     });
   });

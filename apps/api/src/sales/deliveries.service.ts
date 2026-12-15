@@ -5,13 +5,12 @@
  * collected (a payment), and a "Delivery payment" expense for the driver pay, linked to the invoice.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, round2 } from '@hcf/core';
+import { money, round2, columnDay, dayColumn, shopDate } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -22,7 +21,9 @@ import {
   PaymentsService,
   type PaymentInput,
   type PaymentResult,
+  type SplitInput,
 } from './payments.service.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const moneyText = z
   .string()
@@ -88,6 +89,16 @@ export const DoneSchema = z.object({
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
 const notFound = () => new AppError('NOT_FOUND', 'Delivery not found.', HttpStatus.NOT_FOUND);
 
+/** "To" must be later than "From" (times are "HH:MM", so text order is time order). */
+export function checkTimeWindow(from: string | null | undefined, to: string | null | undefined) {
+  if (from && to && to <= from)
+    throw new AppError(
+      'BAD_TIME_WINDOW',
+      'The "To" time must be later than the "From" time.',
+      HttpStatus.BAD_REQUEST,
+    );
+}
+
 export const STATUS_LABEL: Record<string, string> = {
   SCHEDULED: 'Scheduled',
   OUT_FOR_DELIVERY: 'Out for delivery',
@@ -144,6 +155,7 @@ export class DeliveriesService {
     if (!invoice) throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
     if (invoice.status === 'CANCELLED')
       throw refuse('INVOICE_CANCELLED', 'This invoice is cancelled.');
+    checkTimeWindow(input.windowStart, input.windowEnd);
     const open = await this.openQuantities(tx, invoiceId);
     for (const item of input.items) {
       const o = open.find((x) => x.c.id === item.componentId);
@@ -156,11 +168,6 @@ export class DeliveriesService {
     }
     let address = null;
     if (input.type === 'DELIVERY') {
-      if (invoice.customer.type === 'WALK_IN')
-        throw refuse(
-          'DELIVERY_NEEDS_CUSTOMER',
-          'A delivery needs a named customer with an address.',
-        );
       address = input.addressId
         ? invoice.customer.addresses.find((a) => a.id === input.addressId)
         : (invoice.customer.addresses.find((a) => a.isDefault) ?? invoice.customer.addresses[0]);
@@ -178,7 +185,7 @@ export class DeliveriesService {
         number: num.number,
         invoiceId,
         type: input.type,
-        scheduledDate: input.date ? new Date(`${input.date}T00:00:00Z`) : null,
+        scheduledDate: dayColumn(input.date),
         windowStart: input.windowStart,
         windowEnd: input.windowEnd,
         addressId: address?.id ?? null,
@@ -223,7 +230,7 @@ export class DeliveriesService {
       where: {
         OR: [
           {
-            scheduledDate: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) },
+            scheduledDate: { gte: dayColumn(from), lte: dayColumn(to) },
           },
           { scheduledDate: null, status: { in: ['SCHEDULED', 'OUT_FOR_DELIVERY'] } },
         ],
@@ -260,7 +267,7 @@ export class DeliveriesService {
       type: d.type,
       status: d.status,
       statusLabel: STATUS_LABEL[d.status],
-      date: d.scheduledDate?.toISOString().slice(0, 10) ?? null,
+      date: columnDay(d.scheduledDate),
       windowStart: d.windowStart,
       windowEnd: d.windowEnd,
       invoiceId: d.invoice.id,
@@ -317,6 +324,10 @@ export class DeliveriesService {
       if (!d) throw notFound();
       if (['DONE', 'CANCELLED'].includes(d.status))
         throw refuse('CLOSED', `DN-${d.number} is ${STATUS_LABEL[d.status]!.toLowerCase()}.`);
+      checkTimeWindow(
+        input.windowStart === undefined ? d.windowStart : input.windowStart,
+        input.windowEnd === undefined ? d.windowEnd : input.windowEnd,
+      );
       const person =
         input.deliveryPersonId === undefined
           ? undefined
@@ -329,9 +340,7 @@ export class DeliveriesService {
       if (input.addressId && !address)
         throw refuse('NO_ADDRESS', 'Choose one of the customer’s addresses.');
       const data = {
-        ...(input.date !== undefined
-          ? { scheduledDate: input.date ? new Date(`${input.date}T00:00:00Z`) : null }
-          : {}),
+        ...(input.date !== undefined ? { scheduledDate: dayColumn(input.date) } : {}),
         ...(input.windowStart !== undefined ? { windowStart: input.windowStart } : {}),
         ...(input.windowEnd !== undefined ? { windowEnd: input.windowEnd } : {}),
         ...(address ? { addressId: address.id, addressText: addressText(address) } : {}),
@@ -408,12 +417,16 @@ export class DeliveriesService {
    */
   payAndTakeNow(
     invoiceId: string,
-    input: PaymentInput,
+    input: PaymentInput | SplitInput,
     takeNow: boolean,
     by: AuthContext,
   ): Promise<PaymentResult & { pickedUp: string | null }> {
     return runInTransaction(this.prisma, async (tx) => {
-      const payment = await this.payments.takeInTx(tx, invoiceId, input, by);
+      // One payment, or a split payment (calculations §19) — same transaction as the pickup.
+      const payment =
+        'rows' in input
+          ? await this.payments.splitInTx(tx, invoiceId, input, by)
+          : await this.payments.takeInTx(tx, invoiceId, input, by);
       if (!takeNow || payment.pending || money(payment.balanceAfter).greaterThan(0))
         return { ...payment, pickedUp: null };
       if (!by.permissions.has('DELIVERY_MANAGE'))
@@ -455,7 +468,7 @@ export class DeliveriesService {
         where: { id: invoiceId },
         include: { customer: true },
       });
-      const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+      const settings = await requireBusiness(tx);
       const labels: string[] = [];
       for (const [fromLocationId, items] of plan) {
         if (items.length === 0) continue;
@@ -464,7 +477,7 @@ export class DeliveriesService {
           invoiceId,
           {
             type: 'PICKUP',
-            date: shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE),
+            date: shopDate(this.clock.now(), settings.timeZone),
             windowStart: null,
             windowEnd: null,
             addressId: null,
@@ -621,12 +634,10 @@ export class DeliveriesService {
         });
         if (!category)
           throw new Error('Expense category "Delivery payment" is missing. Run the base seed.');
-        const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+        const settings = await requireBusiness(tx);
         const expense = await tx.expense.create({
           data: {
-            date: new Date(
-              `${shopDate(this.clock.now(), settings.timeZone || DEFAULT_TIME_ZONE)}T00:00:00Z`,
-            ),
+            date: dayColumn(shopDate(this.clock.now(), settings.timeZone)),
             categoryId: category.id,
             amountTotal: round2(pay).toFixed(2),
             gstAmount: '0',
@@ -716,7 +727,7 @@ export class DeliveriesService {
     const rows = await this.prisma.deliveryPerson.findMany({
       where: { isActive: true },
       orderBy: { name: 'asc' },
-      select: { id: true, name: true, kind: true, defaultPay: true },
+      select: { id: true, name: true, kind: true, phone: true, address: true, defaultPay: true },
     });
     return rows.map((p) => ({ ...p, defaultPay: p.defaultPay?.toFixed(2) ?? null }));
   }

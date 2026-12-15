@@ -95,12 +95,13 @@ function modernSofaSet(sizes: 1 | 2, allowPieceRemoval = false) {
   };
 }
 
-function render(entry: InitialEntry, who: PermissionCode[], product?: object) {
+function render(entry: InitialEntry, who: PermissionCode[], product?: object, setDetail?: object) {
   const qc = new QueryClient();
   qc.setQueryData(['categories'], [SOFAS]);
   qc.setQueryData(['suppliers'], []);
   qc.setQueryData(['tax-categories'], [{ id: 't-gst', name: 'GST', isTaxable: true }]);
   if (product) qc.setQueryData(['products', 'prod-1'], product);
+  if (setDetail) qc.setQueryData(['sets', 'prod-1'], setDetail);
   return renderToString(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[entry]}>
@@ -110,6 +111,10 @@ function render(entry: InitialEntry, who: PermissionCode[], product?: object) {
             element={<ProductFormPage me={me(who)} sellAs="SET" />}
           />
           <Route path="/inventory/products/:id" element={<ProductFormPage me={me(who)} />} />
+          <Route
+            path="/inventory/sets/:id"
+            element={<ProductFormPage me={me(who)} sellAs="SET" />}
+          />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -138,8 +143,7 @@ describe('Add set: one page, four numbered cards, plain words', () => {
       'Add each piece the customer gets. Example: 1 Sofa, 1 Loveseat, 2 Chairs.',
       'placeholder="e.g. Sofa"',
       'How many in the set',
-      'Can be sold alone',
-      'Tick if a customer can buy this piece without the set.',
+      'Price if sold alone',
       'Price for the full set (before GST)',
       'Can a customer buy this set with some pieces left out?',
       'Add each colour you sell. Then type how many of each piece you have.',
@@ -149,6 +153,8 @@ describe('Add set: one page, four numbered cards, plain words', () => {
     ])
       expect(html).toContain(text);
     expect(html).not.toContain('Sell separately');
+    // Every piece is its own product, sold alone too (calculations §18; owner 2026-12-09).
+    expect(html).not.toContain('Can be sold alone');
     expect(html).not.toContain('If the customer removes a piece');
   });
 
@@ -161,8 +167,9 @@ describe('Add set: one page, four numbered cards, plain words', () => {
     ).toHaveLength(2);
   });
 
-  it('hides the multi-size table behind a link, and the product codes', () => {
-    expect(html).toContain('This set also comes in another size (e.g. 4 chairs or 6 chairs)');
+  it('one set price only (no other sizes); product codes hidden', () => {
+    // Owner 2026-12-09: a set has one price (calculations §18), no "another size".
+    expect(html).not.toContain('This set also comes in another size');
     expect(html).not.toContain('aria-label="Set sizes"');
     expect(html).not.toContain('<th>Product code</th>');
   });
@@ -174,13 +181,52 @@ describe('Add set: one page, four numbered cards, plain words', () => {
 });
 
 describe('Edit set: same layout', () => {
-  it('"Price if sold alone" when ticked; the Chair (not sold alone) keeps a "Piece value" box', () => {
+  it('opens the set edit route and loads the set API shape', () => {
+    const setDetail = {
+      id: 'prod-1',
+      name: 'Modern Sofa Set',
+      categoryId: SOFAS.id,
+      taxCategoryId: 't-gst',
+      description: null,
+      attributes: {},
+      allowPieceRemoval: false,
+      pieceRemovalRule: 'KEEP_SET_DISCOUNT',
+      isActive: true,
+      hasPhoto: false,
+      setDiscount: null,
+      items: [
+        {
+          id: 'set-item-1',
+          itemId: 'p-sofa',
+          name: 'Sofa',
+          quantity: 1,
+          colours: [
+            { skuId: 'sku-sofa', variant: 'Grey', code: 'MOD-SOF', price: '1699.99', available: 5 },
+          ],
+        },
+      ],
+      versions: [
+        {
+          id: 'v-grey',
+          name: 'Grey',
+          isActive: true,
+          skus: { 'p-sofa': 'sku-sofa' },
+          setPrice: '1699.99',
+          available: 5,
+        },
+      ],
+    };
+    const html = render('/inventory/sets/prod-1', OWNER, undefined, setDetail);
+    expect(html).toContain('Modern Sofa Set');
+    expect(html).toContain('aria-label="Piece 1 name"');
+  });
+
+  it('every piece has "Price if sold alone"; no "Can be sold alone" box', () => {
     const html = render('/inventory/products/prod-1', OWNER, modernSofaSet(1));
-    expect(html).toContain('aria-label="Piece 1 price if sold alone"');
-    expect(html).toContain('aria-label="Piece 2 price if sold alone"');
-    expect(html).toContain('aria-label="Piece 3 piece value"');
-    expect(html).not.toContain('aria-label="Piece 3 price if sold alone"');
-    expect(html).toContain('>Piece value</label>');
+    for (const n of [1, 2, 3])
+      expect(html).toContain(`aria-label="Piece ${n} price if sold alone"`);
+    expect(html).not.toContain('piece value');
+    expect(html).not.toContain('Can be sold alone');
   });
 
   it('shows the saving, the full sets per colour and the summary', () => {
@@ -193,10 +239,10 @@ describe('Edit set: same layout', () => {
     expect(html).not.toContain('aria-label="Set sizes"');
   });
 
-  it('a set that already has 2 sizes opens with the size table shown', () => {
+  it('a set saved with 2 sizes shows only its one set price', () => {
     const html = render('/inventory/products/prod-1', OWNER, modernSofaSet(2));
-    expect(html).toContain('aria-label="Set sizes"');
-    expect(html).not.toContain('This set also comes in another size');
+    expect(html).not.toContain('aria-label="Set sizes"');
+    expect(html.match(/aria-label="Price for the full set \(before GST\)"/g)).toHaveLength(1);
   });
 
   it('"Yes" to pieces left out: both choices with a worked example (calculations §5)', () => {
@@ -276,6 +322,51 @@ describe('saving: the photo can fail without making a second product', () => {
       'POST /products/new-1/photo',
       'PUT /products/new-1',
     ]);
+  });
+
+  it('editing an existing set uses PUT /sets/:id, never POST /products', async () => {
+    const { calls, call } = fakeApi(false);
+    await saveProduct(
+      'prod-1',
+      {
+        sellAs: 'SET',
+        name: 'Modern Sofa Set',
+        categoryId: 'c-sofas',
+        taxCategoryId: 't-gst',
+        description: null,
+        attributes: {},
+        isActive: true,
+        allowPieceRemoval: false,
+        pieceRemovalRule: 'KEEP_SET_DISCOUNT',
+        pieces: [
+          { id: 'p-sofa', key: 'p-sofa', name: 'Sofa', dimensions: null, sellSeparately: true },
+        ],
+        variants: [{ id: 'v-grey', key: 'v-grey', name: 'Grey', isActive: true }],
+        skus: [
+          {
+            id: 'sku-sofa',
+            variantKey: 'v-grey',
+            pieceKey: 'p-sofa',
+            code: 'MOD-SOF',
+            price: '1699.99',
+            lowStockLevel: 1,
+            restockLevel: 3,
+            isActive: true,
+          },
+        ],
+        setSizes: [
+          {
+            name: 'Grey',
+            price: '1699.99',
+            isActive: true,
+            components: [{ pieceKey: 'p-sofa', quantity: 1 }],
+          },
+        ],
+      },
+      null,
+      { call },
+    );
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(['PUT /sets/prod-1']);
   });
 
   it('a photo that cannot be opened is reported the same way', async () => {

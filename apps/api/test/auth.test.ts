@@ -1,5 +1,5 @@
+import { localParts } from '@hcf/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { localParts } from '../src/common/shop-time.js';
 import {
   APP_HEADER,
   createUser,

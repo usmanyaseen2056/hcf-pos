@@ -3,6 +3,7 @@
  * Values in [square brackets] are placeholders for real details the Owner fills in later.
  * Costs not shown on any screen are marked "sample" below.
  */
+import { DEFAULT_TERMS_TEXT } from '@hcf/core';
 import type { PermissionCode } from './base.js';
 
 export const DEMO_COUNTER_STARTS = {
@@ -22,8 +23,7 @@ export const DEMO_BUSINESS = {
   province: 'AB',
   postalCode: '[Postal code]',
   gstNumber: '[GST number]',
-  returnPolicyText:
-    'Returns and exchanges are accepted within 14 days of delivery or pickup. Refunds go to the original payment method or store credit. [Owner to confirm final wording]',
+  returnPolicyText: DEFAULT_TERMS_TEXT,
   thankYouText: 'Thank you for shopping at Home Comfort Furniture.',
 };
 
@@ -83,6 +83,12 @@ export const DEMO_DELIVERY_PEOPLE = [
   { name: '[Delivery company]', kind: 'COMPANY', defaultPay: '95.00' },
 ] as const;
 
+/** Sample finance companies (Settings → Finance companies, client 2026-12-11). */
+export const DEMO_FINANCE_COMPANIES = [
+  { name: 'Prairie Finance (sample)', phone: '(403) 555-0300' },
+  { name: 'Northern Credit (sample)', phone: '(403) 555-0301' },
+];
+
 /** The client's logo (copied from ../brand): SVG for screens, PNG for printed documents. */
 export const DEMO_LOGO = {
   screen: 'home-comfort-furniture-logo.svg',
@@ -118,24 +124,60 @@ export interface DemoSku {
   stock: DemoStock;
 }
 
+/** A single item (sets are DemoSet, built from these). */
 export interface DemoProduct {
   name: string;
   category: string;
   supplier: string;
   description?: string;
-  sellAs: 'SINGLE' | 'SET';
+  sellAs: 'SINGLE';
   attributes?: Record<string, string | number>;
-  allowPieceRemoval?: boolean;
   pieces: { name: string; dimensions?: string }[];
-  /** Set sizes: name, price and pieces with quantities. */
-  setSizes?: { name: string; price: string; components: { piece: string; quantity: number }[] }[];
   skus: DemoSku[];
 }
 
-const modernSofaPieces = [
-  { piece: 'Sofa', code: 'SOF', price: '1699.99', cost: '900.00' },
-  { piece: 'Loveseat', code: 'LOV', price: '1299.99', cost: '650.00' },
-  { piece: 'Chair', code: 'CHR', price: '799.99', cost: '350.00' },
+/** A set built from single items (calculations.md §18), in one or more colour versions. */
+export interface DemoSet {
+  name: string;
+  category: string;
+  description?: string;
+  attributes?: Record<string, string | number>;
+  allowPieceRemoval: boolean;
+  pieceRemovalRule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES';
+  setDiscount: { type: 'PERCENT' | 'AMOUNT'; value: string } | null;
+  /** The items by product name, how many, and a piece discount. */
+  items: {
+    product: string;
+    quantity: number;
+    discount?: { type: 'PERCENT' | 'AMOUNT'; value: string };
+  }[];
+  /** Colour versions: name and the SKU code of each item (by product name). */
+  versions: { name: string; skus: Record<string, string> }[];
+}
+
+/** The Modern Sofa Set's pieces are items of their own: Sofa, Loveseat and Chair in 3 colours. */
+const modernPieces = [
+  {
+    name: 'Modern Sofa',
+    code: 'SOF',
+    price: '1699.99',
+    cost: '900.00',
+    dimensions: '88 × 35 × 31 in',
+  },
+  {
+    name: 'Modern Loveseat',
+    code: 'LOV',
+    price: '1299.99',
+    cost: '650.00',
+    dimensions: '72 × 35 × 31 in',
+  },
+  {
+    name: 'Modern Chair',
+    code: 'CHR',
+    price: '799.99',
+    cost: '350.00',
+    dimensions: '36 × 35 × 31 in',
+  },
 ];
 
 /** Opening stock per colour, same for each piece (AddProductSet mock-up), except the sold-out Beige chair. */
@@ -146,80 +188,40 @@ const modernSofaColours = [
 ];
 
 export const DEMO_PRODUCTS: DemoProduct[] = [
-  {
-    name: 'Modern Sofa Set',
+  ...modernPieces.map((p): DemoProduct => ({
+    name: p.name,
     category: 'Sofas',
     supplier: '[Supplier A]',
-    description: 'Three-piece sofa set.',
-    sellAs: 'SET',
-    allowPieceRemoval: true,
-    pieces: [
-      { name: 'Sofa', dimensions: '88 × 35 × 31 in' },
-      { name: 'Loveseat', dimensions: '72 × 35 × 31 in' },
-      { name: 'Chair', dimensions: '36 × 35 × 31 in' },
-    ],
-    setSizes: [
-      {
-        name: 'Full set',
-        price: '3599.99',
-        components: [
-          { piece: 'Sofa', quantity: 1 },
-          { piece: 'Loveseat', quantity: 1 },
-          { piece: 'Chair', quantity: 1 },
-        ],
-      },
-    ],
-    skus: modernSofaColours.flatMap((colour) =>
-      modernSofaPieces.map((p) => ({
-        code: `MOD-${p.code}-${colour.code}`,
-        variant: colour.variant,
-        piece: p.piece,
-        price: p.price,
-        cost: p.cost,
-        lowStockLevel: 1,
-        restockLevel: 4,
-        // The Beige chair is sold out, so the Beige set shows on the Re-stock list as blocked.
-        stock:
-          colour.variant === 'Beige' && p.piece === 'Chair'
-            ? { showroom: 0, warehouse: 0 }
-            : colour.stock,
-      })),
-    ),
-  },
+    sellAs: 'SINGLE',
+    pieces: [{ name: p.name, dimensions: p.dimensions }],
+    skus: modernSofaColours.map((colour) => ({
+      code: `MOD-${p.code}-${colour.code}`,
+      variant: colour.variant,
+      piece: p.name,
+      price: p.price,
+      cost: p.cost,
+      lowStockLevel: 1,
+      restockLevel: 4,
+      // The Beige chair is sold out, so the Beige set shows on the Re-stock list as blocked.
+      stock:
+        colour.variant === 'Beige' && p.code === 'CHR'
+          ? { showroom: 0, warehouse: 0 }
+          : colour.stock,
+    })),
+  })),
   {
-    name: 'Ria Dining Collection',
+    name: 'Ria Dining Table',
     category: 'Dining',
     supplier: '[Supplier B]',
-    description: 'Sintered stone dining table and upholstered chairs.',
-    sellAs: 'SET',
+    description: 'Sintered stone dining table.',
+    sellAs: 'SINGLE',
     attributes: { Shape: 'Rectangle', 'Tabletop material': 'Sintered stone' },
-    pieces: [
-      { name: 'Dining table', dimensions: '71 × 35 × 30 in' },
-      { name: 'Dining chair', dimensions: '19 × 22 × 34 in' },
-    ],
-    setSizes: [
-      {
-        name: '4-chair set',
-        price: '1299.00',
-        components: [
-          { piece: 'Dining table', quantity: 1 },
-          { piece: 'Dining chair', quantity: 4 },
-        ],
-      },
-      {
-        name: '6-chair set',
-        price: '1499.00',
-        components: [
-          { piece: 'Dining table', quantity: 1 },
-          { piece: 'Dining chair', quantity: 6 },
-        ],
-      },
-    ],
+    pieces: [{ name: 'Ria Dining Table', dimensions: '71 × 35 × 30 in' }],
     skus: [
       {
         code: 'RIA-TBL-BGE',
         variant: 'Beige',
-        piece: 'Dining table',
+        piece: 'Ria Dining Table',
         price: '799.00',
         cost: '560.00',
         lowStockLevel: 1,
@@ -227,9 +229,29 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         stock: { showroom: 1, warehouse: 2 },
       },
       {
+        code: 'RIA-TBL-GRY',
+        variant: 'Grey',
+        piece: 'Ria Dining Table',
+        price: '799.00',
+        cost: '560.00',
+        lowStockLevel: 1,
+        restockLevel: 3,
+        stock: { showroom: 0, warehouse: 1 },
+      },
+    ],
+  },
+  {
+    name: 'Ria Dining Chair',
+    category: 'Dining',
+    supplier: '[Supplier B]',
+    description: 'Upholstered dining chair.',
+    sellAs: 'SINGLE',
+    pieces: [{ name: 'Ria Dining Chair', dimensions: '19 × 22 × 34 in' }],
+    skus: [
+      {
         code: 'RIA-CHR-BGE',
         variant: 'Beige',
-        piece: 'Dining chair',
+        piece: 'Ria Dining Chair',
         price: '149.00',
         cost: '62.50',
         lowStockLevel: 4,
@@ -237,24 +259,51 @@ export const DEMO_PRODUCTS: DemoProduct[] = [
         stock: { showroom: 6, warehouse: 10 },
       },
       {
-        code: 'RIA-TBL-GRY',
-        variant: 'Grey',
-        piece: 'Dining table',
-        price: '799.00',
-        cost: '560.00',
-        lowStockLevel: 1,
-        restockLevel: 3,
-        stock: { showroom: 0, warehouse: 1 },
-      },
-      {
         code: 'RIA-CHR-GRY',
         variant: 'Grey',
-        piece: 'Dining chair',
+        piece: 'Ria Dining Chair',
         price: '149.00',
         cost: '62.50',
         lowStockLevel: 4,
         restockLevel: 12,
         stock: { showroom: 4, warehouse: 4 },
+      },
+    ],
+  },
+  // docs/scenarios.md (A5, A6): the Test Bistro Set's pieces, Walnut, all in the Showroom.
+  {
+    name: 'Test Bistro Chair',
+    category: 'Dining',
+    supplier: '[Supplier B]',
+    sellAs: 'SINGLE',
+    pieces: [{ name: 'Test Bistro Chair' }],
+    skus: [
+      {
+        code: 'TST-CHR-WLN',
+        variant: 'Walnut',
+        piece: 'Test Bistro Chair',
+        price: '129.00',
+        cost: '60.00',
+        lowStockLevel: 0,
+        stock: { showroom: 4, warehouse: 0 },
+      },
+    ],
+  },
+  {
+    name: 'Test Bistro Small Table',
+    category: 'Dining',
+    supplier: '[Supplier B]',
+    sellAs: 'SINGLE',
+    pieces: [{ name: 'Test Bistro Small Table' }],
+    skus: [
+      {
+        code: 'TST-TBL-WLN',
+        variant: 'Walnut',
+        piece: 'Test Bistro Small Table',
+        price: '349.00',
+        cost: '150.00',
+        lowStockLevel: 0,
+        stock: { showroom: 1, warehouse: 0 },
       },
     ],
   },
@@ -450,6 +499,85 @@ export const DEMO_CUSTOMERS = [
       postalCode: 'T2E 0B2',
     },
   },
-  { firstName: 'Mark', lastName: 'Lee', phone: '(403) 555-0190', type: 'WALK_IN' },
+  { firstName: 'Mark', lastName: 'Lee', phone: '(403) 555-0190', type: 'REGULAR' },
+  // An old walk-in record (client 2026-12-11: no walk-ins any more; kept hidden, as in old data).
   { firstName: 'Walk-in customer', lastName: null, phone: null, type: 'WALK_IN' },
 ] as const;
+
+const modernVersion = (colour: string, code: string) => ({
+  name: colour,
+  skus: Object.fromEntries(modernPieces.map((p) => [p.name, `MOD-${p.code}-${code}`])),
+});
+const riaVersion = (colour: string, code: string) => ({
+  name: colour,
+  skus: { 'Ria Dining Table': `RIA-TBL-${code}`, 'Ria Dining Chair': `RIA-CHR-${code}` },
+});
+
+/**
+ * The sample sets, built from the items above (owner, 2026-12-07). Set prices as before:
+ * Modern Sofa Set 3,799.97 − 199.98 = 3,599.99 (5.1); Ria 799 + 4 × 149 = 1,395.00 − 96.00 =
+ * 1,299.00 and 799 + 6 × 149 = 1,693.00 − 194.00 = 1,499.00; Test Bistro Set 865.00 − 66.00 = 799.00
+ * (6.4). Modern Sofa Set and Test Bistro Set keep the set discount when pieces are left out (vectors
+ * 5.2–5.6, scenario A5); Ria uses the default: pieces keep their own discount, the set discount goes.
+ */
+export const DEMO_SETS: DemoSet[] = [
+  {
+    name: 'Modern Sofa Set',
+    category: 'Sofas',
+    description: 'Three-piece sofa set.',
+    allowPieceRemoval: true,
+    pieceRemovalRule: 'KEEP_SET_DISCOUNT',
+    setDiscount: { type: 'AMOUNT', value: '199.98' },
+    items: modernPieces.map((p) => ({ product: p.name, quantity: 1 })),
+    versions: [
+      modernVersion('Black', 'BLK'),
+      modernVersion('Grey', 'GRY'),
+      modernVersion('Beige', 'BGE'),
+    ],
+  },
+  {
+    name: 'Ria Dining Collection',
+    category: 'Dining',
+    description: 'Sintered stone dining table and 4 upholstered chairs.',
+    attributes: { Shape: 'Rectangle', 'Tabletop material': 'Sintered stone' },
+    allowPieceRemoval: true,
+    pieceRemovalRule: 'INDIVIDUAL_PRICES',
+    setDiscount: { type: 'AMOUNT', value: '96.00' },
+    items: [
+      { product: 'Ria Dining Table', quantity: 1 },
+      { product: 'Ria Dining Chair', quantity: 4 },
+    ],
+    versions: [riaVersion('Beige', 'BGE'), riaVersion('Grey', 'GRY')],
+  },
+  {
+    name: 'Ria Dining Collection — 6 chairs',
+    category: 'Dining',
+    description: 'Sintered stone dining table and 6 upholstered chairs.',
+    attributes: { Shape: 'Rectangle', 'Tabletop material': 'Sintered stone' },
+    allowPieceRemoval: true,
+    pieceRemovalRule: 'INDIVIDUAL_PRICES',
+    setDiscount: { type: 'AMOUNT', value: '194.00' },
+    items: [
+      { product: 'Ria Dining Table', quantity: 1 },
+      { product: 'Ria Dining Chair', quantity: 6 },
+    ],
+    versions: [riaVersion('Beige', 'BGE'), riaVersion('Grey', 'GRY')],
+  },
+  {
+    name: 'Test Bistro Set',
+    category: 'Dining',
+    allowPieceRemoval: true,
+    pieceRemovalRule: 'KEEP_SET_DISCOUNT',
+    setDiscount: { type: 'AMOUNT', value: '66.00' },
+    items: [
+      { product: 'Test Bistro Chair', quantity: 4 },
+      { product: 'Test Bistro Small Table', quantity: 1 },
+    ],
+    versions: [
+      {
+        name: 'Walnut',
+        skus: { 'Test Bistro Chair': 'TST-CHR-WLN', 'Test Bistro Small Table': 'TST-TBL-WLN' },
+      },
+    ],
+  },
+];

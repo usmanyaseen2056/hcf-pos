@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { AYESHA, MARIA, mainMenu, OWNER, signIn, signOut } from './helpers.js';
+import { addDays, AYESHA, MARIA, mainMenu, OWNER, shopDate, signIn, signOut } from './helpers.js';
 
 /**
  * Phases 05 and 06 — the owner's checklists, clicked through as a person would
@@ -51,10 +51,12 @@ async function discount(page: Page, item: string, pct: string) {
 }
 
 /** The receipt / invoice PDF opens in a new tab (headless Chrome downloads it, so check the PDF itself). */
-async function expectPdfTab(page: Page, click: () => Promise<void>) {
+async function expectPdfTab(page: Page, click: () => Promise<void>, kind = '[\\w-]+') {
   const pdf = page
     .context()
-    .waitForEvent('response', (r) => /\/api\/documents\/[\w-]+\/[0-9a-f-]+\.pdf$/.test(r.url()));
+    .waitForEvent('response', (r) =>
+      new RegExp(`/api/documents/${kind}/[0-9a-f-]+\\.pdf$`).test(r.url()),
+    );
   await click();
   const res = await pdf;
   expect(res.status()).toBe(200);
@@ -74,8 +76,9 @@ test('05-1/2. Milano + Oslo 10% + $79 delivery → 1,776.71; $500 by card → ba
   await tile(page, 'Milano Sofa 3-Seater Grey').click();
   await tile(page, 'Oslo Coffee Table Walnut').click();
   await discount(page, 'Oslo Coffee Table', '10');
-  await page.getByLabel('Fulfilment Milano Sofa 3-Seater').selectOption('DELIVERY');
-  await page.getByLabel('Fulfilment Oslo Coffee Table').selectOption('DELIVERY');
+  // One delivery per sale (client request 2): one Fulfilment choice for the whole sale.
+  await expect(page.getByRole('combobox', { name: /Fulfilment/ })).toHaveCount(1);
+  await page.getByLabel('Fulfilment', { exact: true }).selectOption('DELIVERY');
   await page.getByLabel('Delivery charge').fill('79');
   await expect(page.getByTestId('sale-subtotal')).toHaveText('$1,692.10');
   await expect(page.getByTestId('sale-gst')).toHaveText('$84.61');
@@ -92,19 +95,26 @@ test('05-1/2. Milano + Oslo 10% + $79 delivery → 1,776.71; $500 by card → ba
     .click();
   await page
     .getByRole('group', { name: 'How much' })
-    .getByRole('button', { name: 'Advance / Deposit' })
+    .getByRole('button', { name: 'Part payment' })
     .click();
-  await page.getByLabel('Amount received').fill('500');
+  await page.getByLabel('Part payment amount').fill('500');
   await page.getByLabel('Card reference (optional)').fill('AUTH 004521');
   await expect(page.getByTestId('pay-remaining')).toHaveText('$1,276.71');
   await snap(page, 'payment');
-  await expectPdfTab(page, () =>
-    page.getByRole('button', { name: 'Confirm & print receipt' }).click(),
+  // Client 2026-12-12: "Confirm & print" prints the INVOICE, not the payment receipt.
+  await expectPdfTab(
+    page,
+    () => page.getByRole('button', { name: 'Confirm & print invoice' }).click(),
+    'invoice',
   );
   await expect(page.getByTestId('invoice-balance')).toHaveText('$1,276.71');
   await expect(page.getByText(/Payment saved — receipt R-312/)).toBeVisible();
   await snap(page, 'invoice-184', true);
   await savePdf(page, 'invoice', invoice184, 'invoice-184');
+  // The payment receipt is only in the invoice's buttons; the 80 mm option is off by default.
+  await expect(page.getByRole('button', { name: 'Payment receipt' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '80 mm receipt' })).toHaveCount(0);
+  await expect(page.getByTestId('invoice-payment-due')).toContainText('payment due on receipt');
   await savePdf(page, 'thermal', invoice184, 'thermal-184');
 });
 
@@ -116,18 +126,18 @@ test('05-3. Modern Sofa Set without the sofa → 1,989.46, one set line with Lov
   await page.getByRole('button', { name: 'Clear' }).click();
   await tile(page, 'Modern Sofa Set Grey').click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Remove Sofa' }).click();
+  await dialog.getByRole('button', { name: 'Remove Modern Sofa' }).click();
   await expect(dialog.getByTestId('set-price')).toHaveText('$1,989.46');
   await snap(page, 'set-builder');
   await dialog.getByRole('button', { name: 'Add to sale' }).click();
-  await expect(line(page, 'Modern Sofa Set')).toContainText('without Sofa');
+  await expect(line(page, 'Modern Sofa Set')).toContainText('without Modern Sofa');
   await expect(line(page, 'Modern Sofa Set')).toContainText('$1,989.46');
   await chooseCustomer(page, 'Sarah Thompson');
   await page.getByRole('button', { name: 'Confirm sale & take payment' }).click();
   await expect(page.getByText(/Invoice #185/)).toBeVisible();
   await page.getByRole('link', { name: 'Cancel' }).click();
   await expect(page.getByRole('table', { name: 'Items' })).toContainText(
-    '1 × Loveseat (MOD-LOV-GRY) · 1 × Chair (MOD-CHR-GRY)',
+    '1 × Modern Loveseat (MOD-LOV-GRY) · 1 × Modern Chair (MOD-CHR-GRY)',
   );
 });
 
@@ -166,7 +176,7 @@ test('05-5. cash sale of 361.19 → cash due 361.20, tendered 380 → change 18.
   await signIn(page, AYESHA);
   await openPos(page);
   await page.getByRole('button', { name: 'Clear' }).click();
-  await chooseCustomer(page, 'Walk-in customer');
+  await chooseCustomer(page, 'Mark Lee');
   await tile(page, 'Aria Dining Chair Beige').click();
   await tile(page, 'Aria Dining Chair Beige').click();
   await tile(page, 'Accent Cushion Set Gold').click();
@@ -179,8 +189,11 @@ test('05-5. cash sale of 361.19 → cash due 361.20, tendered 380 → change 18.
   await expect(page.getByRole('group', { name: 'How much' })).toContainText('cash due $361.20');
   await page.getByLabel('Cash tendered').fill('380');
   await expect(page.getByTestId('pay-change')).toHaveText('Change $18.80');
-  await expectPdfTab(page, () =>
-    page.getByRole('button', { name: 'Confirm & print receipt' }).click(),
+  // Client 2026-12-12: "Confirm & print" prints the INVOICE, not the payment receipt.
+  await expectPdfTab(
+    page,
+    () => page.getByRole('button', { name: 'Confirm & print invoice' }).click(),
+    'invoice',
   );
   await expect(page.getByTestId('invoice-balance')).toHaveText('$0.00');
   await expect(page.getByText(/change to give: \$18\.80/)).toBeVisible();
@@ -242,34 +255,122 @@ test('05-7/8. Reserved shows in Inventory; the Owner sees profit and can hide it
   await page.getByRole('button', { name: 'Clear' }).click();
 });
 
-test('06-1. estimate → quotation → invoice', async ({ page }) => {
+test('payment due on the sale: On receipt (default) / 15 / 30 days / pick a date', async ({
+  page,
+}) => {
   await signIn(page, OWNER);
-  await mainMenu(page).getByRole('link', { name: 'Sales & Invoices' }).click();
-  await page.getByRole('link', { name: 'New estimate' }).click();
-  await page.getByRole('button', { name: 'Choose customer' }).click();
-  await page.getByRole('dialog').getByLabel('Search customers').fill('Sarah');
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: /^Sarah Thompson/ })
-    .click();
-  await page.getByLabel('Based on').fill('Custom sectional, fabric not chosen yet');
-  await page.getByLabel('Line 1 item').fill('Custom L-shape sectional');
-  await page.getByLabel('Line 1 estimated price').fill('2450');
-  await page.getByRole('button', { name: 'Add line' }).click();
-  await page.getByLabel('Line 2 item').fill('Delivery & assembly');
-  await page.getByLabel('Line 2 estimated price').fill('312');
-  await page.getByRole('button', { name: 'Save estimate' }).click();
-  await expect(page.getByRole('heading', { name: 'Estimate E-17' })).toBeVisible();
-  await expect(page.getByTestId('estimate-total')).toHaveText('≈ $2,900.10');
-  await page.getByRole('link', { name: 'Make quotation / sale from this estimate' }).click();
-  await expect(page.getByTestId('sale-customer')).toHaveText('Sarah Thompson');
+  await openPos(page);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await chooseCustomer(page, 'Sarah Thompson');
+  const due = page.getByTestId('pos-payment-due');
+  await expect(due.locator('option')).toHaveText([
+    'On receipt',
+    '15 days',
+    '30 days',
+    'Pick a date…',
+  ]);
+  await expect(due.locator('option:checked')).toHaveText('On receipt');
+  await expect(page.getByTestId('pos-payment-due-date')).toHaveCount(0);
+  await due.selectOption({ label: '15 days' });
+  await expect(due.locator('option:checked')).toHaveText('15 days');
+  await due.selectOption({ label: 'Pick a date…' });
+  await page.getByTestId('pos-payment-due-date').fill('2099-03-15');
+  await page.getByTestId('pos-confirm').click();
+  await expect(page.getByTestId('pay-balance')).toBeVisible();
+  await page.goto(page.url().replace(/\/pay$/, ''));
+  await expect(page.getByTestId('invoice-payment-due')).toContainText('payment due 2099-03-15');
+});
+
+test('06-1. estimate, the Wave steps: create → approve → send → edit (back to Draft) → approve → send → accept → convert, same total', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  await openPos(page);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  // No Quotation button any more; Estimate waits for a customer (client 2026-12-11).
+  await expect(page.getByRole('button', { name: 'Quotation', exact: true })).toHaveCount(0);
   await tile(page, 'Nordic Bed Queen Oak').click();
-  await page.getByRole('button', { name: 'Save as Quotation' }).click();
-  await expect(page.getByRole('heading', { name: 'Quotation Q-41' })).toBeVisible();
-  await snap(page, 'quotation');
-  await savePdf(page, 'quotation', page.url().split('/').pop()!, 'quotation');
-  await page.getByRole('button', { name: 'Convert to invoice' }).click();
+  await expect(page.getByTestId('pos-estimate')).toBeDisabled();
+  await chooseCustomer(page, 'Sarah Thompson');
+  await page.getByTestId('pos-estimate').click();
+  const today = shopDate(new Date());
+  const plus30 = addDays(today, 30);
+  await expect(page.getByLabel('Price guaranteed until')).toHaveValue(plus30);
+  await page.getByTestId('estimate-save').click();
+  const heading = page.getByRole('heading', { name: /^Estimate E-\d+$/ });
+  await expect(heading).toBeVisible();
+  const label = (await heading.textContent())!.replace('Estimate ', '');
+  const id = page.url().split('/').pop()!;
+  const status = page.getByTestId('estimate-status');
+  await expect(status).toHaveText('Draft');
+  await expect(page.getByTestId('estimate-valid-until')).toHaveText(plus30);
+  // Each button only at its step; Convert only after Accepted (the server refuses it too).
+  await expect(page.getByTestId('estimate-approve')).toBeEnabled();
+  for (const b of ['estimate-send', 'estimate-mark-sent', 'estimate-accept', 'estimate-convert'])
+    await expect(page.getByTestId(b)).toBeDisabled();
+  const early = await page.request.post(`/api/quotations/${id}/convert`, {
+    headers: { 'X-HCF-Request': '1' },
+    data: {},
+  });
+  expect(early.status()).toBe(409);
+  expect(((await early.json()) as { code: string }).code).toBe('NOT_ACCEPTED');
+
+  await page.getByTestId('estimate-approve').click();
+  await expect(status).toHaveText('Approved');
+  await expect(page.getByTestId('est-step-approve')).toHaveAttribute('data-done', 'yes');
+  await expect(page.getByTestId('est-step-approve')).toContainText('Approved');
+  await expect(page.getByTestId('estimate-convert')).toBeDisabled();
+  // Send estimate = email the PDF.
+  await page.getByTestId('estimate-send').click();
+  await page.getByRole('dialog').getByLabel('Send to').fill('sarah@example.com');
+  await page.getByRole('dialog').getByRole('button', { name: 'Send email' }).click();
+  await expect(status).toHaveText('Sent');
+  await expect(page.getByTestId('estimate-resend')).toBeEnabled();
+  await expect(page.getByTestId('estimate-convert')).toBeDisabled();
+  await snap(page, 'estimate');
+
+  // Edit after Sent: the sale screen, same E-number, back to Draft.
+  await page.getByTestId('estimate-edit').click();
+  await expect(page.getByTestId('pos-editing-estimate')).toContainText(label);
+  await expect(page.getByTestId('pos-confirm')).toHaveCount(0);
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await page.getByTestId('pos-estimate').click();
+  await page.getByTestId('estimate-save').click();
+  await expect(page.getByRole('heading', { name: `Estimate ${label}` })).toBeVisible();
+  await expect(status).toHaveText('Draft');
+  await expect(page.getByTestId('est-step-approve')).toHaveAttribute('data-done', 'no');
+  await expect(page.getByTestId('est-step-create')).toContainText('Revised');
+  await savePdf(page, 'quotation', id, 'estimate');
+
+  await page.getByTestId('estimate-approve').click();
+  await expect(status).toHaveText('Approved');
+  await page.getByTestId('estimate-mark-sent').click();
+  await expect(status).toHaveText('Sent');
+  await page.getByTestId('estimate-accept').click();
+  await expect(status).toHaveText('Accepted');
+  await expect(page.getByTestId('estimate-edit')).toBeDisabled();
+  const estimate = (await (await page.request.get(`/api/quotations/${id}`)).json()) as {
+    totals: { total: string };
+  };
+  await page.getByTestId('estimate-convert').click();
   await expect(page.getByText(/^Invoice #\d+ · Sarah Thompson$/)).toBeVisible();
+  const invoiceId = page.url().split('/').slice(-2)[0]!;
+  const invoice = (await (await page.request.get(`/api/invoices/${invoiceId}`)).json()) as {
+    totals: { total: string };
+    quotation: { id: string } | null;
+  };
+  expect(invoice.totals.total).toBe(estimate.totals.total);
+  expect(invoice.quotation?.id).toBe(id);
+  await page.goto(`/sales/quotations/${id}`);
+  await expect(status).toHaveText('Converted');
+  await expect(page.getByTestId('estimate-invoice-link')).toBeVisible();
+  // The Estimates list.
+  await page.goto('/sales/estimates');
+  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(
+    page.getByRole('row', { name: new RegExp(`${label} Sarah Thompson`) }),
+  ).toContainText('Converted');
 });
 
 test('06-2/3. schedule invoice 184 with Ali R. ($60); delivered collecting 1,276.71 → paid, stock out, $60 expense', async ({
@@ -281,14 +382,15 @@ test('06-2/3. schedule invoice 184 with Ali R. ($60); delivered collecting 1,276
   await page.getByRole('button', { name: 'Schedule delivery or pickup' }).click();
   const dialog = page.getByRole('dialog');
   // Today in the shop's time zone: the Deliveries page opens on today.
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Edmonton' }).format(
-    new Date(),
-  );
+  const today = shopDate(new Date());
+  // Same Date | Time window block as on the sale screen.
+  await expect(dialog.getByLabel('Time window')).toBeDisabled();
   await dialog.getByLabel('Date').fill(today);
-  await dialog.getByLabel('Delivered by').selectOption({ label: 'Ali R. (in-house)' });
+  await dialog.getByLabel('Time window').selectOption({ label: 'Afternoon 12–4' });
+  await dialog.getByLabel('Delivered by').selectOption({ label: 'Ali R.' });
   await expect(dialog.getByLabel('Pay to driver')).toHaveValue('60.00');
   await dialog.getByRole('button', { name: 'Schedule' }).click();
-  // The walk-in sales above took their items at the counter (DN-71, DN-72), so this note is later.
+  // Earlier sales may have taken their items at the counter, so the note number is not fixed.
   await expect(page.getByText(/DN-\d+ · Delivery/)).toBeVisible();
   await mainMenu(page).getByRole('link', { name: 'Deliveries' }).click();
   await expect(page.getByRole('table', { name: 'Deliveries' })).toContainText('Sarah Thompson');

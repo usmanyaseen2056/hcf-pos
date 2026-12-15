@@ -97,6 +97,10 @@ export interface SupplierRow {
   paidThisMonth: string;
 }
 
+/** Company name first, contact person second: "Westwood Furniture Ltd. — Raj Patel". */
+export const supplierLabel = (s: { name: string; contactName?: string | null }) =>
+  s.contactName ? `${s.name} — ${s.contactName}` : s.name;
+
 export interface SupplierList {
   suppliers: SupplierRow[];
   totals: { weOwe: string; unpaidBills: number; paidThisMonth: string; openOrders: number };
@@ -227,6 +231,46 @@ export const useItems = (supplierId: string, search: string) =>
         `/purchasing/items?supplierId=${supplierId}&search=${encodeURIComponent(search)}`,
       ),
     enabled: !!supplierId,
+  });
+
+export interface SupplierPaymentHistory {
+  payments: {
+    id: string;
+    date: string;
+    method: string;
+    reference: string | null;
+    amount: string;
+    bills: string[];
+    by: string;
+  }[];
+  totalPaid: string;
+}
+
+export interface SupplierFileRow {
+  id: string;
+  fileName: string;
+  note: string | null;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+  uploadedBy: string;
+  isActive: boolean;
+  deactivatedAt: string | null;
+  deactivatedBy: string | null;
+}
+
+/** The supplier's files (list of goods, price lists…), newest first, deactivated last. */
+export const useSupplierFiles = (supplierId: string) =>
+  useQuery({
+    queryKey: ['purchasing', 'files', supplierId],
+    queryFn: () => api<SupplierFileRow[]>(`/purchasing/suppliers/${supplierId}/files`),
+  });
+
+/** Every payment to one supplier, with the total paid (supplier page). */
+export const usePaymentsTo = (supplierId: string) =>
+  useQuery({
+    queryKey: ['purchasing', 'payments', supplierId],
+    queryFn: () => api<SupplierPaymentHistory>(`/purchasing/suppliers/${supplierId}/payments`),
   });
 
 export const useSupplierPayments = () =>

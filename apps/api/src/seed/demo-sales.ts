@@ -8,6 +8,7 @@
  * the next invoice is still 184 and nothing is skipped. Runs once: it does nothing when #183 exists.
  * Every stock change has its StockMovement (CLAUDE.md rule 8).
  */
+import { addDays, dayColumn, shopDate } from '@hcf/core';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { DemoSeedRefusedError } from './demo.js';
@@ -118,6 +119,7 @@ export async function seedDemoSales(prisma: PrismaClient, env: NodeJS.ProcessEnv
         data: {
           number: inv.number,
           issuedAt,
+          paymentDueDate: dayColumn(addDays(shopDate(issuedAt), 30)),
           customerId: customer.id,
           status: 'COMPLETED',
           createdById: cashier.id,
@@ -192,7 +194,7 @@ export async function seedDemoSales(prisma: PrismaClient, env: NodeJS.ProcessEnv
           invoiceId: invoice.id,
           type: s.type,
           status: 'DONE',
-          scheduledDate: new Date(doneAt.toISOString().slice(0, 10)),
+          scheduledDate: dayColumn(shopDate(doneAt)),
           addressId: s.type === 'DELIVERY' ? (address?.id ?? null) : null,
           addressText:
             s.type === 'DELIVERY' && address

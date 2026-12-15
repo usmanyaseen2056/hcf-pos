@@ -1,4 +1,5 @@
 import type { Decimal } from 'decimal.js';
+import { allocateProportionally, indexOfLargest } from './allocate.js';
 import { CalculationError, check, checkQuantity } from './errors.js';
 import { money, percentOf, round2, sum, type MoneyInput } from './money.js';
 
@@ -23,6 +24,8 @@ export interface CreditNoteInput {
     /** The invoice's taxTotal. */
     taxTotal: MoneyInput;
     deliveryCharge: MoneyInput;
+    /** What the service lines are worth on the invoice (§20 servicesKept), if it has any. */
+    services?: { amount: MoneyInput; taxable: MoneyInput };
   };
   /** EVERY piece on the invoice, including those not being returned now. */
   components: readonly ReturnComponent[];
@@ -32,6 +35,8 @@ export interface CreditNoteInput {
   deliveryAlreadyRefunded: boolean;
   /** Refund the delivery charge on this note too (default false — shop policy). */
   refundDelivery?: boolean;
+  /** Credit the services too: only when the whole order is cancelled (a service is not returned). */
+  refundServices?: boolean;
 }
 
 export interface CreditNoteResult {
@@ -39,6 +44,8 @@ export interface CreditNoteResult {
   componentAmounts: Decimal[];
   /** Delivery charge refunded on this note (0 unless refundDelivery). */
   deliveryRefund: Decimal;
+  /** Services credited on this note (0 unless refundServices). */
+  servicesRefund: Decimal;
   /** Amount before GST. */
   subtotal: Decimal;
   taxTotal: Decimal;
@@ -77,7 +84,8 @@ export function creditNote(input: CreditNoteInput): CreditNoteResult {
   const ratePct = money(input.invoice.taxRatePct);
   const deliveryCharge = round2(input.invoice.deliveryCharge);
   const refundDelivery = input.refundDelivery ?? false;
-  check(input.components.length > 0, 'The invoice has no pieces.');
+  const services = input.invoice.services;
+  check(input.components.length > 0 || services !== undefined, 'The invoice has no pieces.');
   check(!deliveryCharge.isNegative(), 'The delivery charge must not be negative.');
 
   const componentAmounts = input.components.map((c) => {
@@ -111,23 +119,31 @@ export function creditNote(input: CreditNoteInput): CreditNoteResult {
     );
   }
   const deliveryRefund = refundDelivery ? deliveryCharge : round2('0');
+  const servicesRefund = services && input.refundServices ? round2(services.amount) : round2('0');
   const returnsSomething =
-    input.components.some((c) => c.returnQuantity > 0) || deliveryRefund.greaterThan(0);
+    input.components.some((c) => c.returnQuantity > 0) ||
+    deliveryRefund.greaterThan(0) ||
+    servicesRefund.greaterThan(0);
   if (!returnsSomething)
     throw new CalculationError('NOTHING_TO_RETURN', 'Choose something to return.');
 
-  const subtotal = sum(componentAmounts).plus(deliveryRefund);
+  const subtotal = sum(componentAmounts).plus(deliveryRefund).plus(servicesRefund);
   const isLastReturn = input.components.every(
     (c) => c.returnedQuantity + c.returnQuantity === c.quantity,
   );
 
   // GST still available to credit for the pieces. While the delivery charge stays unrefunded,
-  // its own GST is kept back for it, so a later note can never be pushed below 0.
+  // its own GST is kept back for it, so a later note can never be pushed below 0. The same for
+  // the services (§20), which stay on the invoice.
   const deliveryStaysOpen =
     deliveryCharge.greaterThan(0) && !input.deliveryAlreadyRefunded && !refundDelivery;
-  const reservedDeliveryTax = deliveryStaysOpen ? percentOf(deliveryCharge, ratePct) : round2('0');
+  const staysTaxable = sum([
+    deliveryStaysOpen ? deliveryCharge : '0',
+    services && !input.refundServices ? services.taxable : '0',
+  ]);
+  const reservedTax = percentOf(staysTaxable, ratePct);
   const available = round2(
-    money(input.invoice.taxTotal).minus(input.taxAlreadyCredited).minus(reservedDeliveryTax),
+    money(input.invoice.taxTotal).minus(input.taxAlreadyCredited).minus(reservedTax),
   );
   check(!available.isNegative(), 'More GST was already credited than the invoice has.');
 
@@ -138,12 +154,38 @@ export function creditNote(input: CreditNoteInput): CreditNoteResult {
   return {
     componentAmounts,
     deliveryRefund,
+    servicesRefund,
     subtotal,
     taxTotal,
     total,
     isLastReturn,
     creditNoteNeeded: total.greaterThan(0),
   };
+}
+
+/**
+ * calculations.md §7 — each credit-note row's share of the note's GST, so the rows add up exactly to
+ * the note's totals. Rows without GST get 0.00; a row below zero (a price taken off) gets its own
+ * share below zero; the rounding difference goes to the largest row.
+ */
+export function creditNoteRowTax(
+  rows: readonly { amount: MoneyInput; taxable: boolean }[],
+  taxTotal: MoneyInput,
+): Decimal[] {
+  const tax = money(taxTotal);
+  const weights = rows.map((r) => (r.taxable ? money(r.amount) : money('0')));
+  const base = sum(weights);
+  if (tax.isZero() || !base.greaterThan(0)) return rows.map(() => round2('0'));
+  const below = weights.map((w) =>
+    w.isNegative() ? round2(tax.times(w).dividedBy(base)) : round2('0'),
+  );
+  const positive = weights.map((w) => (w.isNegative() ? money('0') : w));
+  const shares = allocateProportionally({
+    total: tax.minus(sum(below)),
+    weights: positive,
+    remainderIndex: indexOfLargest(positive),
+  });
+  return shares.map((s, i) => s.plus(below[i]!));
 }
 
 export interface ExchangeResult {

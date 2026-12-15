@@ -1,12 +1,13 @@
 import { Controller, Get } from '@nestjs/common';
-import { changePct, round2, sharePct, sum } from '@hcf/core';
+import { changePct, round2, sharePct, sum, addDays, monthOf, weekOf } from '@hcf/core';
 import { RequirePermission, SignedIn } from '../auth/access.js';
 import { Auth, type AuthContext } from '../auth/auth-context.js';
 import { RestockService } from '../inventory/restock.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { addDays, monthOf, periodLabel, utcRange, weekOf } from '../reports/period.js';
+import { periodLabel, utcRange } from '../reports/period.js';
 import { ReportsService } from '../reports/reports.service.js';
 import { invoiceOwing } from '../sales/customers.service.js';
+import { FinanceService } from '../sales/finance.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { BackupStatusService } from '../backup/backup-status.service.js';
 
@@ -29,6 +30,7 @@ export class DashboardController {
     private readonly reports: ReportsService,
     private readonly tasks: TasksService,
     private readonly backup: BackupStatusService,
+    private readonly finance: FinanceService,
   ) {}
 
   private async owed() {
@@ -127,7 +129,7 @@ export class DashboardController {
     const lastWeek = addDays(today, -7);
     const month = { ...monthOf(today), to: today };
     const week = weekOf(today);
-    const [day, before, owed, net, weekly, stock, restock, approvals, damaged, backup] =
+    const [day, before, owed, net, weekly, stock, restock, approvals, damaged, backup, finance] =
       await Promise.all([
         this.reports.summaryOf({ from: today, to: today }, { profit: true }),
         this.reports.summaryOf({ from: lastWeek, to: lastWeek }),
@@ -155,6 +157,7 @@ export class DashboardController {
           _sum: { quantity: true },
         }),
         this.backup.status(),
+        this.finance.openTotal(),
       ]);
     const t = day.totals;
     const gross = day.profit!;
@@ -194,6 +197,8 @@ export class DashboardController {
       attention,
       team: day.employees,
       stockValueAtCost: stock[0]?.value ?? '0.00',
+      /** Card "Finance to collect" (client 2026-12-11). */
+      financeToCollect: finance,
       ...(restock ? { restockNeeded: restock.count } : {}),
     };
   }

@@ -8,7 +8,7 @@
  * Only "pnpm db:seed" runs it, after the counters are set two lower, so the next PO is still PO-31.
  * Runs once. Every stock change goes through StockService (CLAUDE.md rule 8).
  */
-import { purchaseTotals, weightedAverageCost } from '@hcf/core';
+import { purchaseTotals, weightedAverageCost, dayColumn, shopDate } from '@hcf/core';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { StockService } from '../stock/stock.service.js';
@@ -20,7 +20,7 @@ const NOTE = 'Sample purchase order (demo data)';
 /** PO-29 and PO-30 take the two numbers before the usual next number (PO-31). */
 export const DEMO_PURCHASING_COUNTER_OFFSET = { PURCHASE_ORDER: 2 } as const;
 
-const dateOnly = (ms: number) => new Date(`${new Date(ms).toISOString().slice(0, 10)}T00:00:00Z`);
+const dateOnly = (ms: number) => dayColumn(shopDate(new Date(ms)));
 
 export async function seedDemoPurchasing(
   prisma: PrismaClient,

@@ -1,4 +1,4 @@
-import { formatMoney, normalizePostalCode } from '@hcf/core';
+import { formatMoney, normalizePostalCode, shopDate } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -6,7 +6,6 @@ import { api, errorMessage } from '../api/client';
 import { usePublicSettings, type Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
-import { formatLogTime } from '../time';
 import {
   SALE_LISTS,
   customerTypeLabel,
@@ -15,7 +14,8 @@ import {
   type Address,
   type CustomerProfile,
 } from './api';
-import { NewCustomerForm, useAddressSuggestions } from './CustomerDialog';
+import { AddressField } from './AddressField';
+import { NewCustomerForm } from './CustomerDialog';
 import { amountText } from '../numbers';
 
 /** Customers (docs/screens/Customers.dc.html): search, add and view customer accounts. */
@@ -130,8 +130,6 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const timeZone = usePublicSettings().data?.timeZone;
   const qc = useQueryClient();
-  const first = addresses[0];
-  const { suggestions, attribution } = useAddressSuggestions(first?.id ? '' : (first?.line1 ?? ''));
   const setAddress = (k: number, patch: Partial<Address>) =>
     setAddresses(addresses.map((a, j) => (j === k ? { ...a, ...patch } : a)));
   const save = async () => {
@@ -169,7 +167,7 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
             {c.name}
           </h2>
           <span className="muted small">
-            Customer since {formatLogTime(new Date(c.since), timeZone).slice(0, 10)}
+            Customer since {shopDate(new Date(c.since), timeZone)}
           </span>
         </div>
         <Link className="btn btn--primary btn--small" to={`/pos?customer=${c.id}`}>
@@ -191,7 +189,7 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
           <p className="stat__value" data-testid="customer-credit">
             {formatMoney(c.storeCredit)}
           </p>
-          <StoreCreditHistory customerId={c.id} timeZone={timeZone ?? 'America/Edmonton'} />
+          <StoreCreditHistory customerId={c.id} timeZone={timeZone} />
         </div>
         <div className="card">
           <p className="stat__label muted">Total purchases</p>
@@ -246,7 +244,8 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
               onChange={(e) => setF({ ...f, type: e.target.value as typeof f.type })}
             >
               <option value="REGULAR">Regular</option>
-              <option value="WALK_IN">Walk-in</option>
+              {/* Walk-in is kept only on old records (client 2026-12-11). */}
+              {f.type === 'WALK_IN' && <option value="WALK_IN">Walk-in (old)</option>}
               <option value="CREDIT">Credit</option>
             </select>
           </div>
@@ -265,34 +264,20 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
         </div>
         {addresses.map((a, k) => (
           <div key={a.id ?? k} className="form-grid">
-            <div className="field form-grid__full">
-              <label htmlFor={`cu-a${k}`}>
-                Address {addresses.length > 1 ? k + 1 : ''} (type to search)
-              </label>
-              <input
-                id={`cu-a${k}`}
-                className="input"
-                value={a.line1}
-                onChange={(e) => setAddress(k, { line1: e.target.value })}
-              />
-              {k === 0 && suggestions.length > 0 && (
-                <div className="stack">
-                  {suggestions.map((s) => (
-                    <button
-                      key={`${s.line1}${s.postalCode}`}
-                      type="button"
-                      className="choice small"
-                      onClick={() => setAddress(0, { ...s })}
-                    >
-                      {s.line1}, {s.city}, {s.province} {s.postalCode}
-                    </button>
-                  ))}
-                  {attribution && (
-                    <span className="muted small">Address suggestions {attribution}.</span>
-                  )}
-                </div>
-              )}
-            </div>
+            <AddressField
+              id={`cu-a${k}`}
+              label={`Address ${addresses.length > 1 ? `${k + 1} ` : ''}(type to search)`}
+              value={a.line1}
+              onType={(line1) => setAddress(k, { line1 })}
+              onPick={(s) =>
+                setAddress(k, {
+                  line1: s.line1,
+                  city: s.city || a.city,
+                  province: s.province || a.province,
+                  postalCode: s.postalCode,
+                })
+              }
+            />
             <div className="field">
               <label htmlFor={`cu-c${k}`}>City</label>
               <input
@@ -379,7 +364,7 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
           )}
           {c.history.map((h) => (
             <tr key={`${h.kind}${h.id}`}>
-              <td className="nowrap">{formatLogTime(new Date(h.at), timeZone).slice(0, 10)}</td>
+              <td className="nowrap">{shopDate(new Date(h.at), timeZone)}</td>
               <td>
                 {h.kind === 'INVOICE' ? (
                   <Link to={`/sales/invoices/${h.id}`}>{h.label}</Link>
@@ -409,7 +394,13 @@ const CREDIT_SOURCE: Record<string, string> = {
 };
 
 /** Every change to the customer's store credit (Phase 07): returns add, payments use it. */
-function StoreCreditHistory({ customerId, timeZone }: { customerId: string; timeZone: string }) {
+function StoreCreditHistory({
+  customerId,
+  timeZone,
+}: {
+  customerId: string;
+  timeZone: string | undefined;
+}) {
   const [open, setOpen] = useState(false);
   const rows = useQuery({
     queryKey: ['customer', customerId, 'store-credit'],
@@ -432,7 +423,7 @@ function StoreCreditHistory({ customerId, timeZone }: { customerId: string; time
             <tbody>
               {rows.data?.map((r) => (
                 <tr key={r.id}>
-                  <td>{formatLogTime(new Date(r.at), timeZone).slice(0, 10)}</td>
+                  <td>{shopDate(new Date(r.at), timeZone)}</td>
                   <td>
                     {CREDIT_SOURCE[r.source] ?? r.source}
                     {r.note ? <span className="cell-sub">{r.note}</span> : null}

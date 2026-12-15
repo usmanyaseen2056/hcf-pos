@@ -1,3 +1,4 @@
+import { shopDate } from '@hcf/core';
 import {
   Body,
   Controller,
@@ -5,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   ParseUUIDPipe,
   Post,
   Put,
@@ -17,10 +19,10 @@ import { RequirePermission } from '../auth/access.js';
 import { Auth, type AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { zodDto } from '../common/zod-validation.pipe.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { suggestAddresses } from './address-suggest.js';
 import { CustomerSchema, CustomersService } from './customers.service.js';
 import {
   DeliveriesService,
@@ -31,23 +33,37 @@ import {
 import { DocumentsService, type DocumentKind } from './documents/documents.service.js';
 import { EmailSchema, EmailService } from './email.service.js';
 import { CancelSchema, InvoicesService, type ListFilter } from './invoices.service.js';
-import { PaymentSchema, PaymentsService } from './payments.service.js';
+import { PaymentSchema, PaymentsService, SplitSchema } from './payments.service.js';
+import { ServiceSchema, ServicesService } from './services.service.js';
+import { FinanceCompanySchema, FinanceReceivedSchema, FinanceService } from './finance.service.js';
 import { ExchangeSchema, PreviewSchema, ReturnSchema, ReturnsService } from './returns.service.js';
 import { CartSchema } from './pricing.js';
-import { ConfirmSchema, EstimateSchema, QuotationSchema, SalesService } from './sales.service.js';
+import {
+  ConfirmSchema,
+  QuotationSchema,
+  SalesService,
+  type EstimateFilter,
+} from './sales.service.js';
 
 class CustomerDto extends zodDto(CustomerSchema) {}
 class CartDto extends zodDto(CartSchema) {}
 class ConfirmDto extends zodDto(ConfirmSchema) {}
 class QuotationDto extends zodDto(QuotationSchema) {}
-class EstimateDto extends zodDto(EstimateSchema) {}
 class PaymentDto extends zodDto(
   PaymentSchema.extend({
     /** Paid in full: hand over the "Customer pickup" pieces now (owner testing A1). */
     takeNow: z.boolean().default(false),
   }),
 ) {}
+class SplitDto extends zodDto(
+  SplitSchema.extend({
+    takeNow: z.boolean().default(false),
+  }),
+) {}
 class CancelDto extends zodDto(CancelSchema) {}
+class FinanceCompanyDto extends zodDto(FinanceCompanySchema) {}
+class ServiceDto extends zodDto(ServiceSchema) {}
+class FinanceReceivedDto extends zodDto(FinanceReceivedSchema) {}
 class ScheduleDto extends zodDto(ScheduleSchema) {}
 class UpdateDeliveryDto extends zodDto(UpdateDeliverySchema) {}
 class DoneDto extends zodDto(DoneSchema) {}
@@ -63,16 +79,27 @@ class ConvertDto extends zodDto(
       .default([]),
     delivery: ConfirmSchema.shape.delivery,
     notes: z.string().trim().max(1000).nullish(),
+    paymentDueDate: ConfirmSchema.shape.paymentDueDate,
   }),
 ) {}
+/** The estimate steps (client 2026-12-12): Approve draft, Mark as sent, Mark as accepted / rejected. */
 class QuoteStatusDto extends zodDto(
-  z.object({ status: z.enum(['SENT', 'ACCEPTED', 'REJECTED']) }),
+  z.object({ status: z.enum(['APPROVED', 'SENT', 'ACCEPTED', 'REJECTED']) }),
 ) {}
+class QuoteSendDto extends zodDto(EmailSchema.pick({ to: true })) {}
+class ValidUntilDto extends zodDto(z.object({ validUntil: z.iso.date() })) {}
+const STATUS_STEP = {
+  APPROVED: 'approve',
+  SENT: 'markSent',
+  ACCEPTED: 'accept',
+  REJECTED: 'reject',
+} as const;
+const ESTIMATE_FILTERS: EstimateFilter[] = ['all', 'draft', 'sent', 'accepted'];
 
 const FILTERS: ListFilter[] = [
   'all',
   'estimates',
-  'quotations',
+  'older',
   'delivery',
   'balance',
   'completed',
@@ -106,6 +133,8 @@ export class SalesController {
     private readonly documents: DocumentsService,
     private readonly email: EmailService,
     private readonly returns: ReturnsService,
+    private readonly finance: FinanceService,
+    private readonly services: ServicesService,
     private readonly prisma: PrismaService,
     private readonly config: AppConfigService,
     private readonly clock: Clock,
@@ -157,38 +186,8 @@ export class SalesController {
   /** Address suggestions (optional, internet only). Never needed: typing by hand always works. */
   @RequirePermission('CUSTOMER_MANAGE', 'SALE_CREATE')
   @Get('addresses/suggest')
-  async suggest(@Query('q') q?: string) {
-    const base = this.config.values.ADDRESS_SUGGEST_URL;
-    const text = (q ?? '').trim().slice(0, 120);
-    if (!base) return { enabled: false, suggestions: [] };
-    if (text.length < 4) return { enabled: true, suggestions: [] };
-    try {
-      const url = new URL('/api/', base);
-      url.searchParams.set('q', text);
-      url.searchParams.set('limit', '5');
-      url.searchParams.set('lang', 'en');
-      // Around Calgary first.
-      url.searchParams.set('lat', '51.0447');
-      url.searchParams.set('lon', '-114.0719');
-      const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
-      if (!res.ok) return { enabled: true, offline: true, suggestions: [] };
-      const data = (await res.json()) as {
-        features?: { properties?: Record<string, string | undefined> }[];
-      };
-      const suggestions = (data.features ?? [])
-        .map((f) => f.properties ?? {})
-        .filter((p) => p.countrycode === 'CA' || p.country === 'Canada')
-        .map((p) => ({
-          line1: [p.housenumber, p.street ?? p.name].filter(Boolean).join(' '),
-          city: p.city ?? p.town ?? p.village ?? '',
-          province: p.state === 'Alberta' ? 'AB' : (p.state ?? '').slice(0, 2).toUpperCase(),
-          postalCode: p.postcode ?? '',
-        }))
-        .filter((s) => s.line1);
-      return { enabled: true, suggestions, attribution: '© OpenStreetMap contributors' };
-    } catch {
-      return { enabled: true, offline: true, suggestions: [] };
-    }
+  suggest(@Query('q') q?: string) {
+    return suggestAddresses(this.config.values.ADDRESS_SUGGEST_URL, q);
   }
 
   // ── Selling ────────────────────────────────────────────────────────────────
@@ -219,6 +218,23 @@ export class SalesController {
     return this.sales.saveQuotation(body, auth);
   }
 
+  /** Estimates list (Draft / Sent / Accepted / All). */
+  @RequirePermission('SALE_CREATE')
+  @Get('quotations')
+  listEstimates(
+    @Query('filter') filter?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+  ) {
+    return this.sales.listEstimates({
+      filter: ESTIMATE_FILTERS.includes(filter as EstimateFilter)
+        ? (filter as EstimateFilter)
+        : 'all',
+      search: (search ?? '').slice(0, 80),
+      page: Math.max(1, Math.min(10_000, Number(page) || 1)),
+    });
+  }
+
   @RequirePermission('SALE_CREATE')
   @Get('quotations/:id')
   quotation(@Param('id', ParseUUIDPipe) id: string) {
@@ -239,7 +255,43 @@ export class SalesController {
     @Body() body: QuoteStatusDto,
     @Auth() auth: AuthContext,
   ) {
-    return this.sales.setQuotationStatus(id, body.status, auth);
+    return this.sales.estimateStep(id, STATUS_STEP[body.status], auth);
+  }
+
+  /** "Edit estimate": same E-number, back to Draft. */
+  @RequirePermission('SALE_CREATE')
+  @Put('quotations/:id')
+  updateQuotation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: QuotationDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.sales.updateQuotation(id, body, auth);
+  }
+
+  /** "Send estimate" / "Resend estimate": email the PDF, then the estimate is Sent. */
+  @RequirePermission('SALE_CREATE')
+  @Post('quotations/:id/send')
+  @HttpCode(200)
+  async sendQuotation(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: QuoteSendDto,
+    @Auth() auth: AuthContext,
+  ) {
+    await this.sales.assertCanEmail(id);
+    const email = await this.email.queue({ kind: 'quotation', id, to: body.to }, auth);
+    const step = await this.sales.estimateStep(id, 'email', auth, { to: body.to });
+    return { ...step, email };
+  }
+
+  @RequirePermission('SALE_CREATE')
+  @Patch('quotations/:id/valid-until')
+  validUntil(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ValidUntilDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.sales.setValidUntil(id, body.validUntil, auth);
   }
 
   @RequirePermission('SALE_CREATE')
@@ -251,15 +303,14 @@ export class SalesController {
   ) {
     return this.sales.convertQuotation(
       id,
-      { fulfilment: body.fulfilment, delivery: body.delivery ?? null, notes: body.notes ?? null },
+      {
+        fulfilment: body.fulfilment,
+        delivery: body.delivery ?? null,
+        notes: body.notes ?? null,
+        paymentDueDate: body.paymentDueDate ?? null,
+      },
       auth,
     );
-  }
-
-  @RequirePermission('SALE_CREATE')
-  @Post('estimates')
-  saveEstimate(@Body() body: EstimateDto, @Auth() auth: AuthContext) {
-    return this.sales.saveEstimate(body, auth);
   }
 
   @RequirePermission('SALE_CREATE')
@@ -294,6 +345,98 @@ export class SalesController {
   pay(@Param('id', ParseUUIDPipe) id: string, @Body() body: PaymentDto, @Auth() auth: AuthContext) {
     const { takeNow, ...payment } = body;
     return this.deliveries.payAndTakeNow(id, payment, takeNow, auth);
+  }
+
+  /** Split payment (calculations §19): every row in one transaction, one receipt. */
+  @RequirePermission('SALE_CREATE')
+  @Post('invoices/:id/payments/split')
+  paySplit(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: SplitDto,
+    @Auth() auth: AuthContext,
+  ) {
+    const { takeNow, ...split } = body;
+    return this.deliveries.payAndTakeNow(id, split, takeNow, auth);
+  }
+
+  // ── Services (client 2026-12-13) ──────────────────────────────────────────
+  /** Active services for "+ Add service" on the sale screen. */
+  @RequirePermission('SALE_CREATE')
+  @Get('sales/services')
+  activeServices() {
+    return this.services.list(true);
+  }
+
+  /** Settings → Services: all of them, active first. */
+  @RequirePermission('SETTINGS_MANAGE')
+  @Get('settings/services')
+  allServices() {
+    return this.services.list(false);
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Post('settings/services')
+  addService(@Body() body: ServiceDto, @Auth() auth: AuthContext) {
+    return this.services.save(null, body, auth);
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Put('settings/services/:id')
+  saveService(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ServiceDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.services.save(id, body, auth);
+  }
+
+  // ── Finance (client 2026-12-11) ───────────────────────────────────────────
+  /** Active finance companies for the payment screen. */
+  @RequirePermission('SALE_CREATE')
+  @Get('finance/companies')
+  financeCompanies() {
+    return this.finance.companies(true);
+  }
+
+  /** Settings → Finance companies: all of them, active first. */
+  @RequirePermission('SETTINGS_MANAGE')
+  @Get('settings/finance-companies')
+  allFinanceCompanies() {
+    return this.finance.companies(false);
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Post('settings/finance-companies')
+  addFinanceCompany(@Body() body: FinanceCompanyDto, @Auth() auth: AuthContext) {
+    return this.finance.saveCompany(null, body, auth);
+  }
+
+  @RequirePermission('SETTINGS_MANAGE')
+  @Put('settings/finance-companies/:id')
+  saveFinanceCompany(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: FinanceCompanyDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.finance.saveCompany(id, body, auth);
+  }
+
+  /** "Finance to collect" (Sales & Invoices): open or received. */
+  @RequirePermission('PAYMENT_CONFIRM')
+  @Get('finance/to-collect')
+  financeToCollect(@Query('show') show?: string) {
+    return this.finance.toCollect(show === 'RECEIVED' ? 'RECEIVED' : 'OPEN');
+  }
+
+  @RequirePermission('PAYMENT_CONFIRM')
+  @Post('finance/:id/received')
+  @HttpCode(200)
+  financeReceived(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: FinanceReceivedDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.finance.markReceived(id, body, auth);
   }
 
   @RequirePermission('PAYMENT_CONFIRM')
@@ -371,7 +514,9 @@ export class SalesController {
 
   @RequirePermission('SALE_CREATE')
   @Post('email')
-  sendEmail(@Body() body: EmailDto, @Auth() auth: AuthContext) {
+  async sendEmail(@Body() body: EmailDto, @Auth() auth: AuthContext) {
+    // An estimate leaves the shop only after "Approve draft", also through this address.
+    if (body.kind === 'quotation') await this.sales.assertCanEmail(body.id);
     return this.email.queue(body, auth);
   }
 
@@ -403,7 +548,7 @@ export class SalesController {
   @Get('deliveries')
   async deliveriesList(@Query('from') from?: string, @Query('to') to?: string) {
     const s = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
-    const today = shopDate(this.clock.now(), s?.timeZone ?? DEFAULT_TIME_ZONE);
+    const today = shopDate(this.clock.now(), s?.timeZone);
     const iso = /^\d{4}-\d{2}-\d{2}$/;
     return this.deliveries.list(
       from && iso.test(from) ? from : today,

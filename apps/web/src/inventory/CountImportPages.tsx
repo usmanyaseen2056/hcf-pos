@@ -1,3 +1,4 @@
+import { shopDate } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
@@ -211,10 +212,7 @@ export function StockCountPage() {
             <div className="stack no-print">
               <p data-testid="count-differences">
                 {differences} difference{differences === 1 ? '' : 's'} found. Approving will create
-                stock adjustments with reason “Stock count{' '}
-                {new Intl.DateTimeFormat('en-CA', {
-                  timeZone: timeZone ?? 'America/Edmonton',
-                }).format(new Date())}
+                stock adjustments with reason “Stock count {shopDate(new Date(), timeZone)}
                 ”.
               </p>
               <PinFields value={pin} onChange={setPin} />

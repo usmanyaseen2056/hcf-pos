@@ -7,9 +7,22 @@
  * Also: the owner's checklist 1–5, expenses (GST, void, receipt, link), tasks, dashboards,
  * PDF/Excel exports and who may see what.
  */
-import { gstReport, money, profitReport, roundToNickel, round2, sum } from '@hcf/core';
+import {
+  changeText,
+  gstReport,
+  money,
+  profitReport,
+  roundToNickel,
+  round2,
+  sum,
+  dayColumn,
+  shopDate,
+} from '@hcf/core';
+import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { shopDate } from '../src/common/shop-time.js';
+import { ReportFilesService } from '../src/reports/report-files.service.js';
+import { reportExcel, reportHtml } from '../src/reports/report-document.js';
+import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { seedDemoOffice } from '../src/seed/demo-office.js';
 import { APP_HEADER, signIn, startTestApp, TestClock, type TestApp } from './support/app.js';
 import { testDatabaseUrl, useOwnTestDatabase } from './support/test-database.js';
@@ -356,7 +369,7 @@ async function expectedProfit(from: string, to: string) {
     await t.prisma.creditNote.findMany({ include: { lines: { include: { component: true } } } })
   ).filter((n) => inPeriod(n.issuedAt));
   const expenses = await t.prisma.expense.findMany({
-    where: { date: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) } },
+    where: { date: { gte: dayColumn(from), lte: dayColumn(to) } },
   });
   return profitReport({
     invoices: invoices.map((i) => ({
@@ -587,6 +600,45 @@ describe('the reports reconcile (calculations.md §14, §17)', () => {
     }
     expect((await get(owner, '/api/reports/nope/export')).status).toBe(404);
   }, 60_000);
+
+  it('PDF and Excel compare with the period before exactly as the screen does', async () => {
+    const files = t.app.get(ReportFilesService);
+    const ownerId = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'owner' } })).id;
+    const viewer = { userId: ownerId, ownOnly: false, seeProfit: true };
+    const note = async (kind: 'sales' | 'monthly', from: string, to: string) => {
+      const doc = await files.doc(
+        { kind, period: { from, to }, month: from.slice(0, 7) },
+        viewer,
+        'by Owner',
+      );
+      const text = doc.kpis.find((k) => k.label === 'Sales (before GST)')!.note;
+      // The same words go into both files.
+      expect(reportHtml((await t.app.get(DocumentsService).business()).b, doc)).toContain(
+        text!.replace('>', '&gt;'),
+      );
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load((await reportExcel(doc)) as unknown as ArrayBuffer);
+      const cells: unknown[] = [];
+      wb.worksheets[0]!.eachRow((row) => cells.push(...(row.values as unknown[])));
+      expect(cells).toContain(text);
+      return text;
+    };
+    // Nothing was sold in October, or in the week before 16 November.
+    expect(await note('monthly', '2026-11-01', '2026-11-30')).toBe('New');
+    expect(await note('sales', '2026-11-16', '2026-11-22')).toBe('New');
+    // 18 November (314.10) against the 17th: the screen's figures give the same words.
+    const r = await get(owner, '/api/reports/sales?from=2026-11-18&to=2026-11-18');
+    expect(await note('sales', '2026-11-18', '2026-11-18')).toBe(
+      changeText(
+        {
+          pct: r.body.previous.changePct as string | null,
+          current: r.body.totals.sales as string,
+          previous: r.body.previous.sales as string,
+        },
+        'the period before',
+      ),
+    );
+  });
 });
 
 describe('who sees what', () => {

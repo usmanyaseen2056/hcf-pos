@@ -40,6 +40,7 @@ development planning.*
 |-------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | 1.0         | Initial draft.                                                                                                                                                                                                                                                                                                                                                                                 |
 | 1.1         | Technical review: Canadian compliance corrections, stock/invoice lifecycle, sync design, non-functional requirements.                                                                                                                                                                                                                                                                          |
+| 1.6         | Client changes (11 Dec 2026): one "Estimate" document (fixed price, valid until a date, E-numbers) replaces quotations; no walk-in customer; split payments; Finance payment method with "Finance to collect"; finance sales cannot be returned (Owner may allow store credit only); faster customer search (first or last name, A→Z). |
 | 1.5         | Client decisions (27 Nov 2026): no cost to the client — no domain, no paid cloud, no live remote dashboard. Owner remote access = the Owner's own Google Drive (free; connected once in Settings; Drive "file" scope only): the main PC uploads the daily/weekly/monthly reports (PDF + Excel) every hour while online and once at closing, plus the nightly encrypted backup; offline it queues and uploads later. Shop network = plain HTTP on the LAN (no certificate, no domain). No sign-off or documents sent before delivery. |
 | 1.4         | Client decisions (Nov 2026):
 | 1.2         | Client feedback and owner decisions: local-network product with optional cloud for remote reports and backup; TypeScript stack; cash sessions and bank transfer removed; single Card method; simple sequential invoice numbers; Showroom + Warehouse; sets and set pricing; estimates; expenses, delivery people and net profit; GST on subtotal; black & gold theme. Full list in Appendix A. |
@@ -247,7 +248,7 @@ service and no live remote dashboard.
 
 | **Function**                               | **Owner**           | **Manager**              | **Cashier**               |
 |--------------------------------------------|---------------------|--------------------------|---------------------------|
-| Sell, estimates, quotations, take payments | Yes                 | Yes                      | Yes                       |
+| Sell, make estimates, take payments        | Yes                 | Yes                      | Yes                       |
 | Remove a piece from a set at POS           | Yes                 | Yes                      | Yes (within profit floor) |
 | Discount within own limit                  | Yes                 | Yes (limit set by Owner) | Yes (e.g. 10%)            |
 | Approve above limit / below profit floor   | Yes                 | If granted               | No                        |
@@ -392,26 +393,23 @@ service and no live remote dashboard.
 
 # 5. Estimates, quotations, invoices and deliveries
 
-## 5.1 Estimate
+## 5.1 Estimate *(one document since client change 2026-12-11)*
 
-- An approximate price, e.g. for a custom/special order whose final
-  supplier price or fabric is not known yet.
+- The **Estimate** is the only document before an invoice (the old rough "estimate" and the
+  "Quotation" are merged into it). It is a **fixed price** valid until a stated date (default today
+  + 30 days, editable when saving). Numbered E-1, E-2, … from its own counter.
 
-- Printed clearly as "ESTIMATE — not a fixed price", with estimated
-  amounts and estimated GST.
+- Printed as "ESTIMATE — price guaranteed until \[date\]" with a customer signature line.
 
-- Numbered E-1, E-2, …. Does not reserve stock. Can be converted into a
-  quotation or directly into an invoice at the final price.
+- Statuses: Draft → Sent → Accepted / Rejected / Expired → Converted. Does not reserve stock;
+  availability is re-checked when it is converted **directly into an invoice**.
 
-## 5.2 Quotation
+- The sale screen has one "Estimate" button; it needs a named customer, like a sale.
 
-- A **fixed price** valid until a stated date. Numbered Q-1, Q-2, ….
+## 5.2 Quotation *(replaced by the Estimate on 2026-12-11)*
 
-- Statuses: Draft → Sent → Accepted / Rejected / Expired → Converted.
-  Does not reserve stock; availability is re-checked when converted.
-
-- Printed with "Fixed price — guaranteed until \[date\]" and a customer
-  acceptance signature line.
+- No new quotations. Old quotations (Q-…) and old rough estimates stay readable under Sales &
+  Invoices → "Older documents"; nothing is deleted.
 
 > **Legal wording:** The exact wording on estimates and quotations
 > should be confirmed by the client's lawyer \[Pending\].
@@ -433,6 +431,10 @@ service and no live remote dashboard.
 - Advance payments, multiple installments, remaining balance, delivery
   or pickup per line, special instructions.
 
+- **Every sale has a named customer** *(client 2026-12-11)*: no walk-in. Quick add needs only a name
+  and phone (with the duplicate-phone warning). The server refuses a sale or estimate without a
+  customer. Old walk-in records stay in the data, hidden from search.
+
 - Print on US Letter; PDF; email when internet is available.
 
 - Invoice content: business name, logo, address, phone, email, **GST
@@ -447,13 +449,18 @@ service and no live remote dashboard.
 ## 5.4 Order changes and cancellation
 
 - Changes after confirmation need permission and produce a credit note
-  and/or new invoice. Cancellation needs PIN and reason; the advance is
-  refunded, kept as store credit, or kept per deposit policy
-  **\[Pending\]**.
+  and/or new invoice. Cancellation needs PIN and reason; the advance goes
+  back the way it was paid (card to card, e-Transfer to e-Transfer, cash to
+  cash), the rest as store credit; on a Finance sale all of it becomes store credit. The Owner (PIN) may choose
+  all to store credit. The split is shown before confirming *(owner
+  2026-12-14; calculations §21)*.
 
 ## 5.5 Deliveries
 
-- Per line: delivery or customer pickup. Delivery: date, time window,
+- Per line: delivery or customer pickup. *(Client 2026-12-08: the sale screen and
+  quotation convert offer **one** choice per sale — Delivery or Pickup — that applies to every line,
+  so a sale has one delivery and one delivery charge. The data still stores it per line.)* A delivery
+  company (email, address, notes) can be chosen when the delivery is scheduled. Delivery: date, time window,
   address, items, **delivered by** (from the delivery people list),
   **driver pay**, status (Scheduled, Out for delivery, Delivered,
   Failed/Rescheduled).
@@ -485,6 +492,7 @@ service and no live remote dashboard.
 | Interac e-Transfer | Main method. May be marked Pending until the Owner/Manager confirms it arrived.                                       |
 | Cash               | Rarely used. Rounded to the nearest \$0.05 (see 6.2).                                                                 |
 | Store credit       | From returns or overpayments.                                                                                         |
+| Finance            | *(2026-12-11)* A finance company pays for the customer: company (Settings → Finance companies), amount, optional reference. Never cash-rounded, never more than the balance. The invoice counts as paid; the shop collects from the company (Sales & Invoices → Finance to collect → Mark received, with date). |
 
 Bank transfer is not offered (removed at client request).
 
@@ -497,6 +505,15 @@ Bank transfer is not offered (removed at client request).
 - **Cash rounding:** cash payments only, rounded to the nearest \$0.05
   after GST (1–2¢ and 6–7¢ round down; 3–4¢ and 8–9¢ round up). GST is
   calculated on the unrounded amount. Rounding is recorded separately.
+
+- **Split payment** *(2026-12-11, calculations §19)*: several methods in one confirm (e.g. \$100 cash
+  + \$110 card), saved in one transaction; each keeps its own receipt number and the printed receipt
+  lists every method. At most one Cash row; cash counts last and is rounded only when it pays
+  everything left.
+
+- **Finance sales**: no returns or refunds. Only the Owner (PIN) may allow one, and the money goes to
+  store credit only (an exchange moves the value to the new invoice). Cancelling an order is
+  the same: Owner (PIN) only, and everything paid, also by card or cash, becomes store credit. Each allowed case writes an Activity log row.
 
 - Card refunds are made on the card machine; the POS records them.
 
@@ -558,7 +575,8 @@ Bank transfer is not offered (removed at client request).
 
 ## 10.1 Confirmed policy
 
-- Return/exchange within **2 days**.
+- Return/exchange within **14 days** of delivery or pickup *(owner, 2026-12-02; before: 2 days)*;
+  the number of days is a setting (Settings → Business).
 
 - No damaged-furniture return option.
 
@@ -568,8 +586,7 @@ Bank transfer is not offered (removed at client request).
 
 ## 10.2 System behaviour
 
-- Window: 2 days from invoice date; for delivered items, from delivery
-  date **\[Pending: recommended\]**. Outside the window needs Owner
+- Window: 14 days (setting) from the day each piece was delivered or picked up. Outside the window needs Owner
   override with reason.
 
 - Every return creates a **credit note** linked to the invoice and
@@ -591,7 +608,7 @@ Bank transfer is not offered (removed at client request).
 
 > **Legal review:** Statutory rights for defective goods may apply in
 > Alberta regardless of store policy. The "no damaged returns" policy
-> and the 2-day window should be reviewed by the client's lawyer; the
+> and the return window should be reviewed by the client's lawyer; the
 > system keeps an Owner-only exception path.
 
 # 11. Tax
@@ -786,7 +803,7 @@ PART 2 — SYSTEM DESIGN
 | **Module**       | **Main tables**                                                                                                                                      |
 |------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Users & security | Users, Roles, Permissions, Sessions, ApprovalPins, ActivityLog, LoginEvents                                                                                    |
-| Products         | Categories, CategoryAttributes, Products, Variants, Pieces (SKUs), SetSizes, SetSizeComponents, ProductImages, Suppliers link                        |
+| Products         | Categories, CategoryAttributes, Products, Variants, Pieces (SKUs), SetItems, SetItemSkus, ProductImages, Suppliers link                        |
 | Inventory        | Locations (Showroom, Warehouse), StockMovements, StockLevels (per SKU per location), Reservations, Transfers, Adjustments, DamagedStock, StockCounts |
 | Customers        | Customers, CustomerAddresses, CustomerLedger                                                                                                         |
 | Sales documents  | Estimates, Quotations (+ items), Invoices, InvoiceLines, InvoiceLineComponents (set piece allocations), CreditNotes (+ lines), DocumentCounters      |
@@ -920,7 +937,7 @@ PART 2 — SYSTEM DESIGN
 | 8      | Stock moves correctly between Showroom and Warehouse; reports show both.                                                              |
 | 9      | Marking a delivery done records the driver and creates the Delivery payment expense.                                                  |
 | 10     | Net profit report = sales − cost of items sold − expenses, matching sample data.                                                      |
-| 11     | Estimates print as not fixed; quotations print as fixed until date.                                                                   |
+| 11     | The **Estimate** prints as a fixed price until its valid-until date, with a customer signature line. |
 | 12     | Issued invoices cannot be edited; credit notes reverse GST.                                                                           |
 | 13     | Cashiers cannot see purchase cost or profit, even through the API.                                                                    |
 | 14     | Shop works fully with internet unplugged; queued report and backup uploads reach Google Drive after reconnection, without duplicates.  |
@@ -951,10 +968,10 @@ PART 3 — POINTS REQUIRING FINAL CONFIRMATION
 | **\#** | **Item**                       | **Decision required**                   | **Recommended default**       | **Who / before**     |
 |--------|--------------------------------|-----------------------------------------|-------------------------------|----------------------|
 | 1      | Return window start            | From delivery date for delivered items? | Yes                           | Owner · Phase 5      |
-| 2      | Damaged returns & 2-day policy | Legal review                            | Keep policy + Owner exception | Lawyer · Phase 5     |
+| 2      | Damaged returns & return window | Legal review                            | Keep policy + Owner exception | Lawyer · Phase 5     |
 | 3      | Estimate / quotation wording   | Legal wording on printouts              | As in screen designs          | Lawyer · Phase 4     |
 | 4      | Store credit                   | When allowed; expiry?                   | Customer's choice; no expiry  | Owner · Phase 5      |
-| 5      | Deposit on cancellation        | Refundable?                             | Owner decides per case        | Owner · Phase 4      |
+| 5      | Deposit on cancellation        | Decided 2026-12-14: back the way it was paid (§5.4) | Owner may choose store credit | Owner · Phase 4      |
 | 6      | Invoice timing & GST           | GST reported at invoice date            | Yes                           | Accountant · Phase 3 |
 | 7      | Out-of-province / exempt sales | Tax treatment                           | Handle manually for now       | Accountant · Phase 3 |
 | 8      | Costing method                 | Weighted average?                       | Yes                           | Accountant · Phase 2 |

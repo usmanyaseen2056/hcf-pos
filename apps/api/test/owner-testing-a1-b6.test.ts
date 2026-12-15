@@ -1,8 +1,9 @@
 /**
  * Owner testing of real-shop scenarios A1–B6 (2026-12-05), through the API:
  *  1. "Customer takes it now": paid in full → the pickup pieces leave stock in the same transaction.
- *  2. A walk-in may split the payment (A3: 48.29 = $20 card + cash due 28.30); cash rounds only on
- *     the payment that finishes it; an e-Transfer still waiting cannot stand for a walk-in.
+ *  2. A customer may pay in parts (A3: 48.29 = $20 card + cash due 28.30); cash rounds only on
+ *     the payment that finishes it. (Walk-ins were removed on 2026-12-11: every sale has a named
+ *     customer with a phone — Mark Lee here.)
  *  3. Mark delivered: an e-Transfer collected at the door can wait as pending until confirmed.
  *  5. Store credit pays at most what the customer has; the rest stays owing; messages show "$1,446.90".
  *  7. "Who can approve a price below the minimum profit": Owner only (default) or Manager or Owner.
@@ -41,7 +42,7 @@ beforeAll(async () => {
   await signIn(owner, 'owner', 'owner123');
   await signIn(ayesha, 'ayesha', 'ayesha123');
   await signIn(maria, 'maria', 'maria123');
-  ids.walkIn = (await t.prisma.customer.findFirstOrThrow({ where: { type: 'WALK_IN' } })).id;
+  ids.walkIn = (await t.prisma.customer.findFirstOrThrow({ where: { firstName: 'Mark' } })).id;
   ids.sarah = (await t.prisma.customer.findFirstOrThrow({ where: { firstName: 'Sarah' } })).id;
   ids.cushion = (await t.prisma.sku.findUniqueOrThrow({ where: { code: 'ACC-CS-GLD' } })).id;
   ids.milano = (await t.prisma.sku.findUniqueOrThrow({ where: { code: 'MIL-3-GRY' } })).id;
@@ -85,7 +86,7 @@ const showroomCushions = async () =>
     })
   ).onHand;
 
-describe('1–2. walk-in: split card + cash, then "Customer takes it now"', () => {
+describe('1–2. pay in parts (card + cash), then "Customer takes it now"', () => {
   it('A3: 48.29 → $20 card (stays owing 28.29) → cash due 28.30 finishes it and hands it over', async () => {
     const before = await showroomCushions();
     const s = await sale(ids.walkIn, [item(ids.cushion)]);
@@ -159,15 +160,8 @@ describe('1–2. walk-in: split card + cash, then "Customer takes it now"', () =
     expect(inv.body.status).toBe('COMPLETED');
   });
 
-  it('without the tick the item stays to pick up; a walk-in e-Transfer cannot wait as pending', async () => {
+  it('without the tick the item stays to pick up', async () => {
     const s = await sale(ids.walkIn, [item(ids.cushion)]);
-    const pending = await post(ayesha, `/api/invoices/${s.id}/payments`, {
-      method: 'ETRANSFER',
-      amount: s.total,
-      pending: true,
-    });
-    expect(pending.status).toBe(409);
-    expect(pending.body.code).toBe('WALK_IN_PAYS_IN_FULL');
     const card = await post(ayesha, `/api/invoices/${s.id}/payments`, {
       method: 'CARD',
       amount: s.total,
@@ -322,7 +316,6 @@ describe('9. history names the approver; the refund is its own line', () => {
     const c = await post(owner, `/api/invoices/${s.id}/cancel`, {
       reason: 'Customer changed mind',
       advance: 'REFUND',
-      refundMethod: 'CARD',
       approverId: ids.maria,
       pin: '2468',
     });

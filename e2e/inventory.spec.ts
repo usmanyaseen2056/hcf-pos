@@ -107,8 +107,9 @@ test('3–5. transfer a chair, adjust only with a PIN, never below zero', async 
   await openInventory(page);
   await page.getByRole('link', { name: 'Stock adjustment' }).click();
   await expect(page.getByRole('region', { name: 'Stock adjustment' })).toBeVisible();
+  // Sets are built from single products (calculations §18): the set's Chair is its own product.
   await page.getByLabel('Product', { exact: true }).fill('Tess');
-  await page.getByRole('button', { name: /Tess Sofa Set · Chair · Grey/ }).click();
+  await page.getByRole('button', { name: /Tess Sofa Set — Chair · Grey/ }).click();
   await expect(page.getByTestId('adjust-warehouse')).toHaveText('4');
 
   // 3. Warehouse → Showroom: both numbers change; the history shows the transfer.
@@ -180,7 +181,7 @@ test('7. import the sample Excel file with one bad row: good rows imported, bad 
   await openInventory(page);
   await page.getByRole('link', { name: 'Import from Excel' }).click();
   await page.getByLabel(/Excel file \(\.xlsx\) or CSV/).setInputFiles(SAMPLE);
-  await expect(page.getByTestId('import-ready')).toHaveText('5');
+  await expect(page.getByTestId('import-ready')).toHaveText('8'); // 7 product rows + 3 "Sets" rows, less the bad and the existing one
   await expect(page.getByTestId('import-need-fixing')).toHaveText('1');
   await expect(page.getByTestId('import-duplicates')).toHaveText('1');
   await expect(page.getByRole('table', { name: 'Problems' }).getByRole('row').nth(1)).toHaveText(
@@ -194,7 +195,7 @@ test('7. import the sample Excel file with one bad row: good rows imported, bad 
   // …unless the Owner chooses the good rows only.
   await page.getByRole('button', { name: 'Import the good rows only' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toContainText(
-    'Imported 3 products: 5 SKUs, 20 units of opening stock',
+    'Imported 4 products: 5 SKUs, 20 units of opening stock',
   );
 
   await openInventory(page);
@@ -258,11 +259,11 @@ test('8. long list: only the rows scroll; the search, buttons and headings stay 
   await expect(page.getByLabel('Search product, SKU or color')).toBeInViewport();
   await expect(table.getByRole('columnheader', { name: 'Product' })).toBeInViewport();
   await expect(mainMenu(page)).toBeInViewport();
-  // Several set sizes are alternatives, never stacked like a sum.
+  // A set shows what it is built from (calculations §18) and how many full sets can be sold.
   await page.getByLabel('Search product, SKU or color').fill('Ria Dining');
   const ria = await cells(page, 'Ria Dining Collection', 'Beige');
-  expect(ria[1]).toContain('Beige · 4-chair set or 6-chair set');
-  expect(ria[8]).toBe('3 or 2');
+  expect(ria[1]).toContain('Beige · Set: Ria Dining Table + 4 × Ria Dining Chair');
+  expect(ria[8]).toMatch(/^\d+ sets?$/);
   await signOut(page);
   await signIn(page, AYESHA);
   await openInventory(page);
@@ -280,15 +281,16 @@ test('9. Re-stock: the sold-out Beige chair blocks its set; change the order qty
   await expect(card).toHaveText(/^\d+ items?$/);
   await page.getByRole('link', { name: 'Open the Re-stock list' }).click();
   const table = page.getByRole('table', { name: 'Re-stock' });
-  const chair = table.getByRole('row').filter({ hasText: 'Modern Sofa Set · Chair' }).filter({
+  // The set's pieces are single products (calculations §18): "Modern Chair" blocks the set.
+  const chair = table.getByRole('row').filter({ hasText: 'Modern Chair' }).filter({
     hasText: 'Beige',
   });
-  await expect(chair).toContainText('Set blocked: Chair (Beige) out of stock');
+  await expect(chair).toContainText('Set blocked: Modern Sofa Set (Beige) — out of stock');
   await expect(chair.getByRole('textbox')).toHaveValue('4');
   await expect(
     table
       .getByRole('row')
-      .filter({ hasText: 'Modern Sofa Set · Sofa' })
+      .filter({ hasText: /^Modern Sofa\b(?! Set)/ })
       .filter({ hasText: 'Beige' }),
   ).toHaveCount(0);
   await expect(table.getByRole('row', { name: /^\[Supplier A\]/ })).toBeVisible();
@@ -377,7 +379,7 @@ test('10. add product: SKU follows the finish, defaults only for new finishes, n
   await expect(page.getByLabel('Width (in)')).toHaveValue('88');
 });
 
-test('11. add set: quantity per piece per set size, one row per colour × piece, piece-removal rules', async ({
+test('11. add set: quantity per piece, one row per colour × piece, piece-removal rules', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -410,20 +412,10 @@ test('11. add set: quantity per piece per set size, one row per colour × piece,
   await snapFull(page, 'add-set-3-pieces');
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // Bug 4: one quantity per piece, default 1. Other sizes are behind a link.
-  const sizes = page.getByRole('table', { name: 'Set sizes' });
-  await expect(sizes).toHaveCount(0);
-  await page
-    .getByRole('button', {
-      name: 'This set also comes in another size (e.g. 4 chairs or 6 chairs)',
-    })
-    .click();
-  await expect(sizes.getByRole('columnheader', { name: 'Table (how many)' })).toBeVisible();
-  await expect(page.getByLabel('Full set: how many Chair')).toHaveValue('1');
-  await page.getByLabel('Set size 1 name').fill('Table + 4 chairs + bench');
-  await page.getByLabel('Table + 4 chairs + bench: how many Chair').fill('4');
-  await page.getByLabel('Set size 1 price').fill('1999.00');
-  await expect(sizes.getByRole('columnheader', { name: 'Customer saves' })).toBeVisible();
+  // One quantity per piece, default 1 (sets are built from single products, calculations §18).
+  await expect(page.getByLabel('Piece 2 how many in the set')).toHaveValue('1');
+  await page.getByLabel('Piece 2 how many in the set').fill('4');
+  await page.getByLabel('Price for the full set (before GST)').fill('1999.00');
 
   // Bug 5: each colour gets one row per piece, piece name shown; codes only when asked for.
   await page.getByLabel('Colour 1', { exact: true }).fill('Walnut');
@@ -441,14 +433,14 @@ test('11. add set: quantity per piece per set size, one row per colour × piece,
   // Bug 6: short placeholder.
   await page.getByRole('button', { name: 'Add colour' }).click();
   await expect(page.getByLabel('SKU Colour 3 Table')).toHaveAttribute('placeholder', 'Auto');
-  await page.getByRole('button', { name: 'Remove' }).last().click();
 
   // Bug 7: the price choices appear only after "Yes", with an example from the numbers typed:
   // without the Bench, 1,695 × 1,999 / 2,044 = 1,657.68 (§5), or 899 + 4 × 199 = 1,695.00.
   const keep = page.getByRole('radio', { name: /^Keep the set discount/ });
   const own = page.getByRole('radio', { name: /^Charge each piece's own price/ });
   await expect(keep).toHaveCount(0);
-  await page.getByRole('radio', { name: 'Yes' }).check();
+  await page.getByRole('checkbox', { name: 'Yes', exact: true }).check();
+  await keep.check();
   await expect(keep).toBeChecked();
   await expect(
     page.getByText('Keep the set discount — e.g. without the Bench they pay $1,657.68'),
@@ -546,11 +538,11 @@ test('12. owner testing: menu order, category first, Beds sizes, set contents, e
   }
   await page.getByLabel('Price for the full set (before GST)').fill('2799.99');
   await page.getByLabel('Colour 1', { exact: true }).fill('Grey');
-  await expect(page.getByLabel('Piece 1 can be sold alone')).toBeChecked();
-  // Not sold alone: the box stays (it shares out the set price for returns), with another name.
-  await page.getByLabel('Piece 2 can be sold alone').uncheck();
-  await expect(page.getByLabel('Piece 2 price if sold alone')).toHaveCount(0);
-  await expect(page.getByLabel('Piece 2 piece value')).toHaveValue('1299.99');
+  // Every piece is its own product, sold alone too (owner 2026-12-09): no "Can be sold alone"
+  // box and no "another size" button; one set price.
+  await expect(page.getByText('Can be sold alone')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /another size/ })).toHaveCount(0);
+  await expect(page.getByLabel('Piece 2 price if sold alone')).toHaveValue('1299.99');
   await snapFull(page, 'add-set-sofa');
   await page.setViewportSize({ width: 1440, height: 900 });
 

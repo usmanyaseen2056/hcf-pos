@@ -4,8 +4,6 @@ import {
   normalizeSkuCode,
   pieceDetail,
   pieceDetailProblem,
-  setAvailableQuantity,
-  setSummary,
   SKU_CODE_PATTERN,
   suggestSkuCode,
   titleCase,
@@ -32,7 +30,10 @@ const invalid = (message: string, path?: string) =>
     path ? [{ path, message }] : undefined,
   );
 
-/** Add / edit products (ProductEdit, AddProductSet, AddProductDining mock-ups). */
+/**
+ * Add / edit single items (ProductEdit, AddProductDining mock-ups). Sets are built from these
+ * items in SetsService (calculations.md §18).
+ */
 @Injectable()
 export class ProductsService {
   constructor(
@@ -53,10 +54,12 @@ export class ProductsService {
         pieces: { orderBy: { sortOrder: 'asc' } },
         variants: { orderBy: { name: 'asc' } },
         skus: { include: { stockLevels: { include: { location: true } } } },
-        setSizes: { orderBy: { sortOrder: 'asc' }, include: { components: true } },
+        inSets: { include: { set: { select: { id: true, name: true, isActive: true } } } },
       },
     });
     if (!p) throw new AppError('NOT_FOUND', 'This product does not exist.', HttpStatus.NOT_FOUND);
+    // A set is edited in the set builder (GET /sets/:id); here only what tells the screen so.
+    if (p.sellAs === 'SET') return { id: p.id, name: p.name, sellAs: 'SET' as const };
 
     const reserved = await this.prisma.stockReservation.groupBy({
       by: ['skuId'],
@@ -88,55 +91,6 @@ export class ProductsService {
         },
       };
     });
-    const skuOf = (variantId: string, pieceId: string) =>
-      skus.find((s) => s.variantKey === variantId && s.pieceKey === pieceId);
-
-    const setSizes = p.setSizes.map((size) => {
-      const pieces = size.components.map((c) => {
-        const piece = p.pieces.find((x) => x.id === c.pieceId);
-        const any = p.skus.find((s) => s.pieceId === c.pieceId && s.isActive);
-        return { piece, quantity: c.quantity, any };
-      });
-      const summary =
-        pieces.every((x) => x.any) && pieces.length > 0
-          ? setSummary({
-              setPrice: size.price,
-              pieces: pieces.map((x) => ({
-                individualPrice: x.any!.price,
-                cost: x.any!.avgCost,
-                quantity: x.quantity,
-              })),
-            })
-          : null;
-      return {
-        id: size.id,
-        name: size.name,
-        price: size.price.toFixed(2),
-        isActive: size.isActive,
-        components: size.components.map((c) => ({ pieceKey: c.pieceId, quantity: c.quantity })),
-        individualTotal: summary?.individualTotal.toFixed(2) ?? null,
-        savings: summary?.savings.toFixed(2) ?? null,
-        savingsPct: summary?.savingsPct?.toFixed(2) ?? null,
-        ...(seeCost && summary
-          ? {
-              cost: summary.cost.toFixed(2),
-              profit: summary.profit.toFixed(2),
-              profitPct: summary.profitPct?.toFixed(2) ?? null,
-            }
-          : {}),
-        /** Complete sets per colour, from the pieces' available stock (calculations.md §11). */
-        availableByVariant: Object.fromEntries(
-          p.variants.map((v) => {
-            const parts = size.components.map((c) => ({
-              available: skuOf(v.id, c.pieceId)?.stock.available ?? 0,
-              quantity: c.quantity,
-            }));
-            return [v.id, parts.length ? setAvailableQuantity(parts) : 0];
-          }),
-        ),
-      };
-    });
-
     return {
       id: p.id,
       name: p.name,
@@ -146,10 +100,8 @@ export class ProductsService {
       supplierName: p.supplier?.name ?? null,
       taxCategoryId: p.taxCategoryId,
       description: p.description,
-      sellAs: p.sellAs,
+      sellAs: 'SINGLE' as const,
       attributes: p.attributes as Record<string, string | number>,
-      allowPieceRemoval: p.allowPieceRemoval,
-      pieceRemovalRule: p.pieceRemovalRule,
       isActive: p.isActive,
       hasPhoto: !!p.mainImageId,
       pieces: p.pieces.map((x) => ({
@@ -157,7 +109,6 @@ export class ProductsService {
         key: x.id,
         name: x.name,
         dimensions: x.dimensions,
-        sellSeparately: x.sellSeparately,
       })),
       variants: p.variants.map((v) => ({
         id: v.id,
@@ -166,11 +117,12 @@ export class ProductsService {
         isActive: v.isActive,
       })),
       skus,
-      setSizes,
+      /** The sets this item is a piece of ("Part of: Modern Sofa Set"). */
+      inSets: p.inSets.map((x) => ({ id: x.set.id, name: x.set.name, isActive: x.set.isActive })),
     };
   }
 
-  /** Create (id = null) or update a product, its colours, pieces, SKUs and set sizes. */
+  /** Create (id = null) or update a single item, its colours and SKUs. */
   async save(id: string | null, input: ProductInput, by: AuthContext): Promise<{ id: string }> {
     const seeCost = by.permissions.has('SEE_COST_PROFIT');
     if (!seeCost && input.skus.some((s) => s.cost !== undefined)) {
@@ -216,14 +168,14 @@ export class ProductsService {
     const existing = id
       ? await tx.product.findUnique({
           where: { id },
-          include: { pieces: true, variants: true, skus: true, setSizes: true },
+          include: { pieces: true, variants: true, skus: true },
         })
       : null;
     if (id && !existing) {
       throw new AppError('NOT_FOUND', 'This product does not exist.', HttpStatus.NOT_FOUND);
     }
-    if (existing && existing.sellAs !== input.sellAs) {
-      throw invalid('A product cannot change between single item and set after it is saved.');
+    if (existing && existing.sellAs !== 'SINGLE') {
+      throw invalid('This is a set: change it in the set builder.');
     }
 
     // ── Product ──────────────────────────────────────────────────────────
@@ -274,26 +226,10 @@ export class ProductsService {
     }
 
     // ── Shape checks ─────────────────────────────────────────────────────
-    const isSet = input.sellAs === 'SET';
-    const pieces = isSet
-      ? input.pieces
-      : [{ ...input.pieces[0]!, name: input.name.trim(), sellSeparately: true }];
-    if (!isSet && input.pieces.length !== 1) throw invalid('A single item has exactly one piece.');
-    if (!isSet && input.setSizes.length > 0) throw invalid('Only sets have set sizes.');
-    if (isSet && !input.setSizes.some((s) => s.isActive)) {
-      throw invalid('A set needs at least one set size with a price.', 'setSizes');
-    }
-    unique(
-      pieces.map((x) => x.name),
-      'Two pieces have the same name',
-    );
+    const pieces = [{ ...input.pieces[0]!, name: input.name.trim() }];
     unique(
       input.variants.map((v) => v.name),
       'Two colours / finishes have the same name',
-    );
-    unique(
-      input.setSizes.map((s) => s.name),
-      'Two set sizes have the same name',
     );
     const pieceKeys = new Set(pieces.map((x) => x.key));
     const variantKeys = new Set(input.variants.map((v) => v.key));
@@ -307,19 +243,9 @@ export class ProductsService {
       for (const piece of pieces) {
         const n = input.skus.filter((s) => s.variantKey === v.key && s.pieceKey === piece.key);
         if (n.length !== 1) {
-          throw invalid(`"${v.name}" needs one SKU for ${isSet ? piece.name : 'the item'}.`);
+          throw invalid(`"${v.name}" needs one SKU for the item.`);
         }
       }
-    }
-    for (const size of input.setSizes) {
-      for (const c of size.components) {
-        if (!pieceKeys.has(c.pieceKey))
-          throw invalid(`Set size "${size.name}" uses an unknown piece.`);
-      }
-      unique(
-        size.components.map((c) => c.pieceKey),
-        `Set size "${size.name}" lists a piece twice`,
-      );
     }
     if (existing) {
       for (const piece of existing.pieces) {
@@ -364,14 +290,13 @@ export class ProductsService {
     }
     unique(typed, 'Two SKUs have the same code');
     typed.forEach((c) => taken.add(c));
-    const pieceName = (k: string) => pieces.find((x) => x.key === k)!.name;
     const variantName = (k: string) => input.variants.find((v) => v.key === k)!.name;
     const codes = input.skus.map((s) => {
       if (s.code !== '') return normalizeSkuCode(s.code);
       const code = suggestSkuCode(
         {
           product: input.name,
-          piece: isSet ? pieceName(s.pieceKey) : null,
+          piece: null,
           variant: variantName(s.variantKey),
         },
         taken,
@@ -388,20 +313,17 @@ export class ProductsService {
       taxCategoryId: tax.id,
       description: input.description,
       attributes: attributes.values,
-      allowPieceRemoval: isSet && input.allowPieceRemoval,
-      pieceRemovalRule: input.pieceRemovalRule,
       isActive: input.isActive,
     };
     const product = existing
       ? await tx.product.update({ where: { id: existing.id }, data: productData })
-      : await tx.product.create({ data: { ...productData, sellAs: input.sellAs } });
+      : await tx.product.create({ data: { ...productData, sellAs: 'SINGLE' } });
 
     const pieceIds = new Map<string, string>();
     for (const [sortOrder, piece] of pieces.entries()) {
       const data = {
         name: piece.name,
         dimensions: piece.dimensions,
-        sellSeparately: isSet ? piece.sellSeparately : true,
         sortOrder,
       };
       const row = piece.id
@@ -422,7 +344,7 @@ export class ProductsService {
           });
       variantIds.set(v.key, row.id);
     }
-    // Colours, SKUs and set sizes left out of the form are made inactive, never deleted.
+    // Colours and SKUs left out of the form are made inactive, never deleted.
     if (existing) {
       const keptVariants = input.variants.flatMap((v) => (v.id ? [v.id] : []));
       await tx.variant.updateMany({
@@ -432,11 +354,6 @@ export class ProductsService {
       const keptSkus = input.skus.flatMap((s) => (s.id ? [s.id] : []));
       await tx.sku.updateMany({
         where: { productId: product.id, id: { notIn: keptSkus } },
-        data: { isActive: false },
-      });
-      const keptSizes = input.setSizes.flatMap((s) => (s.id ? [s.id] : []));
-      await tx.setSize.updateMany({
-        where: { productId: product.id, id: { notIn: keptSizes } },
         data: { isActive: false },
       });
     }
@@ -490,21 +407,6 @@ export class ProductsService {
         userId: by.userId,
         sourceType: options.sourceType ?? 'OPENING',
         sourceId: change.skuId,
-      });
-    }
-
-    for (const [sortOrder, size] of input.setSizes.entries()) {
-      const data = { name: size.name, price: size.price, isActive: size.isActive, sortOrder };
-      const row = size.id
-        ? await tx.setSize.update({ where: { id: size.id, productId: product.id }, data })
-        : await tx.setSize.create({ data: { ...data, productId: product.id } });
-      await tx.setSizeComponent.deleteMany({ where: { setSizeId: row.id } });
-      await tx.setSizeComponent.createMany({
-        data: size.components.map((c) => ({
-          setSizeId: row.id,
-          pieceId: pieceIds.get(c.pieceKey)!,
-          quantity: c.quantity,
-        })),
       });
     }
 

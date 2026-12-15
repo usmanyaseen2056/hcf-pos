@@ -8,6 +8,10 @@ import { formatMoney } from '@hcf/core';
 export interface Business {
   name: string;
   address: string;
+  /** Invoice header, one line each: "4504 1st Street SE" / "Calgary, Alberta T2G 2L3". */
+  addressLine?: string;
+  cityLine?: string;
+  website?: string | null;
   phone: string | null;
   email: string | null;
   gstNumber: string | null;
@@ -57,7 +61,12 @@ const STYLE = `
   .bal td { font-weight: bold; font-size: 13px; color: #8a6d2b; }
   .foot { margin-top: 22px; color: #444; font-size: 10.5px; border-top: 1px solid #ddd; padding-top: 8px; }
   .sign { display: flex; gap: 24px; margin-top: 28px; }
+  .guarantee { margin: 10px 0 0; padding: 8px 12px; border: 1px solid #b8913a; font-size: 12px; letter-spacing: 0.02em; }
   .sign div { flex: 1; border-top: 1px solid #141414; padding-top: 4px; font-size: 10px; color: #555; }
+  .terms { margin-top: 22px; color: #444; page-break-inside: avoid; }
+  .terms h3 { font-size: 12px; margin: 0 0 4px; color: #444; }
+  .terms p { margin: 0 0 4px; font-size: 10px; line-height: 1.4; white-space: pre-line; }
+  .terms .thanks { margin-top: 8px; font-size: 11.5px; }
   .box { width: 14px; height: 14px; border: 1px solid #141414; display: inline-block; }
 `;
 
@@ -114,77 +123,172 @@ export function totalsTable(rows: [string, string, string?][]): string {
     .join('')}</tbody></table>`;
 }
 
-export function policy(b: Business): string {
-  return `<div class="foot"><p><strong>Return &amp; exchange policy:</strong> ${esc(b.returnPolicy)}</p>
-    <p>${esc(b.thankYou ?? `Thank you for shopping at ${b.name}.`)} Prices in Canadian dollars.</p></div>`;
+/**
+ * Notes / Terms at the end of the invoice and the estimate: the text of Settings → Business &
+ * invoice as written. A first line followed by an empty line is its heading (bold).
+ */
+export function termsHtml(b: Business, withThanks = false): string {
+  const text = b.returnPolicy.replace(/\r\n/g, '\n').trim();
+  const [, heading, rest] = /^([^\n]+)\n[ \t]*\n([\s\S]+)$/.exec(text) ?? [];
+  return `<div class="terms"><h3>Notes / Terms</h3>${
+    heading ? `<p class="heading"><strong>${esc(heading)}</strong></p>` : ''
+  }<p>${esc((rest ?? text).trim())}</p>${
+    withThanks && b.thankYou ? `<p class="thanks">${esc(b.thankYou)}</p>` : ''
+  }</div>`;
 }
 
-// ── Invoice ────────────────────────────────────────────────────────────────
+// ── Invoice (client 2026-12-12: the client's own Wave-style invoice) ──────────
+
+export interface InvoiceLineDoc {
+  /** Category in bold capitals ("SOFA"). */
+  category: string;
+  /** Product name + colour (+ code). */
+  name: string;
+  /** Set pieces, printed small under the name. */
+  pieces: string[];
+  quantity: number;
+  unitPrice: string;
+  discount: string | null;
+  amount: string;
+}
 
 export interface InvoiceDoc {
   number: number;
+  /** Long dates: "November 8, 2026". */
   date: string;
-  servedBy: string;
-  customer: { name: string; address: string | null; phone: string | null; email: string | null };
-  deliverTo: string | null;
-  deliveryWhen: string | null;
-  lines: DocLine[];
+  /** "December 12, 2026", or "On receipt" when due the day of the invoice. */
+  paymentDue: string;
+  /** Made from an estimate (client 2026-12-12): "From estimate E-18". */
+  fromEstimate?: { title: string; label: string } | null;
+  customer: { name: string; addressLines: string[]; phone: string | null };
+  lines: InvoiceLineDoc[];
   deliveryCharge: string;
-  payments: string[];
+  /** A delivery is booked: the Delivery line shows even at $0.00 (as on the client's invoice). */
+  hasDelivery?: boolean;
+  deliveryWhen: string | null;
+  /** The delivery company or driver with phone (client request 8). */
+  deliveredBy?: string | null;
   subtotal: string;
   taxRatePct: string;
   taxTotal: string;
   total: string;
-  paid: string;
-  credited: string;
-  balance: string;
+  /** "Payment on November 8, 2026 using card" → amount. */
+  payments: { label: string; amount: string }[];
+  /** "Credit note CN-12 on November 9, 2026" → amount (shown as minus). */
+  credits: { label: string; amount: string }[];
+  /** Money given back to the customer after a return (shown as plus), "0.00" if none. */
+  refunded: string;
+  amountDue: string;
   cancelled: boolean;
 }
 
+const INVOICE_STYLE = `
+  body { font-family: Arial, Helvetica, sans-serif; color: #222; font-size: 11.5px; }
+  .ih { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 14px; border-bottom: 1px solid #d6d6d6; }
+  .ih img { max-width: 170px; max-height: 110px; object-fit: contain; }
+  .ih .right { text-align: right; line-height: 1.45; }
+  .ih h1 { font-weight: normal; font-size: 34px; margin: 0; letter-spacing: 0.02em; }
+  .ih .mail { color: #777; margin: 0 0 12px; }
+  .ih p { margin: 0; }
+  .ih .gap { margin-top: 12px; }
+  .meta { display: flex; justify-content: space-between; padding: 14px 0; line-height: 1.45; }
+  .meta .billto p { margin: 0; }
+  .meta .grey { color: #888; text-transform: uppercase; }
+  .meta table { border-collapse: collapse; width: auto; margin: 0; }
+  .meta td { border: 0; padding: 3px 8px; }
+  .meta td.k { font-weight: bold; text-align: right; }
+  .meta tr.due td { background: #f1f2f2; font-weight: bold; }
+  table.items { width: 100%; border-collapse: collapse; margin-top: 4px; }
+  table.items th { background: #444; color: #fff; text-transform: none; letter-spacing: 0; font-size: 11.5px; padding: 9px 8px; border: 0; text-align: left; }
+  table.items td { padding: 9px 8px 10px; border: 0; vertical-align: top; }
+  table.items tr { page-break-inside: avoid; }
+  table.items .num, table.items th.num { text-align: right; }
+  table.items .qty, table.items th.qty { text-align: center; }
+  .cat { font-weight: bold; text-transform: uppercase; }
+  .pcs { font-size: 9.5px; color: #555; margin-top: 2px; }
+  .tot { margin: 18px 0 0 auto; width: 60%; border-collapse: collapse; page-break-inside: avoid; }
+  .tot td { border: 0; padding: 5px 0 5px 8px; text-align: right; }
+  .tot td.v { width: 110px; white-space: nowrap; }
+  .tot tr.b td { font-weight: bold; }
+  .tot tr.line td { border-top: 2px solid #ddd; }
+`;
+
 export function invoiceHtml(b: Business, d: InvoiceDoc): string {
   const lines = [...d.lines];
-  if (d.deliveryCharge !== '0.00')
+  if (d.deliveryCharge !== '0.00' || d.hasDelivery)
     lines.push({
-      description: 'Delivery charge',
-      sub: d.deliveryWhen ? `Scheduled ${d.deliveryWhen}` : 'Taxable',
+      category: 'Delivery',
+      name: [
+        d.deliveryWhen ? `Delivery charge — ${d.deliveryWhen}` : 'Delivery charge',
+        d.deliveredBy ? `Delivered by: ${d.deliveredBy}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      pieces: [],
       quantity: 1,
       unitPrice: d.deliveryCharge,
       discount: null,
       amount: d.deliveryCharge,
     });
-  return page(
-    `Invoice ${d.number}`,
-    `${header(b, 'INVOICE', [
-      `<p>Invoice No.</p><p class="no">${d.number}</p>`,
-      `<p>Invoice date: ${esc(d.date)}</p>`,
-      `<p>Served by: ${esc(d.servedBy)}</p>`,
-    ])}
+  const withDiscount = lines.some((l) => l.discount);
+  const gst = `GST ${d.taxRatePct}%${b.gstNumber ? ` (${b.gstNumber})` : ''}`;
+  const row = (label: string, value: string, cls = '') =>
+    `<tr class="${cls}"><td>${esc(label)}:</td><td class="v">${esc(value)}</td></tr>`;
+  const rows = [
+    row('Subtotal', $(d.subtotal), 'b'),
+    row(gst, $(d.taxTotal)),
+    row('Total', $(d.total), 'b line'),
+    ...d.payments.map((p) => row(p.label, $(p.amount))),
+    ...d.credits.map((c) => row(c.label, `−${$(c.amount)}`)),
+    ...(d.refunded !== '0.00' ? [row('Refunded to the customer', $(d.refunded))] : []),
+    row('Amount Due (CAD)', $(d.amountDue), 'b line'),
+  ];
+  const cityLine = b.cityLine ?? '';
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Invoice ${d.number}</title><style>${STYLE}${INVOICE_STYLE}</style></head><body>
+    <div class="ih">
+      <div>${b.logoDataUrl ? `<img src="${b.logoDataUrl}" alt="">` : `<p style="font-size:20px;font-weight:bold">${esc(b.name)}</p>`}</div>
+      <div class="right">
+        <h1>INVOICE</h1>
+        ${b.email ? `<p class="mail">${esc(b.email)}</p>` : ''}
+        <p><strong>${esc(b.name)}</strong></p>
+        <p>${esc(b.addressLine ?? b.address)}</p>
+        ${cityLine ? `<p>${esc(cityLine)}</p>` : ''}
+        <p>Canada</p>
+        ${b.phone ? `<p class="gap">${esc(b.phone)}</p>` : ''}
+        ${b.website ? `<p${b.phone ? '' : ' class="gap"'}>${esc(b.website)}</p>` : ''}
+      </div>
+    </div>
     ${d.cancelled ? '<div class="notice"><strong>CANCELLED</strong> — this invoice was cancelled by a credit note.</div>' : ''}
-    <div class="parties">
-      <div><p class="label">BILL TO</p><p><strong>${esc(d.customer.name)}</strong></p>
-        ${d.customer.address ? `<p>${esc(d.customer.address)}</p>` : ''}
-        <p>${esc([d.customer.phone, d.customer.email].filter(Boolean).join(' · '))}</p></div>
-      <div><p class="label">DELIVER TO</p><p>${esc(d.deliverTo ?? 'Customer pickup')}</p>
-        ${d.deliveryWhen ? `<p>Delivery: ${esc(d.deliveryWhen)}</p>` : ''}</div>
+    <div class="meta">
+      <div class="billto">
+        <p class="grey">Bill to</p>
+        <p><strong>${esc(d.customer.name)}</strong></p>
+        ${d.customer.addressLines.map((l) => `<p>${esc(l)}</p>`).join('')}
+        ${d.customer.phone ? `<p style="margin-top:12px">${esc(d.customer.phone)}</p>` : ''}
+      </div>
+      <table><tbody>
+        <tr><td class="k">Invoice Number:</td><td>${d.number}</td></tr>
+        ${d.fromEstimate ? `<tr><td class="k">From ${esc(d.fromEstimate.title.toLowerCase())}:</td><td>${esc(d.fromEstimate.label)}</td></tr>` : ''}
+        <tr><td class="k">Invoice Date:</td><td>${esc(d.date)}</td></tr>
+        <tr><td class="k">Payment Due:</td><td>${esc(d.paymentDue)}</td></tr>
+        <tr class="due"><td class="k">Amount Due (CAD):</td><td>${$(d.amountDue)}</td></tr>
+      </tbody></table>
     </div>
-    ${linesTable(lines)}
-    <div style="display:flex;gap:24px;align-items:flex-start">
-      <div style="flex:1;margin-top:10px">${
-        d.payments.length
-          ? `<p class="label">PAYMENTS</p>${d.payments.map((p) => `<p style="margin:2px 0">${esc(p)}</p>`).join('')}`
-          : ''
-      }</div>
-      ${totalsTable([
-        ['Subtotal', n(d.subtotal)],
-        [`GST ${d.taxRatePct}%`, n(d.taxTotal)],
-        ['Total (CAD)', n(d.total), 'grand'],
-        ['Paid', n(d.paid)],
-        ...(d.credited !== '0.00' ? ([['Credited', n(d.credited)]] as [string, string][]) : []),
-        ['Balance due', $(d.balance), 'bal'],
-      ])}
-    </div>
-    ${policy(b)}`,
-  );
+    <table class="items"><thead><tr><th>Items</th><th class="qty">Quantity</th><th class="num">Price</th>${
+      withDiscount ? '<th class="num">Discount</th>' : ''
+    }<th class="num">Amount</th></tr></thead><tbody>${lines
+      .map(
+        (l) =>
+          `<tr><td><div class="cat">${esc(l.category)}</div><div>${esc(l.name)}</div>${
+            l.pieces.length ? `<div class="pcs">${l.pieces.map(esc).join('<br>')}</div>` : ''
+          }</td><td class="qty">${l.quantity}</td><td class="num">${$(l.unitPrice)}</td>${
+            withDiscount ? `<td class="num">${l.discount ? `−${$(l.discount)}` : ''}</td>` : ''
+          }<td class="num">${$(l.amount)}</td></tr>`,
+      )
+      .join('')}</tbody></table>
+    <table class="tot"><tbody>${rows.join('')}</tbody></table>
+    ${termsHtml(b, true)}
+  </body></html>`;
 }
 
 // ── Payment receipt (Letter) ─────────────────────────────────────────────────
@@ -196,8 +300,9 @@ export interface ReceiptDoc {
   receivedBy: string;
   customer: { name: string; phone: string | null };
   invoiceNumber: number | null;
-  method: string;
-  reference: string | null;
+  /** One row per method: a split payment lists every one (client 2026-12-11). */
+  rows: { receipt: string; method: string; reference: string | null; amount: string }[];
+  /** Total of this receipt. */
   amount: string;
   pending: boolean;
   cashRounding: string;
@@ -223,7 +328,12 @@ export function receiptHtml(b: Business, r: ReceiptDoc): string {
       <div><p class="label">FOR</p><p>${r.invoiceNumber ? `Invoice #${r.invoiceNumber}` : '—'}</p></div>
     </div>
     <table><thead><tr><th>Date</th><th>Method</th><th>Reference</th><th class="num">Amount</th></tr></thead>
-      <tbody><tr><td>${esc(r.date)}</td><td>${esc(r.method)}</td><td>${esc(r.reference ?? '—')}</td><td class="num">${$(r.amount)}</td></tr></tbody></table>
+      <tbody>${r.rows
+        .map(
+          (x) =>
+            `<tr><td>${esc(r.date)}</td><td>${esc(x.method)}${r.rows.length > 1 ? ` (${esc(x.receipt)})` : ''}</td><td>${esc(x.reference ?? '—')}</td><td class="num">${$(x.amount)}</td></tr>`,
+        )
+        .join('')}</tbody></table>
     ${totalsTable([
       ['Invoice total', $(r.invoiceTotal)],
       ['Paid before', $(r.paidBefore)],
@@ -253,7 +363,14 @@ export interface ThermalDoc {
   cashier: string;
   workstation: string | null;
   customer: string;
-  lines: { description: string; quantity: number; unitPrice: string; amount: string }[];
+  lines: {
+    description: string;
+    /** A service's note, printed under its name. */
+    note: string;
+    quantity: number;
+    unitPrice: string;
+    amount: string;
+  }[];
   discount: string;
   deliveryCharge: string;
   subtotal: string;
@@ -274,7 +391,7 @@ export function thermalHtml(b: Business, d: ThermalDoc): string {
   </style></head><body>
     <div class="c"><strong>${esc(b.name.toUpperCase())}</strong><br>${esc(b.address)}<br>${esc(b.phone ?? '')}${b.gstNumber ? `<br>GST# ${esc(b.gstNumber)}` : ''}</div>
     <hr>${row(`#${d.invoiceNumber}`, d.dateTime)}${row(`Cashier: ${d.cashier}`, d.workstation ?? '')}${row('Customer:', d.customer)}<hr>
-    ${d.lines.map((l) => `<div>${esc(l.description)}</div>${row(`${l.quantity} x ${n(l.unitPrice)}`, n(l.amount))}`).join('')}
+    ${d.lines.map((l) => `<div>${esc(l.description)}</div>${l.note ? `<div>&nbsp;&nbsp;${esc(l.note)}</div>` : ''}${row(`${l.quantity} x ${n(l.unitPrice)}`, n(l.amount))}`).join('')}
     <hr>${d.discount !== '0.00' ? row('Discount', `-${n(d.discount)}`) : ''}${d.deliveryCharge !== '0.00' ? row('Delivery', n(d.deliveryCharge)) : ''}
     ${row('Subtotal', n(d.subtotal))}${row(`GST ${d.taxRatePct}%`, n(d.taxTotal))}${row('TOTAL', n(d.total), true)}
     ${
@@ -282,7 +399,7 @@ export function thermalHtml(b: Business, d: ThermalDoc): string {
         ? `${d.cash.rounding !== '0.00' ? row('Cash rounding', d.cash.rounding.startsWith('-') ? d.cash.rounding : `+${d.cash.rounding}`) : ''}${row('TOTAL CASH', $(d.cash.due), true)}${row('Cash tendered', n(d.cash.tendered))}${row('Change', n(d.cash.change))}`
         : `${row('Paid', n(d.paid))}${row('Balance', n(d.balance), true)}`
     }
-    <hr><div class="c">${esc(b.returnPolicy)}<br>${esc(b.thankYou ?? 'Thank you for shopping with us!')}</div>
+    <hr><div class="c"><div style="white-space:pre-line">${esc(b.returnPolicy)}</div>${esc(b.thankYou ?? 'Thank you for shopping with us!')}</div>
   </body></html>`;
 }
 
@@ -326,15 +443,20 @@ export function estimateHtml(b: Business, e: EstimateDoc): string {
       [`Estimated GST ${e.taxRatePct}%`, `≈ ${n(e.taxTotal)}`],
       ['Estimated total', `≈ ${$(e.total)}`, 'grand'],
     ])}
-    <div class="foot"><p>Estimate — the price may change. A quotation gives a fixed price.</p></div>`,
+    <div class="foot"><p>Estimate — the price may change. A quotation gives a fixed price.</p></div>
+    ${termsHtml(b)}`,
   );
 }
 
 // ── Quotation ────────────────────────────────────────────────────────────────
 
 export interface QuotationDoc {
+  /** ESTIMATE (client 2026-12-11, E-…) or an older QUOTATION (Q-…). */
+  kind: 'ESTIMATE' | 'QUOTATION';
   number: number;
   date: string;
+  /** Edited after it was first saved: "Revised 2026-12-14" (client 2026-12-12). */
+  revised?: string | null;
   validUntil: string;
   preparedBy: string;
   customer: { name: string; phone: string | null; address: string | null };
@@ -357,6 +479,7 @@ export function quotationHtml(b: Business, q: QuotationDoc): string {
       discount: null,
       amount: q.deliveryCharge,
     });
+  if (q.kind === 'ESTIMATE') return estimateDocHtml(b, q, lines);
   return page(
     `Quotation Q-${q.number}`,
     `${header(b, 'QUOTATION', [
@@ -377,6 +500,39 @@ export function quotationHtml(b: Business, q: QuotationDoc): string {
     ])}
     <div class="sign"><div>Customer acceptance — signature</div><div>Date</div></div>
     <div class="foot"><p>Quotation = fixed price until the valid-until date. Not an invoice.</p></div>`,
+  );
+}
+
+/**
+ * The Estimate (client 2026-12-11): fixed price until a date, customer signature line.
+ * "ESTIMATE — price guaranteed until [date]".
+ */
+function estimateDocHtml(b: Business, q: QuotationDoc, lines: DocLine[]): string {
+  const label = `E-${q.number}`;
+  return page(
+    `Estimate ${label}`,
+    `${header(b, 'ESTIMATE', [
+      `<p>No.</p><p class="no">${label}</p>`,
+      `<p>Date: ${esc(q.date)}</p>`,
+      ...(q.revised ? [`<p><strong>Revised ${esc(q.revised)}</strong></p>`] : []),
+      `<p>Valid until: ${esc(q.validUntil)}</p>`,
+      `<p>Prepared by: ${esc(q.preparedBy)}</p>`,
+    ])}
+    <p class="guarantee"><strong>ESTIMATE — price guaranteed until ${esc(q.validUntil)}</strong></p>
+    <div class="parties">
+      <div><p class="label">PREPARED FOR</p><p><strong>${esc(q.customer.name)}</strong></p><p>${esc(q.customer.phone ?? '')}</p><p>${esc(q.customer.address ?? '')}</p></div>
+      <div><p class="label">NOTES</p><p>The prices below are fixed until ${esc(q.validUntil)}.</p><p>Stock is not reserved until the order is confirmed.</p></div>
+    </div>
+    ${linesTable(lines)}
+    ${totalsTable([
+      ['Subtotal', n(q.subtotal)],
+      [`GST ${q.taxRatePct}%`, n(q.taxTotal)],
+      ['Estimate total (CAD)', $(q.total), 'grand'],
+    ])}
+    <p style="margin-top:16px">I accept this estimate at the prices above.</p>
+    <div class="sign"><div>Customer signature</div><div>Print name</div><div>Date</div></div>
+    <div class="foot"><p>Estimate ${label} — fixed price until ${esc(q.validUntil)}. Not an invoice.</p></div>
+    ${termsHtml(b)}`,
   );
 }
 

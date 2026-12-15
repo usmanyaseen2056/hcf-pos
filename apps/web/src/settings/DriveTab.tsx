@@ -1,9 +1,9 @@
+import { shopDateTime } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../api/client';
 import { usePublicSettings } from '../api/session';
 import { Dialog } from '../components/Dialog';
-import { formatLogTime } from '../time';
 import { LoadState } from './common';
 
 interface DriveStatus {
@@ -180,7 +180,7 @@ export function DriveTab() {
                   3. Press "Continue" and "Allow". This page notices by itself.
                 </p>
                 <p className="muted small" style={{ margin: 0 }}>
-                  The code works until {formatLogTime(new Date(code.expiresAt), tz)}.
+                  The code works until {shopDateTime(new Date(code.expiresAt), tz)}.
                 </p>
               </div>
             )}
@@ -193,7 +193,7 @@ export function DriveTab() {
             </div>
             <div className="facts__row">
               <dt>Connected</dt>
-              <dd>{d.connectedAt ? formatLogTime(new Date(d.connectedAt), tz) : '—'}</dd>
+              <dd>{d.connectedAt ? shopDateTime(new Date(d.connectedAt), tz) : '—'}</dd>
             </div>
             <div className="facts__row">
               <dt>Folder in Drive</dt>
@@ -202,7 +202,7 @@ export function DriveTab() {
             <div className="facts__row">
               <dt>Last upload</dt>
               <dd data-testid="drive-last-upload">
-                {d.lastUploadAt ? formatLogTime(new Date(d.lastUploadAt), tz) : 'Nothing yet'}
+                {d.lastUploadAt ? shopDateTime(new Date(d.lastUploadAt), tz) : 'Nothing yet'}
               </dd>
             </div>
             <div className="facts__row">
@@ -210,7 +210,7 @@ export function DriveTab() {
               <dd data-testid="drive-queue">
                 {d.queue === 0
                   ? 'Nothing'
-                  : `${d.queue} file${d.queue === 1 ? '' : 's'}${d.oldestWaitingSince ? ` (since ${formatLogTime(new Date(d.oldestWaitingSince), tz)})` : ''}`}
+                  : `${d.queue} file${d.queue === 1 ? '' : 's'}${d.oldestWaitingSince ? ` (since ${shopDateTime(new Date(d.oldestWaitingSince), tz)})` : ''}`}
               </dd>
             </div>
             {d.lastError && d.queue > 0 && (

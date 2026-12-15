@@ -1,9 +1,9 @@
+import { DEFAULT_TIME_ZONE, nextDailyCutoff } from '@hcf/core';
 import { createHash, randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { AppConfigService } from '../config.service.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, nextDailyCutoff } from '../common/shop-time.js';
 import type { Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 

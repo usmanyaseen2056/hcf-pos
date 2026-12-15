@@ -7,9 +7,10 @@ import { formatPhone, money, normalizePostalCode, phoneDigits, round2, sum } fro
 import { z } from 'zod';
 import { ActivityService, changedFields } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
+import { quoteLabel, quoteName } from './doc-labels.js';
 import { AppError } from '../common/app-error.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
-import type { Prisma } from '../generated/prisma/client.js';
+import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const text = (max: number) =>
@@ -79,6 +80,9 @@ export const invoiceOwing = (i: {
   return owing.isNegative() ? round2('0') : owing;
 };
 
+/** The most customers a search shows. */
+const SEARCH_LIMIT = 100;
+
 @Injectable()
 export class CustomersService {
   constructor(
@@ -86,28 +90,67 @@ export class CustomersService {
     private readonly activity: ActivityService,
   ) {}
 
-  /** Search by name, phone (digits) or email; close spellings too (pg_trgm). Active only. */
+  /**
+   * Search (client 2026-12-11): A→Z by name. "M" finds customers whose first OR last name starts
+   * with M; name matches first, then phone / email, then (3+ letters) names containing it or
+   * spelled closely (pg_trgm, similarity 0.3). Active only; old walk-in records are hidden.
+   *
+   * Asked in those three steps, and a later step only while the list has room: customers of an
+   * earlier step always come first, so the answer is the same as asking everything at once. Each
+   * step uses an index (migration customer_search_indexes), so keep the expressions as they are.
+   */
   async search(q: string) {
-    const term = q.trim();
+    const term = q.trim().toLowerCase();
     const digits = phoneDigits(term);
-    const rows = term
-      ? await this.prisma.$queryRaw<{ id: string }[]>`
-          SELECT id FROM "Customer"
-          WHERE "isActive" AND "mergedIntoId" IS NULL AND (
-            (coalesce("firstName",'') || ' ' || coalesce("lastName",'')) ILIKE ${`%${term}%`}
-            OR lower(coalesce(email,'')) LIKE ${`%${term.toLowerCase()}%`}
-            OR (${digits.length >= 3} AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE ${`%${digits}%`})
-            OR similarity(coalesce("firstName",'') || ' ' || coalesce("lastName",''), ${term}) > 0.3
-            OR similarity("firstName", ${term}) > 0.3
-            OR similarity(coalesce("lastName",''), ${term}) > 0.3
-          )
-          ORDER BY similarity(coalesce("firstName",'') || ' ' || coalesce("lastName",''), ${term}) DESC,
-                   "lastName", "firstName"
-          LIMIT 50`
-      : await this.prisma.$queryRaw<{ id: string }[]>`
-          SELECT id FROM "Customer" WHERE "isActive" AND "mergedIntoId" IS NULL
-          ORDER BY "updatedAt" DESC LIMIT 50`;
-    const ids = rows.map((r) => r.id);
+    const like = term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+    const fullName = Prisma.sql`lower("firstName" || ' ' || coalesce("lastName", ''))`;
+    const startsWith = term
+      ? Prisma.sql`lower("firstName") LIKE ${`${like}%`} OR lower("lastName") LIKE ${`${like}%`}
+          OR ${fullName} LIKE ${`${like}%`}`
+      : Prisma.sql`true`;
+    const phoneOrEmail: Prisma.Sql[] = [];
+    if (digits.length >= 3)
+      phoneOrEmail.push(
+        Prisma.sql`regexp_replace(coalesce(phone, ''), '\\D', '', 'g') LIKE ${`%${digits}%`}`,
+      );
+    if (term.length >= 3)
+      phoneOrEmail.push(Prisma.sql`lower(coalesce(email, '')) LIKE ${`%${like}%`}`);
+    const similar = Prisma.sql`${fullName} LIKE ${`%${like}%`} OR ${fullName} % ${term}
+      OR lower("firstName") % ${term} OR lower(coalesce("lastName", '')) % ${term}`;
+
+    const shown = Prisma.sql`"isActive" AND "mergedIntoId" IS NULL AND type <> 'WALK_IN'`;
+    const byName = Prisma.sql`lower("firstName"), lower(coalesce("lastName", '')), id`;
+    const ask = (matches: Prisma.Sql) => this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM "Customer" WHERE ${shown} AND (${matches})
+      ORDER BY ${byName} LIMIT ${SEARCH_LIMIT}`;
+    /**
+     * "Contains / spelled closely" matches either thousands or a handful, and PostgreSQL cannot tell
+     * which. Thousands: the start of the list already fills the answer. A handful: the text index
+     * finds them all (MATERIALIZED = find first, sort after; not a walk through every customer).
+     */
+    const askLoosely = async (matches: Prisma.Sql): Promise<{ id: string }[]> => {
+      const start = await this.prisma.$queryRaw<{ id: string }[]>`
+        WITH start AS MATERIALIZED (
+          SELECT id, "firstName", "lastName" FROM "Customer" WHERE ${shown}
+          ORDER BY ${byName} LIMIT 2000)
+        SELECT id FROM start WHERE ${matches} ORDER BY ${byName} LIMIT ${SEARCH_LIMIT}`;
+      if (start.length === SEARCH_LIMIT) return start;
+      return this.prisma.$queryRaw<{ id: string }[]>`
+        WITH found AS MATERIALIZED (
+          SELECT id, "firstName", "lastName" FROM "Customer" WHERE ${shown} AND (${matches}))
+        SELECT id FROM found ORDER BY ${byName} LIMIT ${SEARCH_LIMIT}`;
+    };
+
+    const steps: (() => Promise<{ id: string }[]>)[] = [() => ask(startsWith)];
+    if (phoneOrEmail.length) steps.push(() => ask(Prisma.join(phoneOrEmail, ' OR ')));
+    if (term.length >= 3) steps.push(() => askLoosely(similar));
+    // Each step gives a full list: at most `found.size` of them are repeats of earlier steps.
+    const found = new Set<string>();
+    for (const step of steps) {
+      if (found.size >= SEARCH_LIMIT) break;
+      for (const r of await step()) found.add(r.id);
+    }
+    const ids = [...found].slice(0, SEARCH_LIMIT);
     const customers = await this.prisma.customer.findMany({
       where: { id: { in: ids } },
       include: { addresses: { orderBy: { isDefault: 'desc' } } },
@@ -150,7 +193,7 @@ export class CustomersService {
     if (digits.length < 7 && !email) return [];
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT id FROM "Customer"
-      WHERE "isActive" AND "mergedIntoId" IS NULL AND id::text <> ${exceptId ?? ''}
+      WHERE "isActive" AND "mergedIntoId" IS NULL AND type <> 'WALK_IN' AND id::text <> ${exceptId ?? ''}
         AND ((${digits.length >= 7} AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE ${`%${digits}`})
           OR (${!!email} AND lower(coalesce(email,'')) = ${email ?? ''}))
       LIMIT 5`;
@@ -211,7 +254,7 @@ export class CustomersService {
         at: e.issuedAt.toISOString(),
         kind: 'ESTIMATE' as const,
         id: e.id,
-        label: `Estimate E-${e.number}`,
+        label: `Old estimate E-${e.number}`,
         amount: e.estTotal.toFixed(2),
         status: e.status,
       })),
@@ -219,7 +262,7 @@ export class CustomersService {
         at: q.issuedAt.toISOString(),
         kind: 'QUOTATION' as const,
         id: q.id,
-        label: `Quotation Q-${q.number}`,
+        label: `${quoteName(q)} ${quoteLabel(q)}`,
         amount: q.total.toFixed(2),
         status: q.status,
       })),
@@ -257,6 +300,11 @@ export class CustomersService {
       return { ...a, postalCode: postal };
     });
     if (addresses.length && !addresses.some((a) => a.isDefault)) addresses[0]!.isDefault = true;
+    // Client 2026-12-11: no walk-ins; every new customer has a name and a phone number.
+    if (!id && input.type === 'WALK_IN')
+      throw invalid('Choose Regular or Credit: walk-in customers are no longer used.', 'type');
+    if (!id && phoneDigits(input.phone ?? '').length < 7)
+      throw invalid('Write the phone number (at least 7 digits).', 'phone');
     if (input.type === 'CREDIT' && !input.creditLimit) {
       // A credit customer without a limit is allowed: the limit is only a warning (Phase 05 decision).
     }
@@ -275,6 +323,9 @@ export class CustomersService {
       const before = id ? await tx.customer.findUnique({ where: { id } }) : null;
       if (id && !before)
         throw new AppError('NOT_FOUND', 'Customer not found.', HttpStatus.NOT_FOUND);
+      // Old walk-in records keep their type; nobody else becomes one.
+      if (before && input.type === 'WALK_IN' && before.type !== 'WALK_IN')
+        throw invalid('Choose Regular or Credit: walk-in customers are no longer used.', 'type');
       const customer = before
         ? await tx.customer.update({
             where: { id: before.id },
@@ -328,8 +379,13 @@ export class CustomersService {
 
 export function methodLabel(method: string): string {
   return (
-    { CARD: 'Card', ETRANSFER: 'e-Transfer', CASH: 'Cash', STORE_CREDIT: 'Store credit' }[method] ??
-    method
+    {
+      CARD: 'Card',
+      ETRANSFER: 'e-Transfer',
+      CASH: 'Cash',
+      STORE_CREDIT: 'Store credit',
+      FINANCE: 'Finance',
+    }[method] ?? method
   );
 }
 

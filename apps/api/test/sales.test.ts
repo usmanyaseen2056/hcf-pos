@@ -3,8 +3,10 @@
  * (calculations §3, §4, §5, §6, §13), permissions checked on the server, and what must never happen
  * (no stock → no invoice and no number used; walk-in balance; double payment of pending money).
  */
+import { DEFAULT_TIME_ZONE, columnDay, shopDate } from '@hcf/core';
 import nodemailer from 'nodemailer';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { extractText, getDocumentProxy } from 'unpdf';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DocumentsService } from '../src/sales/documents/documents.service.js';
 import { EmailService } from '../src/sales/email.service.js';
 import { SalesService } from '../src/sales/sales.service.js';
@@ -25,9 +27,8 @@ const ids = {
   osloWalnut: '',
   ariaBeige: '',
   cushion: '',
-  sofaFullSet: '',
   sofaGrey: '',
-  sofaPiece: '',
+  sofaItem: '',
   mariaId: '',
   ali: '',
   warehouse: '',
@@ -48,18 +49,18 @@ beforeAll(async () => {
     t.prisma.customer.findFirstOrThrow({ where: { firstName } });
   ids.sarah = (await customer('Sarah')).id;
   ids.daniel = (await customer('Daniel')).id;
-  ids.walkIn = (await customer('Walk-in customer')).id;
+  // Walk-ins were removed on 2026-12-11: a named customer with a phone (Mark Lee).
+  ids.walkIn = (await customer('Mark')).id;
   ids.milanoGrey = (await sku('MIL-3-GRY')).id;
   ids.osloWalnut = (await sku('OSL-CT-WAL')).id;
   ids.ariaBeige = (await sku('ARI-DC-BEI')).id;
   ids.cushion = (await sku('ACC-CS-GLD')).id;
   const sofa = await t.prisma.product.findFirstOrThrow({
     where: { name: 'Modern Sofa Set' },
-    include: { setSizes: true, variants: true, pieces: true },
+    include: { variants: true, setItems: { include: { item: true } } },
   });
-  ids.sofaFullSet = sofa.setSizes.find((s) => s.name === 'Full set')!.id;
   ids.sofaGrey = sofa.variants.find((v) => v.name === 'Grey')!.id;
-  ids.sofaPiece = sofa.pieces.find((p) => p.name === 'Sofa')!.id;
+  ids.sofaItem = sofa.setItems.find((i) => i.item.name === 'Modern Sofa')!.id;
   ids.mariaId = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'maria' } })).id;
   ids.ali = (await t.prisma.deliveryPerson.findFirstOrThrow({ where: { name: 'Ali R.' } })).id;
   ids.warehouse = (await t.prisma.location.findUniqueOrThrow({ where: { name: 'Warehouse' } })).id;
@@ -166,15 +167,67 @@ describe('Phase 05 — sale, sets, payments', () => {
     expect((invoicePdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
   });
 
+  it('the invoice PDF matches the client’s invoice: items, payment lines, Payment Due, Amount Due, GST no.', async () => {
+    await t.prisma.businessSettings.update({
+      where: { id: 1 },
+      data: { gstNumber: '721806610 RT0001', website: 'www.homecomfortfurniture.ca' },
+    });
+    const pdf = await owner.get(`/api/documents/invoice/${invoice184.id}.pdf`).buffer(true);
+    expect(pdf.status).toBe(200);
+    const doc = await getDocumentProxy(new Uint8Array(pdf.body as Buffer));
+    const text = (await extractText(doc, { mergePages: true })).text.replace(/\s+/g, ' ');
+    const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: invoice184.id } });
+    const due = columnDay(inv.paymentDueDate);
+    // Default Payment Due = the invoice date: "On receipt" (Settings, reviewer 2026-12-12).
+    expect(due).toBe(shopDate(inv.issuedAt, DEFAULT_TIME_ZONE));
+    for (const words of [
+      'INVOICE',
+      'www.homecomfortfurniture.ca',
+      'Invoice Number: 184',
+      'Payment Due: On receipt',
+      'Milano',
+      'Oslo',
+      'DELIVERY',
+      'Items Quantity Price Discount Amount', // a line has a discount
+      'Subtotal: $1,692.10',
+      'GST 5% (721806610 RT0001): $84.61',
+      'Total: $1,776.71',
+      'using card: $500.00',
+      'Amount Due (CAD): $1,276.71',
+      'Notes / Terms',
+      'for INVOICE #184',
+    ])
+      expect(text).toContain(words);
+    expect(text).toMatch(/Payment on [A-Z][a-z]+ \d{1,2}, \d{4} using card/);
+  });
+
+  it('Payment Due can be chosen on the sale, never before the invoice date', async () => {
+    const cart = {
+      customerId: ids.sarah,
+      lines: [item(ids.cushion, 1)],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const past = await post(ayesha, '/api/sales', { ...cart, paymentDueDate: '2020-01-01' });
+    expect(past.body.code).toBe('BAD_DATE');
+    const ok = await post(ayesha, '/api/sales', { ...cart, paymentDueDate: '2099-03-15' });
+    expect(ok.status).toBe(201);
+    const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: ok.body.id as string } });
+    expect(columnDay(inv.paymentDueDate)).toBe('2099-03-15');
+    const html = (await t.app.get(DocumentsService).html('invoice', inv.id)).html;
+    expect(html).toContain('March 15, 2099');
+    expect(html).not.toContain('<th class="num">Discount</th>'); // no discounted line
+  });
+
   it('3. Modern Sofa Set without the sofa → 1,989.46, one set line with Loveseat and Chair (§5.2, §6.2)', async () => {
     const cart = {
       customerId: ids.sarah,
       lines: [
         {
           kind: 'SET',
-          setSizeId: ids.sofaFullSet,
           variantId: ids.sofaGrey,
-          removedPieceIds: [ids.sofaPiece],
+          removedSetItemIds: [ids.sofaItem],
+          setItemQuantities: [],
           quantity: 1,
           discount: null,
           fulfilment: 'PICKUP',
@@ -190,8 +243,8 @@ describe('Phase 05 — sale, sets, payments', () => {
         (c) => [c.pieceName, c.allocatedAmount],
       ),
     ).toEqual([
-      ['Loveseat', '1231.57'],
-      ['Chair', '757.89'],
+      ['Modern Loveseat', '1231.57'],
+      ['Modern Chair', '757.89'],
     ]);
     const res = await post(ayesha, '/api/sales', cart);
     expect(res.status).toBe(201);
@@ -202,7 +255,10 @@ describe('Phase 05 — sale, sets, payments', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]!.lineType).toBe('SET');
     expect(lines[0]!.priceRule).toBe('KEEP_SET_DISCOUNT');
-    expect(lines[0]!.components.map((c) => c.pieceName)).toEqual(['Loveseat', 'Chair']);
+    expect(lines[0]!.components.map((c) => c.pieceName)).toEqual([
+      'Modern Loveseat',
+      'Modern Chair',
+    ]);
   });
 
   it('4. a cashier gives 20% off → needs a PIN; Maria’s PIN approves; the activity log shows it', async () => {
@@ -262,14 +318,6 @@ describe('Phase 05 — sale, sets, payments', () => {
     });
     const sale = await post(ayesha, '/api/sales', cart);
     expect(sale.status).toBe(201);
-    // A walk-in leaves nothing owing: an e-Transfer not in the bank yet cannot stand for it.
-    // (Splitting card + cash is allowed since owner testing A3 — owner-testing-a1-b6.test.ts.)
-    const part = await post(ayesha, `/api/invoices/${sale.body.id as string}/payments`, {
-      method: 'ETRANSFER',
-      amount: '361.19',
-      pending: true,
-    });
-    expect(part.body.code).toBe('WALK_IN_PAYS_IN_FULL');
     const res = await post(ayesha, `/api/invoices/${sale.body.id as string}/payments`, {
       method: 'CASH',
       amount: '361.20',
@@ -412,50 +460,63 @@ describe('Phase 05 — sale, sets, payments', () => {
 });
 
 describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', () => {
-  it('1. estimate → quotation → invoice (vector 3.3 on the estimate)', async () => {
-    const est = await post(maria, '/api/estimates', {
-      customerId: ids.sarah,
-      notes: 'Custom sectional, fabric not chosen yet',
-      lines: [
-        { description: 'Custom L-shape sectional', quantity: 1, estUnitPrice: '2450' },
-        { description: 'Delivery & assembly', quantity: 1, estUnitPrice: '312' },
-      ],
-    });
-    expect(est.status).toBe(201);
-    const e = await maria.get(`/api/estimates/${est.body.id as string}`);
-    expect(e.body.totals).toEqual({ subtotal: '2762.00', taxTotal: '138.10', total: '2900.10' });
-    const quote = await post(maria, '/api/quotations', {
+  it('1. Estimate (fixed price, E-…, valid 30 days) → invoice directly (client 2026-12-11)', async () => {
+    const est = await post(maria, '/api/quotations', {
       customerId: ids.sarah,
       lines: [item(ids.milanoGrey, 1)],
       billDiscount: null,
       deliveryCharge: '79',
-      estimateId: est.body.id,
     });
-    expect(quote.status).toBe(201);
-    expect((await maria.get(`/api/estimates/${est.body.id as string}`)).body.status).toBe(
-      'CONVERTED',
-    );
-    const q = await maria.get(`/api/quotations/${quote.body.id as string}`);
-    expect(q.body.validUntil).toBe('2026-12-03'); // 7 days
-    const inv = await post(maria, `/api/quotations/${quote.body.id as string}/convert`, {
+    expect(est.status).toBe(201);
+    expect(est.body.label).toMatch(/^E-\d+$/);
+    const q = await maria.get(`/api/quotations/${est.body.id as string}`);
+    expect([q.body.kind, q.body.title, q.body.label, q.body.status]).toEqual([
+      'ESTIMATE',
+      'Estimate',
+      est.body.label,
+      'DRAFT',
+    ]);
+    expect(q.body.validUntil).toBe('2026-12-26'); // 30 days
+    // Sent → Accepted, then straight to an invoice at the estimate's prices.
+    // Client 2026-12-12 (Wave flow): approve the draft, send it, then the customer accepts.
+    for (const status of ['APPROVED', 'SENT', 'ACCEPTED'])
+      expect(
+        (await post(maria, `/api/quotations/${est.body.id as string}/status`, { status })).status,
+      ).toBe(200);
+    const inv = await post(maria, `/api/quotations/${est.body.id as string}/convert`, {
       fulfilment: ['DELIVERY'],
     });
     expect(inv.status).toBe(201);
     const invoice = await t.prisma.invoice.findUniqueOrThrow({ where: { id: inv.body.id } });
     expect([invoice.total.toFixed(2), invoice.quotationId]).toEqual([
       q.body.totals.total,
-      quote.body.id,
+      est.body.id,
     ]);
-    expect((await maria.get(`/api/quotations/${quote.body.id as string}`)).body.status).toBe(
+    expect((await maria.get(`/api/quotations/${est.body.id as string}`)).body.status).toBe(
       'CONVERTED',
     );
+    const log = await t.prisma.activityLog.findFirst({
+      where: { action: 'ESTIMATE_CONVERTED', entityId: est.body.id as string },
+    });
+    expect(log?.details).toMatchObject({ estimate: est.body.label, invoice: inv.body.number });
     const pdf = await owner
-      .get(`/api/documents/quotation/${quote.body.id as string}.pdf`)
+      .get(`/api/documents/quotation/${est.body.id as string}.pdf`)
       .buffer(true);
     expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF');
+    // Acceptance item 11: what is printed — fixed price until the date, and a line to sign.
+    const printed = (await t.app.get(DocumentsService).html('quotation', est.body.id as string))
+      .html;
+    expect(printed).toContain('ESTIMATE — price guaranteed until 2026-12-26');
+    expect(printed).toContain('The prices below are fixed until 2026-12-26.');
+    expect(printed).toContain('<div>Customer signature</div>');
+    expect(printed).not.toMatch(/quotation/i);
+    // The old rough estimates cannot be made any more (only read).
+    expect((await post(maria, '/api/estimates', { customerId: ids.sarah, lines: [] })).status).toBe(
+      404,
+    );
   });
 
-  it('a quotation keeps its price until it expires; then it cannot be converted', async () => {
+  it('an estimate keeps its price until it expires; then it cannot be converted', async () => {
     const quote = await post(maria, '/api/quotations', {
       customerId: ids.sarah,
       lines: [item(ids.cushion, 1)],
@@ -563,14 +624,28 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
     });
     expect(noPin.body.code).toBe('PIN_REQUIRED');
     const expectedCn = await counter('CREDIT_NOTE');
-    const res = await post(owner, `/api/invoices/${invoiceId}/cancel`, {
+    // Keeping it all as store credit is the Owner's choice (2026-12-14), not a Manager's.
+    const manager = await post(owner, `/api/invoices/${invoiceId}/cancel`, {
       reason: 'Customer changed mind',
       advance: 'STORE_CREDIT',
       approverId: ids.mariaId,
       pin: '2468',
     });
+    expect([manager.status, manager.body.code]).toEqual([403, 'OWNER_ONLY_STORE_CREDIT']);
+    const ownerId = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'owner' } })).id;
+    const res = await post(owner, `/api/invoices/${invoiceId}/cancel`, {
+      reason: 'Customer changed mind',
+      advance: 'STORE_CREDIT',
+      approverId: ownerId,
+      pin: '1234',
+    });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ creditNote: `CN-${expectedCn}`, total: '1776.71' });
+    expect(res.body).toEqual({
+      creditNote: `CN-${expectedCn}`,
+      total: '1776.71',
+      refunds: [],
+      storeCredit: '500.00',
+    });
     const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
     expect([inv.status, inv.amountPaid.toFixed(2), inv.amountCredited.toFixed(2)]).toEqual([
       'CANCELLED',
@@ -631,9 +706,29 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
       status: 'QUEUED',
       problem: expect.stringMatching(/not set up/) as string,
     });
-    service.testTransport = nodemailer.createTransport({ jsonTransport: true });
+    const row = () =>
+      t.prisma.outboxEvent.findFirstOrThrow({
+        where: { entity: 'Email', entityId: sale.body.id as string },
+      });
+    const tries = (await row()).attempts;
     try {
+      // No internet: the email waits, and the try is not counted (it never "gives up" offline).
+      service.testTransport = nodemailer.createTransport({
+        host: '127.0.0.1',
+        port: 9,
+        connectionTimeout: 2000,
+      });
       await service.sendQueued();
+      expect((await row()).attempts).toBe(tries);
+      expect((await row()).sentAt).toBeNull();
+
+      // "Send now" and the minute job at the same moment: sent once.
+      const transport = nodemailer.createTransport({ jsonTransport: true });
+      const sendMail = vi.spyOn(transport, 'sendMail');
+      service.testTransport = transport;
+      await Promise.all([service.sendQueued(), service.sendQueued()]);
+      const toSarah = sendMail.mock.calls.filter(([m]) => m.to === 'sarah.t@example.com');
+      expect(toSarah).toHaveLength(1);
     } finally {
       service.testTransport = null;
     }
@@ -642,73 +737,51 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
   });
 });
 
-describe('Owner testing 2026-12-05 — pieces of a set: alone, or fewer of them in the set', () => {
-  /** Test Bistro Set (Dining): Chair × 4 (cost 60, alone 129) + Small Table × 1 (150, 349), 799. */
+describe('Sets built from products (owner 2026-12-07, calculations §18): pieces alone, or fewer of them', () => {
+  /**
+   * A set from the seeded single items Test Bistro Chair (129, cost 60, 4 in stock) × 4 and
+   * Test Bistro Small Table (349, cost 150, 1 in stock) × 1: F 865.00, set discount 66.00 → 799.00.
+   */
   async function bistro(
     name: string,
-    options: { rule?: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES'; allow?: boolean; alone?: boolean },
+    options: { rule?: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES'; allow?: boolean },
   ) {
     const dining = await t.prisma.category.findFirstOrThrow({ where: { name: 'Dining' } });
     const gst = await t.prisma.taxCategory.findFirstOrThrow({ where: { isTaxable: true } });
-    const piece = (key: string, pieceName: string, cost: string, price: string, qty: number) => ({
-      piece: { key, name: pieceName, dimensions: null, sellSeparately: options.alone ?? true },
-      sku: {
-        variantKey: 'w',
-        pieceKey: key,
-        code: '',
-        price,
-        cost,
-        lowStockLevel: 1,
-        restockLevel: 3,
-        isActive: true,
-        openingShowroom: qty,
-        openingWarehouse: 0,
-      },
-    });
-    const parts = [
-      piece('c', 'Chair', '60.00', '129.00', 4),
-      piece('t', 'Small Table', '150.00', '349.00', 1),
-    ];
-    const res = await post(owner, '/api/products', {
+    const chairSku = await t.prisma.sku.findUniqueOrThrow({ where: { code: 'TST-CHR-WLN' } });
+    const tableSku = await t.prisma.sku.findUniqueOrThrow({ where: { code: 'TST-TBL-WLN' } });
+    const res = await post(owner, '/api/sets', {
       name,
       categoryId: dining.id,
-      supplierId: null,
-      newSupplierName: null,
       taxCategoryId: gst.id,
       description: null,
-      sellAs: 'SET',
-      attributes: {},
       allowPieceRemoval: options.allow ?? true,
-      pieceRemovalRule: options.rule ?? 'KEEP_SET_DISCOUNT',
-      isActive: true,
-      pieces: parts.map((p) => p.piece),
-      variants: [{ key: 'w', name: 'Walnut', isActive: true }],
-      skus: parts.map((p) => p.sku),
-      setSizes: [
+      pieceRemovalRule: options.rule ?? 'INDIVIDUAL_PRICES',
+      setDiscount: { type: 'AMOUNT', value: '66.00' },
+      items: [
+        { itemId: chairSku.productId, quantity: 4, discount: null },
+        { itemId: tableSku.productId, quantity: 1, discount: null },
+      ],
+      versions: [
         {
-          name: 'Full set',
-          price: '799.00',
+          name: 'Walnut',
           isActive: true,
-          components: [
-            { pieceKey: 'c', quantity: 4 },
-            { pieceKey: 't', quantity: 1 },
-          ],
+          skus: { [chairSku.productId]: chairSku.id, [tableSku.productId]: tableSku.id },
         },
       ],
     });
     expect(res.status).toBe(201);
     const p = await t.prisma.product.findUniqueOrThrow({
       where: { id: (res.body as { id: string }).id },
-      include: { pieces: true, setSizes: true, variants: true, skus: { include: { piece: true } } },
+      include: { variants: true, setItems: { include: { item: true } } },
     });
-    const sku = (pieceName: string) => p.skus.find((s) => s.piece.name === pieceName)!;
     return {
-      setSizeId: p.setSizes[0]!.id,
       variantId: p.variants[0]!.id,
-      chair: p.pieces.find((x) => x.name === 'Chair')!.id,
-      table: p.pieces.find((x) => x.name === 'Small Table')!.id,
-      chairSku: sku('Chair'),
-      tableSku: sku('Small Table'),
+      setPrice: p.variants[0]!.setPrice!.toFixed(2),
+      chair: p.setItems.find((x) => x.item.name === 'Test Bistro Chair')!.id,
+      table: p.setItems.find((x) => x.item.name === 'Test Bistro Small Table')!.id,
+      chairSku,
+      tableSku,
     };
   }
   type Tile = {
@@ -723,14 +796,13 @@ describe('Owner testing 2026-12-05 — pieces of a set: alone, or fewer of them 
   const catalog = async (agent = owner) => (await agent.get('/api/sales/catalog')).body as Tile[];
   const setLine = (
     b: Awaited<ReturnType<typeof bistro>>,
-    pieceQuantities: { pieceId: string; quantity: number }[],
-    removedPieceIds: string[] = [],
+    setItemQuantities: { setItemId: string; quantity: number }[],
+    removedSetItemIds: string[] = [],
   ) => ({
     kind: 'SET' as const,
-    setSizeId: b.setSizeId,
     variantId: b.variantId,
-    removedPieceIds,
-    pieceQuantities,
+    removedSetItemIds,
+    setItemQuantities,
     quantity: 1,
     discount: null,
     fulfilment: 'PICKUP' as const,
@@ -741,32 +813,62 @@ describe('Owner testing 2026-12-05 — pieces of a set: alone, or fewer of them 
     billDiscount: null,
     deliveryCharge: '0',
   });
-
-  it('catalog: each piece sold alone is an item tile "Test Bistro Set — Chair"; cost only for the Owner', async () => {
-    const b = await bistro('Test Bistro Set', {});
-    const tiles = await catalog();
-    const chair = tiles.find((x) => x.kind === 'ITEM' && x.name === 'Test Bistro Set — Chair')!;
-    expect(chair).toMatchObject({
-      variant: 'Walnut',
-      code: b.chairSku.code,
-      price: '129.00',
-      available: 4,
+  const moreChairs = async (chairSkuId: string) =>
+    t.prisma.stockLevel.updateMany({
+      where: { skuId: chairSkuId, locationId: ids.warehouse },
+      data: { onHand: { increment: 10 } },
     });
-    expect(chair.code).toBe('TST-CHR-WLN');
+
+  it('catalog: the items stay sellable alone; the set price is fixed when saved; cost only for the Owner', async () => {
+    const b = await bistro('Test Bistro Set B', {});
+    expect(b.setPrice).toBe('799.00');
+    const tiles = await catalog();
+    const chair = tiles.find((x) => x.kind === 'ITEM' && x.name === 'Test Bistro Chair')!;
+    expect(chair).toMatchObject({ variant: 'Walnut', code: 'TST-CHR-WLN', price: '129.00' });
     expect(chair.cost).toBeDefined();
-    expect(tiles.find((x) => x.name === 'Test Bistro Set — Small Table')).toMatchObject({
-      price: '349.00',
+    expect(tiles.find((x) => x.kind === 'SET' && x.name === 'Test Bistro Set B')).toMatchObject({
+      price: '799.00',
       available: 1,
     });
-    expect(tiles.find((x) => x.kind === 'SET' && x.name === 'Test Bistro Set')!.available).toBe(1);
     const cashier = await catalog(ayesha);
-    expect(cashier.find((x) => x.name === 'Test Bistro Set — Chair')!.cost).toBeUndefined();
+    expect(cashier.find((x) => x.name === 'Test Bistro Chair')!.cost).toBeUndefined();
+    expect(cashier.find((x) => x.name === 'Test Bistro Set B')!.cost).toBeUndefined();
+  });
 
-    // A set whose pieces are only sold in the set: no piece tiles.
-    await bistro('Test Bistro Set Only', { alone: false });
-    const again = await catalog();
-    expect(again.filter((x) => x.name.startsWith('Test Bistro Set Only — '))).toEqual([]);
-    expect(again.some((x) => x.kind === 'SET' && x.name === 'Test Bistro Set Only')).toBe(true);
+  it('quotation conversion keeps the set composition that was quoted', async () => {
+    const b = await bistro('Quoted Bistro Set', {});
+    await moreChairs(b.chairSku.id);
+    const quote = await post(maria, '/api/quotations', cart(setLine(b, [])));
+    expect(quote.status).toBe(201);
+
+    await t.prisma.setItem.update({
+      where: { id: b.table },
+      data: { quantity: 2 },
+    });
+
+    for (const status of ['APPROVED', 'SENT', 'ACCEPTED'])
+      await post(maria, `/api/quotations/${quote.body.id as string}/status`, { status });
+    const converted = await post(maria, `/api/quotations/${quote.body.id as string}/convert`, {});
+    expect(converted.status).toBe(201);
+    const invoice = await t.prisma.invoice.findUniqueOrThrow({
+      where: { id: converted.body.id as string },
+      include: { lines: { include: { components: true } } },
+    });
+    const components = invoice.lines.flatMap((line) => line.components);
+    expect(components.find((component) => component.skuId === b.chairSku.id)?.quantity).toBe(4);
+    expect(components.find((component) => component.skuId === b.tableSku.id)?.quantity).toBe(1);
+    await t.prisma.stockLevel.updateMany({
+      where: { skuId: b.chairSku.id },
+      data: { onHand: 4 },
+    });
+    await t.prisma.stockLevel.updateMany({
+      where: { skuId: b.tableSku.id },
+      data: { onHand: 1 },
+    });
+    await t.prisma.setItem.update({
+      where: { id: b.table },
+      data: { quantity: 1 },
+    });
   });
 
   it('a) 3 chairs alone: 387.00 + GST 19.35 = 406.35; Chair available 4 → 1; the set → 0', async () => {
@@ -775,7 +877,7 @@ describe('Owner testing 2026-12-05 — pieces of a set: alone, or fewer of them 
     const priced = await post(ayesha, '/api/sales/price', sale);
     expect(priced.status).toBe(200);
     expect(priced.body.lines[0]).toMatchObject({
-      description: 'Test Bistro Set — Chair',
+      description: 'Test Bistro Chair',
       unitPrice: '129.00',
       lineTotal: '387.00',
     });
@@ -788,76 +890,114 @@ describe('Owner testing 2026-12-05 — pieces of a set: alone, or fewer of them 
     expect(res.status).toBe(201);
     expect(res.body.total).toBe('406.35');
     const tiles = await catalog();
-    expect(tiles.find((x) => x.name === 'Test Bistro Set — Chair')!.available).toBe(1);
+    expect(tiles.find((x) => x.name === 'Test Bistro Chair')!.available).toBe(1);
     expect(tiles.find((x) => x.kind === 'SET' && x.name === 'Test Bistro Set')!.available).toBe(0);
   });
 
-  it('b) 3 of 4 chairs, no table, keep the set discount → 357.47 (§5.6); 3 chairs reserved', async () => {
+  it('b) 3 of 4 chairs, no table, keep the set discount → 357.47 (§5.6); only 3 chairs reserved', async () => {
     const b = await bistro('Test Bistro Set K', { rule: 'KEEP_SET_DISCOUNT' });
-    const sale = cart(setLine(b, [{ pieceId: b.chair, quantity: 3 }], [b.table]));
+    await moreChairs(b.chairSku.id);
+    const sale = cart(setLine(b, [{ setItemId: b.chair, quantity: 3 }], [b.table]));
     const priced = await post(ayesha, '/api/sales/price', sale);
     expect(priced.status).toBe(200);
     const line = priced.body.lines[0] as {
       unitPrice: string;
       detail: string;
+      priceNote: string;
       components: { pieceName: string; quantity: number; allocatedAmount: string }[];
     };
     expect(line.unitPrice).toBe('357.47');
-    expect(line.detail).toBe('Walnut · 3 of 4 Chair, without Small Table');
+    expect(line.detail).toBe('Walnut · 3 of 4 Test Bistro Chair, without Test Bistro Small Table');
+    expect(line.priceNote).toMatch(/set discount is shared/);
     expect(line.components.map((c) => [c.pieceName, c.quantity, c.allocatedAmount])).toEqual([
-      ['Chair', 3, '357.47'],
+      ['Test Bistro Chair', 3, '357.47'],
     ]);
     expect(priced.body.totals).toMatchObject({ taxTotal: '17.87', total: '375.34' });
+    const before = await t.prisma.stockReservation.count({
+      where: { skuId: b.tableSku.id, status: 'ACTIVE' },
+    });
     const res = await post(ayesha, '/api/sales', sale);
     expect(res.status).toBe(201);
     const reserved = await t.prisma.stockReservation.findMany({
-      where: { skuId: { in: [b.chairSku.id, b.tableSku.id] }, status: 'ACTIVE' },
+      where: { component: { line: { invoiceId: res.body.id as string } }, status: 'ACTIVE' },
     });
     expect(reserved.map((r) => [r.skuId, r.quantity])).toEqual([[b.chairSku.id, 3]]);
+    expect(
+      await t.prisma.stockReservation.count({ where: { skuId: b.tableSku.id, status: 'ACTIVE' } }),
+    ).toBe(before);
     const lines = await t.prisma.invoiceLine.findMany({ where: { invoiceId: res.body.id } });
     expect(lines.map((l) => [l.lineType, l.priceRule])).toEqual([['SET', 'KEEP_SET_DISCOUNT']]);
   });
 
-  it('c) the same with "each piece\'s own price" → 3 × 129.00 = 387.00 (§5.7)', async () => {
-    const b = await bistro('Test Bistro Set I', { rule: 'INDIVIDUAL_PRICES' });
+  it('c) the default rule: pieces left out lose the set discount → 3 × 129.00 = 387.00 (§5.7), with a note', async () => {
+    const b = await bistro('Test Bistro Set I', {});
+    await moreChairs(b.chairSku.id);
     const priced = await post(
       ayesha,
       '/api/sales/price',
-      cart(setLine(b, [{ pieceId: b.chair, quantity: 3 }], [b.table])),
+      cart(setLine(b, [{ setItemId: b.chair, quantity: 3 }], [b.table])),
     );
     expect(priced.body.lines[0].unitPrice).toBe('387.00');
+    expect(priced.body.lines[0].priceNote).toBe(
+      'Pieces left out: the set discount ($66.00) no longer applies; each piece keeps its own discount.',
+    );
     // Chairs only, table kept: 3 × 129 + 349 = 736.00.
     const withTable = await post(
       ayesha,
       '/api/sales/price',
-      cart(setLine(b, [{ pieceId: b.chair, quantity: 3 }])),
+      cart(setLine(b, [{ setItemId: b.chair, quantity: 3 }])),
     );
     expect(withTable.body.lines[0].unitPrice).toBe('736.00');
+    // The complete set keeps the set price and has no note.
+    const full = await post(ayesha, '/api/sales/price', cart(setLine(b, [])));
+    expect(full.body.lines[0]).toMatchObject({ unitPrice: '799.00', priceNote: null });
   });
 
-  it('refused: fewer pieces when the set is sold complete, more than the set has, or in a quotation', async () => {
+  it('refused: fewer pieces when sold complete only, more than the set has, no permission, or in a quotation', async () => {
     const complete = await bistro('Test Bistro Set C', { allow: false });
     const notAllowed = await post(
-      ayesha,
+      owner,
       '/api/sales/price',
-      cart(setLine(complete, [{ pieceId: complete.chair, quantity: 3 }])),
+      cart(setLine(complete, [{ setItemId: complete.chair, quantity: 3 }])),
     );
     expect(notAllowed.status).toBe(409);
     expect(notAllowed.body.code).toBe('PIECE_REMOVAL_NOT_ALLOWED');
+    expect(notAllowed.body.message).toBe(
+      'Test Bistro Set C is sold complete only: pieces cannot be left out.',
+    );
     const b = await bistro('Test Bistro Set X', {});
     const tooMany = await post(
       ayesha,
       '/api/sales/price',
-      cart(setLine(b, [{ pieceId: b.chair, quantity: 5 }])),
+      cart(setLine(b, [{ setItemId: b.chair, quantity: 5 }])),
     );
     expect(tooMany.status).toBe(409);
     expect(tooMany.body.code).toBe('BAD_PIECE');
     const quote = await post(
       ayesha,
       '/api/quotations',
-      cart(setLine(b, [{ pieceId: b.chair, quantity: 3 }])),
+      cart(setLine(b, [{ setItemId: b.chair, quantity: 3 }])),
     );
-    expect(quote.status).toBe(409);
-    expect(quote.body.code).toBe('PARTIAL_PIECES_NOT_QUOTED');
+    // Client 2026-12-12: an estimate may hold part of a set (3 of 4 chairs), like a sale.
+    expect(quote.status).toBe(201);
+    const quoted = await t.prisma.quotationLine.findFirstOrThrow({
+      where: { quotationId: quote.body.id as string },
+    });
+    expect(quoted.setItemQuantities).toEqual([{ setItemId: b.chair, quantity: 3 }]);
+    expect(quoted.description).toMatch(/3 of 4 /);
+    // Without "Remove a piece from a set" the server refuses, whatever the screen shows.
+    const ayeshaUser = await t.prisma.user.findUniqueOrThrow({ where: { username: 'ayesha' } });
+    const key = { userId: ayeshaUser.id, permissionCode: 'SET_PIECE_REMOVE' };
+    await t.prisma.userPermission.create({ data: { ...key, granted: false } });
+    try {
+      const forbidden = await post(
+        ayesha,
+        '/api/sales/price',
+        cart(setLine(b, [{ setItemId: b.chair, quantity: 3 }])),
+      );
+      expect(forbidden.status).toBe(403);
+    } finally {
+      await t.prisma.userPermission.delete({ where: { userId_permissionCode: key } });
+    }
   });
 });

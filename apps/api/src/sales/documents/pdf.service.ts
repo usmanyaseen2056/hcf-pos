@@ -20,7 +20,8 @@ export class PdfService implements OnModuleDestroy {
     return this.browser;
   }
 
-  async render(html: string, paper: PaperSize = 'Letter'): Promise<Buffer> {
+  /** `footerFor` adds " for INVOICE #1128" after "Page 1 of 2". */
+  async render(html: string, paper: PaperSize = 'Letter', footerFor?: string): Promise<Buffer> {
     const browser = await this.launch();
     const context = await browser.newContext({ javaScriptEnabled: false, offline: true });
     try {
@@ -35,7 +36,9 @@ export class PdfService implements OnModuleDestroy {
               displayHeaderFooter: true,
               headerTemplate: '<span></span>',
               footerTemplate:
-                '<div style="width:100%;font-size:8px;color:#777;text-align:center;font-family:Arial">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
+                '<div style="width:100%;font-size:8px;color:#777;text-align:center;font-family:Arial">Page <span class="pageNumber"></span> of <span class="totalPages"></span>' +
+                (footerFor ? ` for ${escapeHtml(footerFor)}` : '') +
+                '</div>',
             })
           : await page.pdf({
               width: '80mm',
@@ -52,3 +55,6 @@ export class PdfService implements OnModuleDestroy {
     if (this.browser) await (await this.browser).close().catch(() => undefined);
   }
 }
+
+const escapeHtml = (v: string) =>
+  v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

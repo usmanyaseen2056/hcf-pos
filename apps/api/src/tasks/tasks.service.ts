@@ -4,13 +4,13 @@
  * Anyone signed in can give a task to any active person. The person it is for and the person who
  * gave it can change its status and comment; with "All reports" (the Owner) you see every task.
  */
+import { columnDay, dayColumn, shopDate } from '@hcf/core';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { runInTransaction } from '../db/transaction.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { TaskStatus } from '../generated/prisma/enums.js';
@@ -75,11 +75,11 @@ export class TasksService {
 
   private async today() {
     const s = await this.prisma.businessSettings.findUnique({ where: { id: 1 } });
-    return shopDate(this.clock.now(), s?.timeZone || DEFAULT_TIME_ZONE);
+    return shopDate(this.clock.now(), s?.timeZone);
   }
 
   private out(t: Row, viewer: AuthContext, today: string) {
-    const due = t.dueDate ? t.dueDate.toISOString().slice(0, 10) : null;
+    const due = columnDay(t.dueDate);
     const open = t.status === 'OPEN' || t.status === 'IN_PROGRESS';
     return {
       id: t.id,
@@ -170,7 +170,7 @@ export class TasksService {
           details: input.details,
           assigneeId: assignee.id,
           createdById: by.userId,
-          dueDate: input.dueDate ? new Date(`${input.dueDate}T00:00:00Z`) : null,
+          dueDate: dayColumn(input.dueDate),
           invoiceId,
           customerId,
         },

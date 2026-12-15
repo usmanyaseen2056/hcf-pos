@@ -18,6 +18,7 @@ import {
 import { PgBoss } from 'pg-boss';
 import { ActivityService } from '../activity/activity.service.js';
 import { Clock } from '../common/clock.js';
+import { retryStart } from '../common/retry-start.js';
 import { AppConfigService } from '../config.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { parseTime } from './backup-plan.js';
@@ -31,6 +32,7 @@ const QUEUES = ['drive-upload', 'report-upload', 'closing', 'backup-catch-up'] a
 export class BackupJobsService implements OnApplicationBootstrap, OnModuleDestroy {
   private boss: PgBoss | null = null;
   private readonly log = new Logger('BackupJobs');
+  private starting: { stop: () => void } | null = null;
   private timers: NodeJS.Timeout[] = [];
   private downSince: Date | null = null;
 
@@ -48,6 +50,17 @@ export class BackupJobsService implements OnApplicationBootstrap, OnModuleDestro
     if (!this.config.values.JOBS_ENABLED) return;
     this.timers.push(setInterval(() => void this.watchDatabase(), 30_000));
     this.timers.push(setTimeout(() => void this.atStart(), 2 * 60_000));
+    const r = retryStart(
+      () => this.start(),
+      // The shop keeps working; the dashboard shows a missed backup.
+      (error) => this.log.warn(`Backup jobs did not start (trying again): ${String(error)}`),
+    );
+    this.starting = r;
+    await r.first;
+  }
+
+  private async start() {
+    let started: PgBoss | null = null;
     try {
       const boss = new PgBoss({
         connectionString: this.config.values.DATABASE_URL,
@@ -55,6 +68,7 @@ export class BackupJobsService implements OnApplicationBootstrap, OnModuleDestro
         max: 2,
       });
       boss.on('error', (error: unknown) => this.log.warn(`pg-boss: ${String(error)}`));
+      started = boss;
       await boss.start();
       for (const name of QUEUES) await boss.createQueue(name);
       this.boss = boss;
@@ -65,8 +79,9 @@ export class BackupJobsService implements OnApplicationBootstrap, OnModuleDestro
       await boss.work('backup-catch-up', () => this.backup.catchUp().then(() => undefined));
       this.backup.onSettingsChanged = () => void this.schedule();
     } catch (error) {
-      // The shop keeps working; the dashboard shows the missed backup.
-      this.log.warn(`Backup jobs did not start: ${String(error)}`);
+      this.boss = null;
+      await started?.stop({ graceful: false }).catch(() => undefined);
+      throw error;
     }
   }
 
@@ -130,6 +145,7 @@ export class BackupJobsService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   async onModuleDestroy() {
+    this.starting?.stop();
     for (const t of this.timers) clearTimeout(t);
     this.backup.onSettingsChanged = null;
     await this.boss?.stop({ graceful: false }).catch(() => undefined);

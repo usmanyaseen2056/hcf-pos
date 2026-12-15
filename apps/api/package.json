@@ -15,6 +15,7 @@
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy && prisma generate",
+    "db:migrate:built": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "prisma db seed",
     "db:seed:base": "prisma db seed -- --base-only",
@@ -33,7 +34,9 @@
     "@prisma/client": "7.10.1",
     "cookie-parser": "^1.4.7",
     "exceljs": "^4.4.0",
+    "express": "^5.1.0",
     "nestjs-pino": "^5.3.2",
+    "node-windows": "1.0.0-beta.8",
     "nodemailer": "^10.6.1",
     "pg": "^8.23.1",
     "pg-boss": "^12.40.0",
@@ -57,6 +60,7 @@
     "prisma": "7.10.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
+    "unpdf": "^3.0.0",
     "unplugin-swc": "^2.0.0",
     "vitest": "^5.1.1"
   }

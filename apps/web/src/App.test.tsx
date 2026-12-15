@@ -1,3 +1,4 @@
+import { shopDateTime } from '@hcf/core';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
@@ -7,7 +8,7 @@ import type { Me, PermissionCode } from './api/session';
 import { AppRoutes } from './App';
 import { allowed, MENU, menuItemFor } from './menu';
 import { describeDetails } from './settings/ActivityTab';
-import { formatLogTime, formatLongDate, greeting } from './time';
+import { formatLongDate, greeting } from './time';
 
 const ALL: PermissionCode[] = [
   'SALE_CREATE',
@@ -152,7 +153,7 @@ describe('times use the time zone from settings', () => {
 
   it('Toronto is two hours ahead of Calgary in the log format', () => {
     const at = new Date('2026-11-23T03:00:00Z');
-    expect(formatLogTime(at, 'America/Toronto')).toBe('2026-11-22 22:00');
+    expect(shopDateTime(at, 'America/Toronto')).toBe('2026-11-22 22:00');
   });
 
   it('greets by the shop clock', () => {
@@ -171,6 +172,10 @@ describe('activity log details', () => {
         changes: { minProfitPct: ['15.00', '18.00'] },
       }),
     ).toBe('Discounts & profit · minProfitPct: 15.00 → 18.00');
+    // Moments in the details are shown in the shop's time, not UTC.
+    expect(describeDetails({ unlocksAutomaticallyAt: '2026-12-14T05:30:00.000Z' })).toBe(
+      'unlocksAutomaticallyAt: 2026-12-13 23:30',
+    );
     expect(describeDetails({ automatic: true, after: '15 minutes' })).toBe(
       'automatically after 15 minutes',
     );

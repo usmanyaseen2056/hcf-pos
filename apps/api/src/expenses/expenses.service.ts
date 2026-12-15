@@ -7,19 +7,31 @@
  * Delivery payments are added by the delivery screen (Phase 06) and show here too.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { expenseNet, gstIncluded, money, round2, sum, taxRateOn } from '@hcf/core';
+import {
+  expenseNet,
+  gstIncluded,
+  money,
+  round2,
+  sum,
+  taxRateOn,
+  DEFAULT_TIME_ZONE,
+  columnDay,
+  dayColumn,
+  shopDate,
+  monthOf,
+} from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { readAsset, saveAsset } from '../assets/asset-store.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { AppConfigService } from '../config.service.js';
 import { runInTransaction } from '../db/transaction.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { dateRange, monthOf, parsePeriod, periodLabel } from '../reports/period.js';
+import { dateRange, parsePeriod, periodLabel } from '../reports/period.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 const amount = z
   .string()
@@ -75,8 +87,6 @@ export function checkReceipt(bytes: Buffer) {
   throw refuse('RECEIPT_NOT_ALLOWED', 'Please upload a photo (JPG or PNG).');
 }
 
-const day = (d: Date) => d.toISOString().slice(0, 10);
-
 @Injectable()
 export class ExpensesService {
   constructor(
@@ -87,7 +97,7 @@ export class ExpensesService {
   ) {}
 
   private async settings() {
-    const s = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    const s = await requireBusiness(this.prisma);
     return { tz: s.timeZone || DEFAULT_TIME_ZONE };
   }
 
@@ -96,8 +106,8 @@ export class ExpensesService {
     return taxRateOn(
       rates.map((r) => ({
         ratePct: r.ratePct.toString(),
-        effectiveFrom: day(r.effectiveFrom),
-        effectiveTo: r.effectiveTo ? day(r.effectiveTo) : null,
+        effectiveFrom: columnDay(r.effectiveFrom),
+        effectiveTo: r.effectiveTo ? columnDay(r.effectiveTo) : null,
       })),
       date,
     ).toString();
@@ -161,7 +171,7 @@ export class ExpensesService {
       },
       rows: rows.map((e) => ({
         id: e.id,
-        date: day(e.date),
+        date: columnDay(e.date),
         category: e.category.name,
         amount: e.amountTotal.toFixed(2),
         gst: e.gstAmount.toFixed(2),
@@ -212,7 +222,7 @@ export class ExpensesService {
     return runInTransaction(this.prisma, async (tx) => {
       const e = await tx.expense.create({
         data: {
-          date: new Date(`${input.date}T00:00:00Z`),
+          date: dayColumn(input.date),
           categoryId: category.id,
           amountTotal: round2(input.amountTotal).toFixed(2),
           gstAmount: round2(input.gstAmount).toFixed(2),

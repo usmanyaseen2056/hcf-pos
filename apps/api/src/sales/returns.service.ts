@@ -23,6 +23,8 @@ import {
   round2,
   roundToNickel,
   sum,
+  shopDate,
+  addDays,
 } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
@@ -31,7 +33,6 @@ import type { AuthContext } from '../auth/auth-context.js';
 import { PermissionsService } from '../auth/permissions.service.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
-import { DEFAULT_TIME_ZONE, shopDate } from '../common/shop-time.js';
 import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -40,6 +41,8 @@ import { customerName, invoiceOwing, methodLabel } from './customers.service.js'
 import { PaymentsService } from './payments.service.js';
 import { priceCart } from './pricing.js';
 import { ConfirmSchema, SalesService, type ConfirmInput } from './sales.service.js';
+import { invoiceServices } from './services.service.js';
+import { requireBusiness } from '../settings/require-business.js';
 
 export const RETURN_REASONS = ['Changed mind', 'Wrong size / color', 'Defect', 'Other'] as const;
 
@@ -148,8 +151,8 @@ export class ReturnsService {
   /** What can be returned from an invoice, and how money could go back. */
   async returnable(invoiceId: string) {
     const i = await this.loadInvoice(this.prisma, invoiceId);
-    const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-    const tz = settings.timeZone || DEFAULT_TIME_ZONE;
+    const settings = await requireBusiness(this.prisma);
+    const tz = settings.timeZone;
     const today = shopDate(this.clock.now(), tz);
     const pieces = i.lines.flatMap((l) =>
       l.components.map((c) => {
@@ -184,8 +187,21 @@ export class ReturnsService {
       deliveryAlreadyRefunded: this.deliveryRefunded(i),
       returnWindowDays: settings.returnWindowDays,
       pieces,
-      refundMethods: this.refundableByMethod(i),
+      /** Service lines: shown, but they cannot be returned (client 2026-12-13). */
+      services: i.lines
+        .filter((l) => l.lineType === 'SERVICE')
+        .map((l) => ({ description: l.description, amount: l.lineTotal.toFixed(2) })),
+      refundMethods: ReturnsService.isFinanceSale(i) ? [] : this.refundableByMethod(i),
+      /** Paid (partly) by Finance: no returns; only the Owner may allow one, as store credit. */
+      financeSale: ReturnsService.isFinanceSale(i),
     };
+  }
+
+  /** Client 2026-12-11 (calculations §19): an invoice with any Finance payment. */
+  static isFinanceSale(i: { allocations: { payment: { method: string; status: string } }[] }) {
+    return i.allocations.some(
+      (a) => a.payment.method === 'FINANCE' && a.payment.status === 'CONFIRMED',
+    );
   }
 
   private deliveryRefunded(i: Awaited<ReturnType<ReturnsService['loadInvoice']>>) {
@@ -223,6 +239,9 @@ export class ReturnsService {
     refundDelivery: boolean,
   ) {
     const components = i.lines.flatMap((l) => l.components);
+    // Each row is checked against what can still be returned, so a piece may be listed only once.
+    if (new Set(items.map((it) => it.componentId)).size !== items.length)
+      throw refuse('DUPLICATE_LINE', 'Each piece once, please.');
     for (const it of items) {
       const c = components.find((x) => x.id === it.componentId);
       if (!c) throw refuse('BAD_ITEM', 'A piece is not on this invoice.');
@@ -240,11 +259,14 @@ export class ReturnsService {
       }
     }
     const deliveryAlreadyRefunded = this.deliveryRefunded(i);
+    const services = invoiceServices(i);
     const note = creditNote({
       invoice: {
         taxRatePct: i.taxRatePct.toString(),
         taxTotal: i.taxTotal.toFixed(2),
         deliveryCharge: i.deliveryCharge.toFixed(2),
+        // Services stay on the invoice with their GST (§20): they cannot be returned.
+        ...(services ? { services } : {}),
       },
       components: components.map((c) => ({
         allocatedAmount: c.allocatedAmount.toFixed(2),
@@ -301,8 +323,8 @@ export class ReturnsService {
       { invoice: i.id },
       by.userId,
     );
-    const settings = await this.prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-    const tz = settings.timeZone || DEFAULT_TIME_ZONE;
+    const settings = await requireBusiness(this.prisma);
+    const tz = settings.timeZone;
     const today = shopDate(this.clock.now(), tz);
     const late = i.lines
       .flatMap((l) => l.components)
@@ -310,25 +332,67 @@ export class ReturnsService {
       .map((c) => ReturnsService.deliveredOn(c))
       .filter((d): d is Date => !!d)
       .some((d) => today > addDays(shopDate(d, tz), settings.returnWindowDays));
+    const isOwner = async () => (await this.permissions.effective(approver)).has(OWNER_PERMISSION);
+    // Finance sale (client 2026-12-11): no returns. Only the Owner's PIN allows one, and the money
+    // goes back only as store credit (an exchange: only to the new invoice).
+    const finance = ReturnsService.isFinanceSale(i);
+    if (finance) {
+      if (!(await isOwner()))
+        throw new AppError(
+          'FINANCE_NO_RETURNS',
+          'Finance sale — no returns. Only the Owner (PIN) can allow a return, as store credit only.',
+          HttpStatus.FORBIDDEN,
+        );
+      if (input.refundMethod !== 'STORE_CREDIT')
+        throw refuse(
+          'FINANCE_STORE_CREDIT_ONLY',
+          'Finance sale: the money can go back only as store credit (never cash, card, e-Transfer or finance).',
+        );
+    }
     if (late) {
-      const isOwner = (await this.permissions.effective(approver)).has(OWNER_PERMISSION);
-      if (!isOwner || !input.overrideReason)
+      if (!(await isOwner()) || !input.overrideReason)
         throw new AppError(
           'RETURN_WINDOW_PASSED',
           `The return window (${settings.returnWindowDays} days from delivery or pickup) has passed. Only the Owner can allow it, with a reason.`,
           HttpStatus.FORBIDDEN,
         );
     }
-    return { approver, late };
+    return { approver, late, finance };
+  }
+
+  /** Activity log: the Owner allowed a return or exchange on a Finance sale. */
+  private async logFinanceAllowed(
+    i: { id: string; number: number },
+    approver: string,
+    kind: 'RETURN' | 'EXCHANGE' | 'CANCEL',
+    creditNote: string | null,
+    by: AuthContext,
+  ) {
+    const owner = await this.prisma.user.findUnique({ where: { id: approver } });
+    await this.activity.log({
+      action: 'FINANCE_RETURN_ALLOWED',
+      userId: by.userId,
+      workstationId: by.workstationId,
+      entityType: 'Invoice',
+      entityId: i.id,
+      details: {
+        invoice: i.number,
+        kind,
+        approvedBy: owner?.fullName ?? approver,
+        refund: 'Store credit only',
+        ...(creditNote ? { creditNote } : {}),
+      },
+    });
   }
 
   async createReturn(input: ReturnInput, by: AuthContext) {
     const first = await this.loadInvoice(this.prisma, input.invoiceId);
-    const { approver, late } = await this.approve(first, input, by);
+    const { approver, late, finance } = await this.approve(first, input, by);
     const result = await runInTransaction(this.prisma, (tx) =>
       this.returnInTx(tx, input, by, approver, late, input.refundMethod),
     );
     this.approvals.forget(input.approvalToken);
+    if (finance) await this.logFinanceAllowed(first, approver, 'RETURN', result.creditNote, by);
     return result;
   }
 
@@ -582,9 +646,10 @@ export class ReturnsService {
    */
   async exchange(input: z.output<typeof ExchangeSchema>, by: AuthContext) {
     const first = await this.loadInvoice(this.prisma, input.return.invoiceId);
-    const { approver, late } = await this.approve(
+    const { approver, late, finance } = await this.approve(
       first,
-      { ...input.return, refundMethod: 'STORE_CREDIT' },
+      // A Finance sale: any extra may only go to store credit (calculations §19).
+      { ...input.return, refundMethod: input.refundMethod },
       by,
     );
     const cart: ConfirmInput = { ...input.sale, customerId: first.customerId };
@@ -614,7 +679,6 @@ export class ReturnsService {
             pending: false,
           },
           by,
-          { exchangeCredit: true },
         );
       // The returned value that is not used for a balance still owed on the old invoice.
       const diff = exchangeDifference(sale.total, ret.refunded);
@@ -683,6 +747,7 @@ export class ReturnsService {
     });
     this.approvals.forget(input.return.approvalToken);
     if (input.sale.approvalToken && saleApprover) this.approvals.forget(input.sale.approvalToken);
+    if (finance) await this.logFinanceAllowed(first, approver, 'EXCHANGE', null, by);
     return result;
   }
 
@@ -715,10 +780,4 @@ function pieceLabel(
   const l = lines.find((x) => x.components.some((c) => c.id === componentId))!;
   const c = l.components.find((x) => x.id === componentId)!;
   return l.lineType === 'SET' ? `${l.description} — ${c.pieceName}` : l.description;
-}
-
-function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }

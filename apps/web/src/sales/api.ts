@@ -8,13 +8,24 @@ export type CartLine =
   | { kind: 'ITEM'; skuId: string; quantity: number; discount: Discount; fulfilment: Fulfilment }
   | {
       kind: 'SET';
-      setSizeId: string;
+      /** The set's colour version. */
       variantId: string;
-      removedPieceIds: string[];
+      /** Pieces (set items) left out. */
+      removedSetItemIds: string[];
       /** Pieces taken in fewer units than the set has (3 of 4 chairs). */
-      pieceQuantities?: { pieceId: string; quantity: number }[];
+      setItemQuantities: { setItemId: string; quantity: number }[];
       quantity: number;
       discount: Discount;
+      fulfilment: Fulfilment;
+    }
+  /** A service: no stock, no discount; the price may be negative for "Price adjustment". */
+  | {
+      kind: 'SERVICE';
+      serviceId: string;
+      price: string;
+      note: string | null;
+      quantity: number;
+      discount: null;
       fulfilment: Fulfilment;
     };
 
@@ -27,7 +38,7 @@ export interface Cart {
 
 export interface PricedLine {
   index: number;
-  kind: 'ITEM' | 'SET';
+  kind: 'ITEM' | 'SET' | 'SERVICE';
   description: string;
   detail: string;
   quantity: number;
@@ -38,6 +49,8 @@ export interface PricedLine {
   billShare: string;
   lineTotal: string;
   fulfilment: Fulfilment;
+  /** Sets with pieces left out: how the price was worked out (calculations §18). */
+  priceNote?: string | null;
   components: {
     skuId: string;
     code: string;
@@ -49,7 +62,7 @@ export interface PricedLine {
   enoughStock: boolean;
   check: {
     result: 'ok' | 'needsPin' | 'blocked';
-    reasons: ('BELOW_PROFIT_FLOOR' | 'OVER_DISCOUNT_LIMIT')[];
+    reasons: ('BELOW_PROFIT_FLOOR' | 'OVER_DISCOUNT_LIMIT' | 'PRICE_TAKEN_OFF')[];
   };
   owner?: { cost: string; profit: string; marginPct: string | null; lowestAllowedPrice: string };
 }
@@ -62,6 +75,8 @@ export interface PricedCart {
     discountTotal: string;
     deliveryCharge: string;
     subtotal: string;
+    /** What GST is charged on (less than the subtotal when a service has no GST). */
+    taxableBase: string;
     taxRatePct: string;
     taxTotal: string;
     total: string;
@@ -74,15 +89,19 @@ export interface PricedCart {
   owner?: { profit: string; marginPct: string | null; minProfitPct: string };
 }
 
+/** A piece of a set: an item (single product) in the set's colour version. */
 export interface CatalogPiece {
-  pieceId: string;
+  setItemId: string;
   name: string;
+  variant: string;
   quantity: number;
+  /** One unit's price in the set (normal price − piece discount, fixed when the set was saved). */
+  priceInSet: string;
+  /** The item's normal price now. */
   price: string;
   skuId: string;
   code: string;
   available: number;
-  sellSeparately: boolean;
 }
 
 export type CatalogTile =
@@ -103,11 +122,9 @@ export type CatalogTile =
   | {
       kind: 'SET';
       key: string;
-      setSizeId: string;
       variantId: string;
       productId: string;
       name: string;
-      sizeName: string;
       variant: string;
       category: string;
       hasPhoto: boolean;
@@ -115,6 +132,8 @@ export type CatalogTile =
       available: number;
       allowPieceRemoval: boolean;
       pieceRemovalRule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES';
+      /** The overall set discount: pieces total − set price. */
+      setDiscount: string;
       pieces: CatalogPiece[];
       cost?: string;
     };
@@ -166,6 +185,8 @@ export interface InvoiceDetail {
   id: string;
   number: number;
   issuedAt: string;
+  /** "2027-01-07" — printed as "Payment Due" (client 2026-12-12). */
+  paymentDueDate?: string;
   status: 'ISSUED' | 'PARTIALLY_FULFILLED' | 'COMPLETED' | 'CANCELLED';
   servedBy: string;
   workstation: string | null;
@@ -181,8 +202,10 @@ export interface InvoiceDetail {
   };
   lines: {
     lineNo: number;
-    kind: 'ITEM' | 'SET';
+    kind: 'ITEM' | 'SET' | 'SERVICE';
     description: string;
+    /** SERVICE: its note and "No GST". */
+    note?: string | null;
     quantity: number;
     unitPrice: string;
     discountAmount: string;
@@ -219,6 +242,9 @@ export interface InvoiceDetail {
     receipt: string;
     at: string;
     method: string;
+    /** CARD, ETRANSFER, CASH, STORE_CREDIT or FINANCE. */
+    methodCode: string;
+    financeCompany: string | null;
     amount: string;
     applied: string | null;
     reference: string | null;
@@ -252,6 +278,19 @@ export interface InvoiceDetail {
   }[];
   refunds: { at: string; method: string; amount: string; creditNote: string | null }[];
   canCancel: boolean;
+  /** Where the money paid goes when the order is cancelled (worked out by the server). */
+  cancelRefund: CancelSplit | null;
+}
+
+export interface CancelSplit {
+  refunds: {
+    method: string;
+    label: string;
+    paid: string;
+    cashRounding: string;
+    refund: string;
+  }[];
+  storeCredit: string;
 }
 
 export interface DeliveryRow {
@@ -380,9 +419,16 @@ export const useDeliveryPeople = (enabled = true) =>
   useQuery({
     queryKey: ['deliveries', 'people'],
     queryFn: () =>
-      api<{ id: string; name: string; kind: 'IN_HOUSE' | 'COMPANY'; defaultPay: string | null }[]>(
-        '/deliveries/people',
-      ),
+      api<
+        {
+          id: string;
+          name: string;
+          kind: 'IN_HOUSE' | 'COMPANY';
+          phone: string | null;
+          address: string | null;
+          defaultPay: string | null;
+        }[]
+      >('/deliveries/people'),
     enabled,
   });
 

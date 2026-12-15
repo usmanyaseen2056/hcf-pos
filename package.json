@@ -23,6 +23,8 @@
     "test": "pnpm --filter @hcf/core build && pnpm -r --workspace-concurrency=1 test",
     "test:unit": "pnpm --filter @hcf/core build && pnpm -r --workspace-concurrency=1 test:unit",
     "test:e2e": "playwright test",
+    "performance:check": "node scripts/performance-check.mjs",
+    "deploy:windows": "pnpm build && node scripts/windows/build-package.mjs",
     "lint": "pnpm --filter @hcf/core build && eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "pnpm --filter @hcf/core build && tsc -p tsconfig.json && pnpm -r typecheck"

@@ -12,7 +12,7 @@ import type { Tx } from '../db/transaction.js';
 
 /** Permission codes enforced by the API (SRS 2.2). */
 export const PERMISSIONS = {
-  SALE_CREATE: 'Sell, make estimates and quotations, take payments',
+  SALE_CREATE: 'Sell, make estimates, take payments',
   CUSTOMER_MANAGE: 'Add and edit customers',
   SET_PIECE_REMOVE: 'Remove a piece from a set at the POS (within the profit floor)',
   DISCOUNT_WITHIN_LIMIT: "Give discounts within the person's own limit",
@@ -136,6 +136,22 @@ const COUNTER_PREFIXES: Record<CounterKey, string> = {
   STOCK_TRANSFER: 'TR-',
 };
 
+/** Same rows as migration 20261213100000_services. Prices can be changed in Settings → Services. */
+export const BASE_SERVICES = [
+  {
+    id: '7b6c1f0a-5a51-4d0e-9a51-000000000001',
+    name: 'Assembly',
+    defaultPrice: '75.00',
+    allowNegative: false,
+  },
+  {
+    id: '7b6c1f0a-5a51-4d0e-9a51-000000000002',
+    name: 'Price adjustment',
+    defaultPrice: '0.00',
+    allowNegative: true,
+  },
+];
+
 export interface BaseSeedOptions {
   /** First number for each counter that does not exist yet (default 1). Existing counters are never changed. */
   counterStarts?: Partial<Record<CounterKey, number>>;
@@ -185,6 +201,10 @@ export async function seedBaseInTx(tx: Tx, options: BaseSeedOptions = {}): Promi
   ] as const) {
     await tx.expenseCategory.upsert({ where: { name }, update: {}, create: { name, isSystem } });
   }
+
+  // Services (client 2026-12-13): by id, so a renamed one is not added again.
+  for (const service of BASE_SERVICES)
+    await tx.service.upsert({ where: { id: service.id }, update: {}, create: service });
 
   if ((await tx.category.count()) === 0) {
     for (const category of DEFAULT_CATEGORIES) {

@@ -9,17 +9,21 @@ the API is bypassed (run SQL directly in the test).
 | Table | Rule |
 |---|---|
 | StockLevel | `"onHand" >= 0 AND "damaged" >= 0` |
-| SetSizeComponent | `quantity > 0` |
+| SetItem *(2026-12-07)* | `quantity > 0`; piece discount: none, or a value `>= 0` (`<= 100` for PERCENT) |
+| SetItemSku *(2026-12-07)* | `"priceInSet" >= 0` |
+| Variant *(2026-12-07)* | `"setPrice" IS NULL OR "setPrice" >= 0` |
+| Product *(2026-12-07)* | set discount: none, or a value `>= 0` (`<= 100` for PERCENT) |
 | DamagedItem | `quantity > 0` |
 | ReturnRecordLine | `quantity > 0 AND amount >= 0` |
 | ReturnRecord | `"appliedToBalance" >= 0 AND refunded >= 0` |
 | Refund | `"cashRounding" = 0 OR method = 'CASH'`; `abs("cashRounding") <= 0.02` |
 | Sku | `price >= 0 AND "avgCost" >= 0 AND "lowStockLevel" >= 0 AND "restockLevel" >= 0` |
-| InvoiceLine | `quantity > 0`, `"discountAmount" >= 0`, `"lineTotal" >= 0`, `"lineTotal" = round(quantity * "unitPrice", 2) - "discountAmount"` |
+| InvoiceLine | `quantity > 0`, `"discountAmount" >= 0`, `"lineTotal" >= 0` (except a SERVICE line: price taken off, 2026-12-13), `serviceId` set only and always on a SERVICE line, `"lineTotal" = round(quantity * "unitPrice", 2) - "discountAmount"` |
 | InvoiceLineComponent | `quantity > 0`, `"deliveredQty" BETWEEN 0 AND quantity`, `"returnedQty" BETWEEN 0 AND quantity` (a delivered piece can later be returned, so the two are not added together) |
 | Invoice | `subtotal = "itemsTotal" - "discountTotal" + "deliveryCharge"`, `total = subtotal + "taxTotal"`, `"amountPaid" >= 0`, `"amountCredited" >= 0`, `"amountPaid" + "amountCredited" <= total` (overpayment goes to store credit, never onto the invoice) |
 | CreditNote | `total = subtotal + "taxTotal"`, `total > 0` |
 | Payment | `amount > 0`; `"cashRounding" = 0 OR method = 'CASH'`; `abs("cashRounding") <= 0.02` |
+| Payment *(2026-12-11)* | `"financeCompanyId" IS NOT NULL` exactly when `method = 'FINANCE'`; a FINANCE payment is never `PENDING_VERIFICATION` (no cash rounding: rule above); `"financeReceivedAt"` only on FINANCE payments |
 | PaymentAllocation, SupplierPaymentAllocation | `amount > 0` |
 | Expense | `"amountTotal" > 0`, `"gstAmount" >= 0 AND "gstAmount" <= "amountTotal"` |
 | Delivery | `"driverPay" IS NULL OR "driverPay" >= 0`; `status <> 'DONE' OR "doneAt" IS NOT NULL` |
@@ -44,13 +48,21 @@ the API is bypassed (run SQL directly in the test).
 4b. **Supplier allocation limits** *(Phase 08)* — after insert/update on `SupplierPaymentAllocation`: Σ allocations of the payment ≤ payment.amount; on `SupplierCreditAllocation`: Σ allocations of the supplier return ≤ its `creditAmount`.
 4c. **Supplier bills are entered once** *(Phase 08)* — `BEFORE UPDATE` on `SupplierBill`: only `status`, `amountPaid`, `amountCredited`, `dueDate` may change (void and enter again). `GoodsReceipt` and `GoodsReceiptLine` never change (append-only).
 4d. **No deletes** *(Phase 08)* — also `SupplierPaymentAllocation`, `SupplierReturn`, `SupplierReturnLine`, `SupplierCreditAllocation`.
+4e. **Supplier files are never deleted** *(client request 2026-12-08)* — `SupplierFile`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception. A file is deactivated (`isActive`, `deactivatedAt`, `deactivatedById`) and can be shown again; the file itself stays in `DATA_DIR` (in backups).
+4g. **Services are never deleted** *(2026-12-13)* — `Service`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception (set inactive instead); `"defaultPrice" >= 0`.
+4f. **Finance companies are never deleted** *(2026-12-11)* — `FinanceCompany`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception (set inactive instead).
 5. **Store credit never negative** — after insert on `StoreCreditTransaction`: Σ amount for the customer ≥ 0.
 6. **Set availability is never stored** — no trigger needed; document only.
+7. **A set is built from single items** *(2026-12-07, calculations §18)* — on `SetItem`: the set is a
+   `SET` product and the item a `SINGLE` one; on `SetItemSku`: the SKU belongs to that item and the
+   colour version (Variant) to that set. Errors start with `SET_SHAPE:`.
 
 ## Indexes beyond the schema
 
 - `CREATE INDEX ON "Customer" (lower(email))`, and a trigram index on `"Customer"` name + phone and on `"Product".name` / `"Sku".code` for fast POS search (`pg_trgm`).
+- Customer search (2026-12-13): a trigram index on the lower-case full, first and last name, email and phone digits, and an index in the list's A→Z order (migration `customer_search_indexes`). The expressions must match `CustomersService.search` exactly.
 - Partial index: `"StockReservation" ("skuId") WHERE status = 'ACTIVE'`.
+- *(2026-12-11)* `"Customer" (lower("firstName") text_pattern_ops)` and the same on `lower("lastName")`: customer search by the first letters of a name stays fast with thousands of customers.
 - Partial index: `"OutboxEvent" (id) WHERE "sentAt" IS NULL`.
 
 ## Transactions (application rule)

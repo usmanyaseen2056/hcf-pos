@@ -26,10 +26,9 @@ export const ProductInputSchema = z.object({
   newSupplierName: optionalText(120),
   taxCategoryId: z.uuid(),
   description: optionalText(2000),
-  sellAs: z.enum(['SINGLE', 'SET']),
+  /** Single items only: a set is built from products in Inventory → Add set (SetInputSchema). */
+  sellAs: z.literal('SINGLE', { error: 'Sets are made with "Add set".' }).default('SINGLE'),
   attributes: z.record(z.string().max(80), z.union([z.string().max(200), z.number(), z.null()])),
-  allowPieceRemoval: z.boolean(),
-  pieceRemovalRule: z.enum(['KEEP_SET_DISCOUNT', 'INDIVIDUAL_PRICES']),
   isActive: z.boolean(),
   pieces: z
     .array(
@@ -38,11 +37,9 @@ export const ProductInputSchema = z.object({
         key,
         name: name(80),
         dimensions: optionalText(80),
-        sellSeparately: z.boolean(),
       }),
     )
-    .min(1)
-    .max(30),
+    .length(1, 'A single item has exactly one piece'),
   variants: z
     .array(
       z.object({
@@ -80,19 +77,6 @@ export const ProductInputSchema = z.object({
         }),
     )
     .max(1000),
-  setSizes: z
-    .array(
-      z.object({
-        id: z.uuid().optional(),
-        name: name(80),
-        price: moneyText,
-        isActive: z.boolean(),
-        components: z
-          .array(z.object({ pieceKey: key, quantity: z.number().int().min(1).max(100) }))
-          .min(1, 'A set size needs at least one piece'),
-      }),
-    )
-    .max(20),
 });
 
 export type ProductInput = z.output<typeof ProductInputSchema>;

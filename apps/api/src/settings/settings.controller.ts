@@ -40,11 +40,15 @@ class BusinessDto extends zodDto(
     postalCode: text(20),
     phone: optionalText(40),
     email: optionalText(120),
-    gstNumber: optionalText(40),
+    // Printed on every invoice: the shop charges GST, so it may not be empty.
+    gstNumber: text(40),
     returnPolicyText: text(2000),
     returnWindowDays: z.number().int().min(0).max(365).optional(),
     thankYouText: optionalText(500),
     timeZone: text(60),
+    website: optionalText(200).optional(),
+    paymentDueDays: z.number().int().min(0).max(365).optional(),
+    thermalReceiptEnabled: z.boolean().optional(),
   }),
 ) {}
 class TaxRateDto extends zodDto(
@@ -69,6 +73,13 @@ class DeliveryPersonDto extends zodDto(
     name: text(80),
     phone: optionalText(40),
     kind: z.enum(['IN_HOUSE', 'COMPANY']),
+    // Delivery companies (client request 8); optional for our own drivers too.
+    email: z
+      .union([z.email('Write a valid email address').max(120), z.literal('')])
+      .nullish()
+      .transform((v) => (v === undefined ? undefined : v || null)),
+    address: optionalText(200).optional(),
+    notes: optionalText(500).optional(),
     defaultPay: z
       .string()
       .regex(/^\d{1,7}(\.\d{1,2})?$/)
@@ -186,8 +197,9 @@ export class SettingsController {
   @RequirePermission('SETTINGS_MANAGE')
   @Post('settings/delivery-people')
   async addDeliveryPerson(@Body() body: DeliveryPersonDto, @Auth() auth: AuthContext) {
-    await this.settings.saveDeliveryPerson(null, body, auth);
-    return { saved: true };
+    // The id lets the sale screen select the company it has just added.
+    const { id } = await this.settings.saveDeliveryPerson(null, body, auth);
+    return { saved: true, id };
   }
 
   @RequirePermission('SETTINGS_MANAGE')

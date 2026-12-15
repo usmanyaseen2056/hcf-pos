@@ -1,12 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { formatMoney } from '@hcf/core';
+import { formatMoney, shopDate } from '@hcf/core';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { api } from '../api/client';
 import { usePublicSettings } from '../api/session';
-import { shopToday } from '../time';
 import { FormField, LoadState, Status, useSave } from './common';
 
 // ── Tax ──────────────────────────────────────────────────────────────────
@@ -92,7 +91,7 @@ export function TaxTab() {
               id="t-from"
               className="input"
               type="date"
-              min={shopToday(new Date(), timeZone)}
+              min={shopDate(new Date(), timeZone)}
               {...form.register('effectiveFrom')}
             />
           </FormField>
@@ -197,9 +196,17 @@ interface Person {
   name: string;
   phone: string | null;
   kind: 'IN_HOUSE' | 'COMPANY';
+  email: string | null;
+  address: string | null;
+  notes: string | null;
   defaultPay: string | null;
   isActive: boolean;
 }
+
+const optional = z
+  .string()
+  .trim()
+  .transform((v) => (v ? v : null));
 
 const personSchema = z.object({
   name: z.string().trim().min(1, 'Required'),
@@ -208,6 +215,13 @@ const personSchema = z.object({
     .trim()
     .transform((v) => (v ? v : null)),
   kind: z.enum(['IN_HOUSE', 'COMPANY']),
+  email: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), 'Write a valid email address')
+    .transform((v) => (v ? v : null)),
+  address: optional,
+  notes: optional,
   defaultPay: z
     .string()
     .trim()
@@ -225,6 +239,9 @@ function PersonForm({ person, onDone }: { person?: Person; onDone: () => void })
       name: person?.name ?? '',
       phone: person?.phone ?? '',
       kind: person?.kind ?? 'IN_HOUSE',
+      email: person?.email ?? '',
+      address: person?.address ?? '',
+      notes: person?.notes ?? '',
       defaultPay: person?.defaultPay ?? '',
       isActive: person?.isActive ?? true,
     },
@@ -256,6 +273,20 @@ function PersonForm({ person, onDone }: { person?: Person; onDone: () => void })
           <option value="IN_HOUSE">In-house</option>
           <option value="COMPANY">Delivery company</option>
         </select>
+      </FormField>
+      <FormField label="Email" htmlFor={`p-email-${id}`} error={form.formState.errors.email}>
+        <input id={`p-email-${id}`} className="input" type="email" {...form.register('email')} />
+      </FormField>
+      <FormField label="Address" htmlFor={`p-address-${id}`}>
+        <input id={`p-address-${id}`} className="input" {...form.register('address')} />
+      </FormField>
+      <FormField label="Notes" htmlFor={`p-notes-${id}`}>
+        <input
+          id={`p-notes-${id}`}
+          className="input"
+          placeholder="e.g. Books 2 days ahead; truck with lift gate"
+          {...form.register('notes')}
+        />
       </FormField>
       <FormField
         label="Usual pay per delivery ($)"
@@ -322,7 +353,14 @@ export function DeliveryPeopleTab() {
                 </tr>
               ) : (
                 <tr key={p.id}>
-                  <td className="strong">{p.name}</td>
+                  <td>
+                    <span className="strong">{p.name}</span>
+                    {(p.email || p.address || p.notes) && (
+                      <span className="cell-sub">
+                        {[p.email, p.address, p.notes].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
+                  </td>
                   <td>{p.phone ?? '—'}</td>
                   <td>{p.kind === 'IN_HOUSE' ? 'In-house' : 'Delivery company'}</td>
                   <td className="num">{p.defaultPay ? formatMoney(p.defaultPay) : '—'}</td>

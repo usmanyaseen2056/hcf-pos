@@ -2,15 +2,20 @@
  * Check an import file row by row (no database writes). Produces:
  *  - the report for the "Check before importing" screen: every bad row with its row number and a
  *    plain reason, and every skipped row that already exists ("price and stock NOT changed");
- *  - the plan: what would be created, product by product. A product is created only when ALL of
- *    its rows are good, so a set never arrives with a piece missing.
+ *  - the plan: what would be created, product by product, then set by set. A product or a set is
+ *    created only when ALL of its rows are good, so a set never arrives with a piece missing.
+ * Sets (the "Sets" sheet) are built from single items (calculations.md §18): a set row with the
+ * set's own values, and one piece row per item SKU of each colour version.
  */
 import {
+  CalculationError,
   money,
   normalizeSkuCode,
   pieceDetail,
   pieceDetailProblem,
   restockLevelProblem,
+  setFromPieces,
+  type Discount,
   type PieceSizing,
   SKU_CODE_PATTERN,
 } from '@hcf/core';
@@ -21,12 +26,7 @@ import {
   type AttributeValues,
 } from '../attributes.js';
 import type { ImportFile, SheetData } from './read-file.js';
-import {
-  PRODUCT_SHEET,
-  SET_SIZE_SHEET,
-  type ProductColumnKey,
-  type SetSizeColumnKey,
-} from './template.js';
+import { PRODUCT_SHEET, SET_SHEET, type ProductColumnKey, type SetColumnKey } from './template.js';
 
 export interface ImportContext {
   categories: {
@@ -49,6 +49,18 @@ export interface ImportContext {
   }[];
   /** Every SKU code in the shop → "Product · colour". */
   skuCodes: Map<string, string>;
+  /** Every SKU code in the shop → its product, colour and price (for the "Sets" sheet). */
+  skus: Map<
+    string,
+    {
+      productId: string;
+      product: string;
+      colour: string;
+      price: string;
+      sellAs: 'SINGLE' | 'SET';
+      isActive: boolean;
+    }
+  >;
   /** People without SEE_COST_PROFIT may not import purchase costs. */
   canSetCost: boolean;
 }
@@ -62,7 +74,6 @@ export interface ImportProblem {
 export interface PlannedSku {
   row: number;
   colour: string;
-  piece: string;
   code: string;
   price: string;
   cost: string;
@@ -80,11 +91,25 @@ export interface PlannedProduct {
   categoryName: string;
   supplierName: string | null;
   description: string | null;
-  sellAs: 'SINGLE' | 'SET';
   attributes: AttributeValues;
-  pieces: { name: string; dimensions: string | null; sellSeparately: boolean; qtyInSet: number }[];
-  setSizes: { name: string; price: string; components: { piece: string; quantity: number }[] }[];
+  dimensions: string | null;
   skus: PlannedSku[];
+}
+
+/** A set to build from item SKUs (in the shop, or made by this file's "Products" sheet). */
+export interface PlannedSet {
+  row: number;
+  name: string;
+  categoryId: string;
+  categoryName: string;
+  description: string | null;
+  attributes: AttributeValues;
+  setDiscount: Discount | null;
+  allowPieceRemoval: boolean;
+  /** One per item (product), in the order of the rows. */
+  items: { key: string; quantity: number; discount: Discount | null }[];
+  /** Each colour version: its name and the SKU code of every item (by item key). */
+  versions: { name: string; codes: Record<string, string> }[];
 }
 
 export interface ImportReport {
@@ -96,6 +121,7 @@ export interface ImportReport {
   duplicateRows: { row: number; item: string; sku: string }[];
   newSuppliers: string[];
   newProducts: number;
+  newSets: number;
   newColours: number;
   newSkus: number;
   openingUnits: number;
@@ -135,6 +161,22 @@ function quantityCell(text: string, label: string, min = 0): { value: number; pr
   const value = Number(clean);
   if (value < min) return { value: min, problem: `${label} must be at least ${min}` };
   return { value };
+}
+
+/** "10%" → 10 % off; "20", "$20.00" → $20.00 off; empty → none. */
+function discountCell(text: string, label: string): { value: Discount | null; problem?: string } {
+  const t = text.replace(/\s/g, '');
+  if (t === '' || /^0+(\.0+)?%?$/.test(t)) return { value: null };
+  if (t.endsWith('%')) {
+    const pct = moneyCell(t.slice(0, -1), label, true);
+    if (pct.problem) return { value: null, problem: `${label} "${text}" is not a percentage` };
+    if (money(pct.value!).greaterThan(100))
+      return { value: null, problem: `${label} cannot be more than 100%` };
+    return { value: { type: 'PERCENT', value: pct.value! } };
+  }
+  const amount = moneyCell(t, label, true);
+  if (amount.problem) return { value: null, problem: `${amount.problem} (write 20.00 or 10%)` };
+  return { value: { type: 'AMOUNT', value: amount.value! } };
 }
 
 /** "88x35x31" → "88 × 35 × 31 in", "queen" → "Queen"; empty or unreadable (flagged above) → null. */
@@ -192,7 +234,7 @@ function rowsOf<K extends string>(sheet: SheetData): { row: number; get: (key: K
 export function checkImport(
   file: ImportFile,
   ctx: ImportContext,
-): { report: ImportReport; plan: PlannedProduct[] } {
+): { report: ImportReport; plan: PlannedProduct[]; sets: PlannedSet[] } {
   const problems: ImportProblem[] = [];
   const rowProblems = new Map<number, string[]>();
   const flag = (row: number, message: string) => {
@@ -200,7 +242,6 @@ export function checkImport(
     list.push(message);
     rowProblems.set(row, list);
   };
-  const sizeProblems: ImportProblem[] = [];
   const duplicateRows: ImportReport['duplicateRows'] = [];
   const duplicateRowNumbers = new Set<number>();
   const activeCategories = ctx.categories.filter((c) => c.isActive);
@@ -212,15 +253,6 @@ export function checkImport(
     const product = r.get('product');
     if (!product) flag(r.row, 'Product name is empty');
     if (product.length > 120) flag(r.row, 'Product name is longer than 120 characters');
-    const sellAs = lower(r.get('sellAs'));
-    if (!['single', 'single item', 'set'].includes(sellAs)) {
-      flag(
-        r.row,
-        r.get('sellAs')
-          ? `Sell as "${r.get('sellAs')}" must be Single or Set`
-          : 'Sell as is empty (Single or Set)',
-      );
-    }
     const categoryText = r.get('category');
     if (!categoryText) flag(r.row, 'Category is empty');
     else if (!activeCategories.some((c) => lower(c.name) === lower(categoryText))) {
@@ -234,14 +266,6 @@ export function checkImport(
       );
     }
     if (!r.get('colour')) flag(r.row, 'Colour / finish is empty');
-    const isSet = sellAs === 'set';
-    if (isSet && !r.get('piece')) flag(r.row, 'Piece is empty (sets need Sofa, Chair …)');
-    if (!isSet && sellAs !== '') {
-      if (r.get('piece') && lower(r.get('piece')) !== lower(product))
-        flag(r.row, 'Piece is only for sets — leave it empty');
-      if (r.get('qtyInSet')) flag(r.row, 'Qty in set is only for sets — leave it empty');
-      if (r.get('setPrice')) flag(r.row, 'Set price is only for sets — leave it empty');
-    }
     const price = moneyCell(r.get('price'), 'Selling price', true);
     if (price.problem) flag(r.row, price.problem);
     else if (price.value && !money(price.value).greaterThan(0))
@@ -255,14 +279,6 @@ export function checkImport(
       );
     if (cost.value && price.value && money(cost.value).greaterThan(price.value)) {
       flag(r.row, 'Cost is higher than selling price');
-    }
-    if (isSet) {
-      const sp = moneyCell(r.get('setPrice'), 'Set price', false);
-      if (sp.problem) flag(r.row, sp.problem);
-      const q = quantityCell(r.get('qtyInSet'), 'Qty in set', 1);
-      if (q.problem) flag(r.row, q.problem);
-      if (yesNo(r.get('sellSeparately')) === null)
-        flag(r.row, `Sell piece separately "${r.get('sellSeparately')}" must be Yes or No`);
     }
     for (const [key, label] of [
       ['stockShowroom', 'Opening stock Showroom'],
@@ -295,7 +311,6 @@ export function checkImport(
         flag(r.row, pieceDetailProblem(r.get('dimensions'), sizing));
     }
     if (r.get('colour').length > 80) flag(r.row, 'Colour / finish is longer than 80 characters');
-    if (r.get('piece').length > 80) flag(r.row, 'Piece is longer than 80 characters');
   }
 
   // ── 2. Group rows into products ──────────────────────────────────────
@@ -314,11 +329,6 @@ export function checkImport(
     byName.set(lower(r.get('product')), set);
   }
 
-  const sizeRows = file.setSizes ? rowsOf<SetSizeColumnKey>(file.setSizes) : [];
-  const sizesFor = (name: string) =>
-    sizeRows.filter((s) => lower(s.get('product')) === lower(name));
-  const usedSizeRows = new Set<number>();
-
   const plan: PlannedProduct[] = [];
   const newSuppliers = new Map<string, string>();
 
@@ -326,7 +336,6 @@ export function checkImport(
     const first = groupRows[0]!;
     const name = first.get('product').trim();
     const category = activeCategories.find((c) => lower(c.name) === lower(first.get('category')));
-    const isSet = lower(first.get('sellAs')) === 'set';
     const groupProblems: { row: number; message: string }[] = [];
     const groupFlag = (row: number, message: string) => groupProblems.push({ row, message });
 
@@ -337,7 +346,7 @@ export function checkImport(
       );
     }
     // Product-level values: from the first row that has them; other rows must agree or be empty.
-    const productValue = (key: 'sellAs' | 'supplier' | 'description' | 'details') => {
+    const productValue = (key: 'supplier' | 'description' | 'details') => {
       let value = '';
       let from = 0;
       for (const r of groupRows) {
@@ -348,7 +357,6 @@ export function checkImport(
           from = r.row;
         } else if (lower(v) !== lower(value)) {
           const label = {
-            sellAs: 'Sell as',
             supplier: 'Supplier',
             description: 'Description',
             details: 'Details',
@@ -358,7 +366,6 @@ export function checkImport(
       }
       return value;
     };
-    productValue('sellAs');
     const supplierText = productValue('supplier');
     const description = productValue('description');
     const detailsText = productValue('details');
@@ -372,43 +379,15 @@ export function checkImport(
       attributes = checked.values;
     }
 
-    // Pieces (sets) — the same piece must have the same quantity, size and "sell separately".
-    const pieces: PlannedProduct['pieces'] = [];
-    if (isSet) {
-      for (const r of groupRows) {
-        const pieceName = r.get('piece').trim();
-        if (!pieceName) continue;
-        const qty = quantityCell(r.get('qtyInSet'), 'Qty in set', 1).value;
-        const sep = yesNo(r.get('sellSeparately')) ?? true;
-        const dims = dimensionsOf(r.get('dimensions'), sizingOf(category));
-        const known = pieces.find((p) => lower(p.name) === lower(pieceName));
-        if (!known)
-          pieces.push({ name: pieceName, dimensions: dims, sellSeparately: sep, qtyInSet: qty });
-        else {
-          if (known.qtyInSet !== qty)
-            groupFlag(r.row, `Qty in set of ${pieceName} differs between colours`);
-          if (known.sellSeparately !== sep)
-            groupFlag(r.row, `Sell piece separately of ${pieceName} differs between colours`);
-          if (!known.dimensions && dims) known.dimensions = dims;
-        }
-      }
-    } else {
-      pieces.push({
-        name,
-        dimensions: dimensionsOf(first.get('dimensions'), sizingOf(category)),
-        sellSeparately: true,
-        qtyInSet: 1,
-      });
-    }
+    const dimensions = dimensionsOf(first.get('dimensions'), sizingOf(category));
 
-    // Colour × piece must be unique in the file.
+    // A colour must be unique in the file.
     const seen = new Map<string, number>();
     for (const r of groupRows) {
-      const k = `${lower(r.get('colour'))}|${isSet ? lower(r.get('piece')) : ''}`;
+      const k = lower(r.get('colour'));
       const earlier = seen.get(k);
-      if (earlier !== undefined) {
-        groupFlag(r.row, `Same ${isSet ? 'colour and piece' : 'colour'} as row ${earlier}`);
-      } else seen.set(k, r.row);
+      if (earlier !== undefined) groupFlag(r.row, `Same colour as row ${earlier}`);
+      else seen.set(k, r.row);
     }
 
     // Already in the shop?
@@ -422,33 +401,18 @@ export function checkImport(
         continue;
       }
       const variant = existing.variants.find((v) => lower(v.name) === lower(r.get('colour')));
-      const piece = isSet
-        ? existing.pieces.find((p) => lower(p.name) === lower(r.get('piece')))
-        : existing.pieces[0];
-      const sku =
-        variant && piece
-          ? existing.skus.find((s) => s.variantId === variant.id && s.pieceId === piece.id)
-          : undefined;
+      const sku = variant ? existing.skus.find((s) => s.variantId === variant.id) : undefined;
       if (sku) {
         duplicateRows.push({
           row: r.row,
-          item: `${existing.name} · ${r.get('colour')}${isSet ? ` · ${r.get('piece')}` : ''}`,
+          item: `${existing.name} · ${r.get('colour')}`,
           sku: sku.code,
         });
         duplicateRowNumbers.add(r.row);
         continue;
       }
-      if (existing.sellAs !== (isSet ? 'SET' : 'SINGLE')) {
-        groupFlag(
-          r.row,
-          `"${existing.name}" already exists as a ${existing.sellAs === 'SET' ? 'set' : 'single item'}`,
-        );
-      } else if (isSet && !piece) {
-        groupFlag(
-          r.row,
-          `"${existing.name}" already exists without a piece called "${r.get('piece')}" — add pieces on the product screen`,
-        );
-      }
+      if (existing.sellAs === 'SET')
+        groupFlag(r.row, `"${existing.name}" already exists as a set — use another name`);
       keep.push(r);
     }
 
@@ -458,82 +422,6 @@ export function checkImport(
       const code = normalizeSkuCode(r.get('sku'));
       const owner = ctx.skuCodes.get(code);
       if (owner) groupFlag(r.row, `SKU ${code} already used (${owner})`);
-    }
-
-    // Every colour of a set must have every piece.
-    if (isSet && keep.length) {
-      const allPieces = existing ? existing.pieces.map((p) => p.name) : pieces.map((p) => p.name);
-      const colours = new Map<string, Row[]>();
-      for (const r of keep)
-        colours.set(lower(r.get('colour')), [...(colours.get(lower(r.get('colour'))) ?? []), r]);
-      for (const colourRows of colours.values()) {
-        const have = new Set(colourRows.map((r) => lower(r.get('piece'))));
-        const missing = allPieces.filter((p) => !have.has(lower(p)));
-        if (missing.length) {
-          groupFlag(
-            colourRows[0]!.row,
-            `Colour ${colourRows[0]!.get('colour')} is missing ${missing.join(', ')} (every colour needs every piece)`,
-          );
-        }
-      }
-    }
-
-    // Set sizes: one "Full set" from Set price, or the rows on the Set sizes sheet.
-    const setSizes: PlannedProduct['setSizes'] = [];
-    if (isSet && !existing) {
-      const listed = sizesFor(name);
-      const setPrices = [
-        ...new Set(
-          groupRows
-            .map((r) => moneyCell(r.get('setPrice'), 'Set price', false).value)
-            .filter(Boolean),
-        ),
-      ];
-      if (listed.length && setPrices.length) {
-        groupFlag(
-          first.row,
-          `Set price is given here and on the "${SET_SIZE_SHEET}" sheet — use one of them`,
-        );
-      } else if (listed.length) {
-        for (const s of listed) {
-          usedSizeRows.add(s.row);
-          const sizeFlag = (message: string) => {
-            sizeProblems.push({ sheet: SET_SIZE_SHEET, row: s.row, message });
-            groupFlag(first.row, `See row ${s.row} of the "${SET_SIZE_SHEET}" sheet`);
-          };
-          const price = moneyCell(s.get('setPrice'), 'Set price', true);
-          if (price.problem) sizeFlag(price.problem);
-          if (!s.get('size')) sizeFlag('Set size is empty');
-          const components: { piece: string; quantity: number }[] = [];
-          for (const part of s.get('pieces').split(/[,;]/)) {
-            if (!part.trim()) continue;
-            const m = /^(.*?)\s*(?:[×x*]\s*(\d+))?\s*$/i.exec(part.trim());
-            const pieceName = m?.[1]?.trim() ?? '';
-            const qty = m?.[2] ? Number(m[2]) : 1;
-            const piece = pieces.find((p) => lower(p.name) === lower(pieceName));
-            if (!piece) sizeFlag(`"${pieceName}" is not a piece of ${name}`);
-            else if (qty < 1) sizeFlag(`Quantity of ${pieceName} must be at least 1`);
-            else components.push({ piece: piece.name, quantity: qty });
-          }
-          if (components.length === 0)
-            sizeFlag('Pieces is empty, e.g. "Dining table × 1, Dining chair × 4"');
-          if (price.value && s.get('size'))
-            setSizes.push({ name: s.get('size'), price: price.value, components });
-        }
-      } else if (setPrices.length === 1) {
-        setSizes.push({
-          name: 'Full set',
-          price: setPrices[0]!,
-          components: pieces.map((p) => ({ piece: p.name, quantity: p.qtyInSet })),
-        });
-      } else if (setPrices.length > 1) {
-        groupFlag(first.row, 'Set price differs between rows of the same set');
-      } else {
-        groupFlag(
-          first.row,
-          `Set price is empty (or list the sizes on the "${SET_SIZE_SHEET}" sheet)`,
-        );
-      }
     }
 
     // ── Decide: the whole product, or nothing of it ────────────────────
@@ -550,9 +438,6 @@ export function checkImport(
     }
     if (keep.length === 0) continue; // everything already exists
 
-    const pieceNameFor = (text: string) =>
-      [...(existing?.pieces ?? []), ...pieces].find((p) => lower(p.name) === lower(text))?.name ??
-      text;
     let supplierName: string | null = null;
     if (supplierText && !existing) {
       const known = ctx.suppliers.find((s) => lower(s.name) === lower(supplierText));
@@ -567,14 +452,11 @@ export function checkImport(
       categoryName: category.name,
       supplierName,
       description: description || null,
-      sellAs: isSet ? 'SET' : 'SINGLE',
       attributes,
-      pieces,
-      setSizes,
+      dimensions,
       skus: keep.map((r) => ({
         row: r.row,
         colour: r.get('colour').trim(),
-        piece: isSet ? pieceNameFor(r.get('piece')) : name,
         code: r.get('sku') ? normalizeSkuCode(r.get('sku')) : '',
         price: moneyCell(r.get('price'), '', true).value!,
         cost: moneyCell(r.get('cost'), '', false).value ?? '0.00',
@@ -586,41 +468,42 @@ export function checkImport(
     });
   }
 
-  // Rows on the Set sizes sheet that belong to no set in the file.
-  for (const s of sizeRows) {
-    if (usedSizeRows.has(s.row)) continue;
-    const isKnownSet = rows.some(
-      (r) =>
-        lower(r.get('product')) === lower(s.get('product')) && lower(r.get('sellAs')) === 'set',
-    );
-    if (!isKnownSet) {
-      sizeProblems.push({
-        sheet: SET_SIZE_SHEET,
-        row: s.row,
-        message: `"${s.get('product')}" is not a set on the "${PRODUCT_SHEET}" sheet`,
-      });
-    }
-  }
+  // ── 3. Sets (the "Sets" sheet) ──────────────────────────────────────
+  const { sets, setProblems, setRowCount, setRowsReady, setDuplicates } = checkSets(
+    file,
+    ctx,
+    plan,
+    rows,
+    rowProblems,
+    duplicateRows,
+  );
 
   const sheetName = file.products.name;
   for (const [row, messages] of [...rowProblems.entries()].sort((a, b) => a[0] - b[0])) {
     for (const message of messages) problems.push({ sheet: sheetName, row, message });
   }
-  problems.push(...sizeProblems);
+  problems.push(...setProblems);
 
   const plannedSkus = plan.flatMap((p) => p.skus);
   const coloursAdded = plan
     .filter((p) => p.existingId)
     .reduce((t, p) => t + new Set(p.skus.map((s) => lower(s.colour))).size, 0);
   const report: ImportReport = {
-    totalRows: rows.length,
-    ready: plannedSkus.length,
-    needFixing: rows.length - plannedSkus.length - duplicateRowNumbers.size,
-    duplicates: duplicateRowNumbers.size,
+    totalRows: rows.length + setRowCount,
+    ready: plannedSkus.length + setRowsReady,
+    needFixing:
+      rows.length +
+      setRowCount -
+      plannedSkus.length -
+      setRowsReady -
+      duplicateRowNumbers.size -
+      setDuplicates,
+    duplicates: duplicateRowNumbers.size + setDuplicates,
     problems,
     duplicateRows,
     newSuppliers: [...newSuppliers.values()],
     newProducts: plan.filter((p) => !p.existingId).length,
+    newSets: sets.length,
     newColours: coloursAdded,
     newSkus: plannedSkus.length,
     openingUnits: plannedSkus.reduce((t, s) => t + s.showroom + s.warehouse, 0),
@@ -629,5 +512,241 @@ export function checkImport(
       ...(rows.length === 0 ? [`The "${PRODUCT_SHEET}" sheet has no products yet.`] : []),
     ],
   };
-  return { report, plan };
+  return { report, plan, sets };
+}
+
+/**
+ * The "Sets" sheet. Rows are grouped by set name: one set row (SKU empty) and the piece rows.
+ * A piece's SKU is a single item in the shop, or one typed on a good row of the "Products" sheet.
+ */
+function checkSets(
+  file: ImportFile,
+  ctx: ImportContext,
+  plan: PlannedProduct[],
+  productRows: Row[],
+  productProblems: Map<number, string[]>,
+  duplicateRows: ImportReport['duplicateRows'],
+) {
+  const setProblems: ImportProblem[] = [];
+  const sets: PlannedSet[] = [];
+  if (!file.sets) return { sets, setProblems, setRowCount: 0, setRowsReady: 0, setDuplicates: 0 };
+  const rows = rowsOf<SetColumnKey>(file.sets);
+  const rowProblems = new Map<number, string[]>();
+  const flag = (row: number, message: string) =>
+    rowProblems.set(row, [...(rowProblems.get(row) ?? []), message]);
+  const activeCategories = ctx.categories.filter((c) => c.isActive);
+  let setRowsReady = 0;
+  let setDuplicates = 0;
+
+  /** A SKU code → its item (key, name, colour, price), or why it cannot be used. */
+  const itemOf = (code: string) => {
+    const planned = plan.find((p) => p.skus.some((s) => s.code === code));
+    if (planned) {
+      const sku = planned.skus.find((s) => s.code === code)!;
+      return {
+        item: {
+          key: planned.existingId ?? `new:${lower(planned.name)}|${planned.categoryId}`,
+          name: planned.name,
+          colour: sku.colour,
+          price: sku.price,
+        },
+      };
+    }
+    const inShop = ctx.skus.get(code);
+    if (inShop) {
+      if (inShop.sellAs !== 'SINGLE')
+        return { problem: `SKU ${code} belongs to a set, not to a single item` };
+      if (!inShop.isActive)
+        return { problem: `SKU ${code} (${inShop.product}) is not for sale any more` };
+      return {
+        item: {
+          key: inShop.productId,
+          name: inShop.product,
+          colour: inShop.colour,
+          price: inShop.price,
+        },
+      };
+    }
+    const onSheet = productRows.find(
+      (r) => r.get('sku') && normalizeSkuCode(r.get('sku')) === code,
+    );
+    if (onSheet && productProblems.has(onSheet.row))
+      return {
+        problem: `SKU ${code} is on row ${onSheet.row} of "${PRODUCT_SHEET}", which needs fixing`,
+      };
+    return {
+      problem: `SKU ${code} not found — not in the app and not typed on the "${PRODUCT_SHEET}" sheet`,
+    };
+  };
+
+  const groups = new Map<string, typeof rows>();
+  for (const r of rows) {
+    if (!r.get('set').trim()) {
+      flag(r.row, 'Set name is empty');
+      continue;
+    }
+    const key = lower(r.get('set'));
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+
+  for (const groupRows of groups.values()) {
+    const name = groupRows[0]!.get('set').trim();
+    const head = groupRows.filter((r) => !r.get('sku'));
+    const pieceRows = groupRows.filter((r) => r.get('sku'));
+    const problemsBefore = new Set(rowProblems.keys());
+    const groupFlag = flag;
+    if (name.length > 120) groupFlag(groupRows[0]!.row, 'Set name is longer than 120 characters');
+    if (head.length === 0) {
+      groupFlag(
+        groupRows[0]!.row,
+        `"${name}" has no set row — add one row with the set name and Category and an empty SKU`,
+      );
+    }
+    for (const extra of head.slice(1))
+      groupFlag(extra.row, `Second set row for "${name}" (row ${head[0]!.row} is the set row)`);
+    const setRow = head[0];
+    let category: (typeof activeCategories)[number] | undefined;
+    let setDiscount: Discount | null = null;
+    let allowPieceRemoval = true;
+    let attributes: AttributeValues = {};
+    if (setRow) {
+      const text = setRow.get('category');
+      category = activeCategories.find((c) => lower(c.name) === lower(text));
+      if (!text) groupFlag(setRow.row, 'Category is empty');
+      else if (!category) {
+        const hint = didYouMean(
+          text,
+          activeCategories.map((c) => c.name),
+        );
+        groupFlag(
+          setRow.row,
+          `Category “${text}” unknown${hint ? ` — did you mean “${hint}”?` : ' — add it in Settings → Categories first'}`,
+        );
+      }
+      const d = discountCell(setRow.get('setDiscount'), 'Set discount');
+      if (d.problem) groupFlag(setRow.row, d.problem);
+      setDiscount = d.value;
+      const yes = yesNo(setRow.get('piecesLeftOut'));
+      if (yes === null)
+        groupFlag(
+          setRow.row,
+          `Pieces may be left out "${setRow.get('piecesLeftOut')}" must be Yes or No`,
+        );
+      allowPieceRemoval = yes ?? true;
+      if (category) {
+        const details = parseDetails(setRow.get('details'));
+        details.problems.forEach((m) => groupFlag(setRow.row, m));
+        const checked = checkAttributes(category.name, category.attributes, details.values);
+        checked.problems.forEach((m) => groupFlag(setRow.row, `Details: ${m}`));
+        attributes = checked.values;
+      }
+    }
+    for (const r of pieceRows)
+      for (const [key, label] of [
+        ['category', 'Category'],
+        ['setDiscount', 'Set discount'],
+        ['description', 'Description'],
+        ['details', 'Details'],
+      ] as const)
+        if (r.get(key))
+          groupFlag(r.row, `${label} belongs on the set row (the row with an empty SKU)`);
+    if (setRow && pieceRows.length === 0)
+      groupFlag(setRow.row, `"${name}" has no pieces — add one row per piece with its SKU`);
+
+    // Already in the shop: skipped, like an existing product.
+    const existing = category
+      ? ctx.products.find((p) => p.categoryId === category.id && lower(p.name) === lower(name))
+      : undefined;
+    if (existing) {
+      for (const r of groupRows) {
+        duplicateRows.push({ row: r.row, item: `Set ${existing.name}`, sku: r.get('sku') || '—' });
+      }
+      setDuplicates += groupRows.length;
+      continue;
+    }
+
+    // Pieces: their SKU, how many and the piece discount; grouped by colour version.
+    const items: PlannedSet['items'] = [];
+    const versions = new Map<
+      string,
+      { name: string; codes: Record<string, string>; row: number }
+    >();
+    for (const r of pieceRows) {
+      const code = normalizeSkuCode(r.get('sku'));
+      const found = itemOf(code);
+      const q = quantityCell(r.get('quantity'), 'Qty in set', 1);
+      if (q.problem) groupFlag(r.row, q.problem);
+      const d = discountCell(r.get('pieceDiscount'), 'Piece discount');
+      if (d.problem) groupFlag(r.row, d.problem);
+      if (!found.item) {
+        groupFlag(r.row, found.problem);
+        continue;
+      }
+      const item = found.item;
+      const known = items.find((x) => x.key === item.key);
+      const same = (a: Discount | null, b: Discount | null) =>
+        (!a && !b) || (!!a && !!b && a.type === b.type && money(a.value).equals(b.value));
+      if (!known) items.push({ key: item.key, quantity: q.value, discount: d.value });
+      else {
+        if (known.quantity !== q.value)
+          groupFlag(r.row, `Qty in set of ${item.name} differs between colour versions`);
+        if (!same(known.discount, d.value))
+          groupFlag(r.row, `Piece discount of ${item.name} differs between colour versions`);
+      }
+      const versionName = r.get('colourVersion').trim() || item.colour;
+      const v = versions.get(lower(versionName)) ?? { name: versionName, codes: {}, row: r.row };
+      if (v.codes[item.key])
+        groupFlag(r.row, `${item.name} is twice in colour version ${versionName}`);
+      v.codes[item.key] = code;
+      versions.set(lower(versionName), v);
+    }
+    for (const v of versions.values()) {
+      const missing = items.filter((i) => !v.codes[i.key]);
+      if (missing.length)
+        groupFlag(
+          v.row,
+          `Colour version ${v.name} is missing ${missing.length} piece${missing.length > 1 ? 's' : ''} (every colour version needs every piece)`,
+        );
+      // The discounts must leave a price (calculations.md §18).
+      try {
+        setFromPieces({
+          pieces: items.map((i) => {
+            const code = v.codes[i.key];
+            const price = code ? (itemOf(code).item?.price ?? '0') : '0';
+            return { price, quantity: i.quantity, discount: i.discount };
+          }),
+          setDiscount,
+        });
+      } catch (e) {
+        if (!(e instanceof CalculationError)) throw e;
+        groupFlag(v.row, `Colour version ${v.name}: ${e.message}`);
+      }
+    }
+
+    const bad = groupRows.some((r) => rowProblems.has(r.row) && !problemsBefore.has(r.row));
+    if (bad || !setRow || !category) {
+      const firstBad = groupRows.find((r) => rowProblems.has(r.row))?.row ?? groupRows[0]!.row;
+      for (const r of groupRows)
+        if (!rowProblems.has(r.row))
+          flag(r.row, `Not imported: row ${firstBad} of the same set needs fixing`);
+      continue;
+    }
+    setRowsReady += groupRows.length;
+    sets.push({
+      row: setRow.row,
+      name,
+      categoryId: category.id,
+      categoryName: category.name,
+      description: setRow.get('description').trim() || null,
+      attributes,
+      setDiscount,
+      allowPieceRemoval,
+      items,
+      versions: [...versions.values()].map(({ name: n, codes }) => ({ name: n, codes })),
+    });
+  }
+
+  for (const [row, messages] of [...rowProblems.entries()].sort((a, b) => a[0] - b[0]))
+    for (const message of messages) setProblems.push({ sheet: SET_SHEET, row, message });
+  return { sets, setProblems, setRowCount: rows.length, setRowsReady, setDuplicates };
 }

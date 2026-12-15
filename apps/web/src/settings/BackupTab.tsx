@@ -1,9 +1,9 @@
+import { shopDateTime } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../api/client';
 import { usePublicSettings } from '../api/session';
-import { formatLogTime } from '../time';
 import { LoadState } from './common';
 
 interface Job {
@@ -102,7 +102,7 @@ export function BackupTab() {
         <section className="card stat">
           <p className="muted stat__label">Last backup</p>
           <p className="stat__value" data-testid="backup-last">
-            {last ? formatLogTime(new Date(last.at), tz) : 'None yet'}
+            {last ? shopDateTime(new Date(last.at), tz) : 'None yet'}
           </p>
           <p className="muted small stat__note">
             {last
@@ -183,7 +183,7 @@ export function BackupTab() {
             )}
             {d.history.map((j) => (
               <tr key={j.id} data-testid={`backup-row-${j.fileName ?? j.id}`}>
-                <td className="nowrap">{formatLogTime(new Date(j.at), tz)}</td>
+                <td className="nowrap">{shopDateTime(new Date(j.at), tz)}</td>
                 <td>{j.kind}</td>
                 <td className="num">{formatBytes(j.sizeBytes)}</td>
                 <td>
@@ -265,7 +265,7 @@ function PasswordCard({
         {settings.passwordNeedsRetyping
           ? 'This PC cannot read the backup password (the data was restored on another PC). Type it again.'
           : settings.passwordSet
-            ? `Set ${settings.passwordSetAt ? formatLogTime(new Date(settings.passwordSetAt), tz) : ''}. Backups are locked with it before they leave the main PC.`
+            ? `Set ${settings.passwordSetAt ? shopDateTime(new Date(settings.passwordSetAt), tz) : ''}. Backups are locked with it before they leave the main PC.`
             : 'Not set yet. Until it is set, backups stay on the main PC and are not copied to Google Drive.'}
       </p>
       <p className="alert alert--warn" style={{ margin: 0 }}>

@@ -10,7 +10,7 @@ Explain anything he must do himself in short, numbered, plain-English steps.
 | File | What it is |
 |---|---|
 | `docs/srs.md` | Requirements & system design, Draft 1.4. **The spec wins** over anything else. |
-| `docs/schema.prisma` | Approved database design (74 tables; `Session` added in Phase 03, `DamagedItem` in Phase 04, `ReturnRecord` + `ReturnRecordLine` in Phase 07, `SupplierCreditAllocation` in Phase 08, `BackupSettings` + `DriveConnection` + `DriveFile` in Phase 10). Copy into `apps/api/prisma/schema.prisma`. Change it only when a phase needs it, and say why in the commit message. |
+| `docs/schema.prisma` | Approved database design (77 tables; `Session` added in Phase 03, `DamagedItem` in Phase 04, `ReturnRecord` + `ReturnRecordLine` in Phase 07, `SupplierCreditAllocation` in Phase 08, `BackupSettings` + `DriveConnection` + `DriveFile` in Phase 10; `SetItem` + `SetItemSku` replaced `SetSize` + `SetSizeComponent` on 2026-12-07; `SupplierFile` added for a client request on 2026-12-08; `FinanceCompany` added on 2026-12-11; `Service` added on 2026-12-13). Copy into `apps/api/prisma/schema.prisma`. Change it only when a phase needs it, and say why in the commit message. |
 | `docs/calculations.md` | Every money / stock formula with test vectors. Implement exactly; all vectors must be unit tests. |
 | `docs/database-rules.md` | Constraints and triggers that Prisma cannot express — must exist as raw SQL migrations. |
 | `docs/design.md` | Black & gold design tokens and UI rules. |
@@ -40,7 +40,7 @@ English, give a recommended answer, and wait. Never guess on money, tax, stock o
 1. **Money**: `Decimal(12,2)` in the DB, `decimal.js` in code, rounding **half-up** to cents. Average cost uses 4 decimals.
 2. **GST**: 5% of the taxable subtotal *after discounts, including delivery*, calculated **once per invoice**, rounded to the cent, shown at the end (Subtotal → GST → Total). Rate is effective-dated and snapshotted on every document.
 3. **Cash rounding** to the nearest $0.05 only for cash, only when cash settles the remaining balance; record the rounding amount separately. Card / e-Transfer / store credit are never rounded.
-4. **Payment methods**: CARD, ETRANSFER, CASH, STORE_CREDIT. No bank transfer. No cash-drawer sessions.
+4. **Payment methods**: CARD, ETRANSFER, CASH, STORE_CREDIT, FINANCE. No bank transfer. No cash-drawer sessions. FINANCE (a finance company pays for the customer) is never cash-rounded, counts the invoice as paid and opens a "to collect from finance" record; a sale with any Finance payment cannot be returned or refunded — only the Owner (PIN) may allow store credit. A cancelled order (not delivered) gives each method back what it paid; on a Finance sale everything becomes store credit, Owner PIN only (calculations §21). Several methods may pay at once (split payment, calculations §19).
 5. **Invoice numbers** are one plain sequence (…184, 185, 186) from the `DocumentCounter` row, taken with a row lock **inside the same transaction** that creates the invoice. Never reuse, never skip.
 6. **Issued invoices are immutable.** Corrections, returns and cancellations are credit notes.
 7. **Never delete financial or stock records.** Reverse, void or credit instead. Master data is deactivated, not deleted.

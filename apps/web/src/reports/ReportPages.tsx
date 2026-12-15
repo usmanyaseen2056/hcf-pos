@@ -1,10 +1,9 @@
-import { formatMoney } from '@hcf/core';
+import { formatMoney, addDays, monthOf, dayColumn } from '@hcf/core';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { api } from '../api/client';
 import { LoadState } from '../settings/common';
 import {
-  addDays,
   BackLink,
   Bars,
   Change,
@@ -12,11 +11,12 @@ import {
   Kpi,
   METHOD_LABEL,
   minus,
-  monthOf,
   PeriodPicker,
   usePeriod,
   useToday,
 } from './common';
+import { SalesChart } from './SalesChart';
+import { groupingOf } from './chartRules';
 
 type Methods = Record<'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT', string>;
 const METHODS = ['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT'] as const;
@@ -112,7 +112,7 @@ export function SalesReportPage() {
   });
   const r = q.data;
   return (
-    <div className="stack-lg">
+    <div className="stack-lg" data-testid="report" aria-busy={q.isPlaceholderData}>
       <BackLink />
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <PeriodPicker period={period} />
@@ -133,7 +133,14 @@ export function SalesReportPage() {
               label="Sales (before GST)"
               value={formatMoney(r.totals.sales)}
               testId="sales-total"
-              note={<Change pct={r.previous.changePct} than="the period before" />}
+              note={
+                <Change
+                  pct={r.previous.changePct}
+                  current={r.totals.sales}
+                  previous={r.previous.sales}
+                  than="the period before"
+                />
+              }
             />
             <Kpi label="GST (after returns)" value={formatMoney(r.totals.gst)} testId="sales-gst" />
             <Kpi
@@ -152,11 +159,8 @@ export function SalesReportPage() {
           </div>
           <div className="two-col">
             <section className="card">
-              <h2 className="card__title">Sales by day</h2>
-              <Bars
-                label="Sales by day"
-                items={r.days.map((d) => ({ key: d.day, label: d.label, value: d.sales }))}
-              />
+              <h2 className="card__title">Sales by {groupingOf(r.days.length)}</h2>
+              <SalesChart days={r.days} />
             </section>
             <section className="card stack">
               <h2 className="card__title">Sales by employee</h2>
@@ -280,7 +284,7 @@ export function MonthlyReportPage() {
     m = monthOf(addDays(m.from, -1));
   }
   const name = (v: string) =>
-    new Date(`${v}-15T12:00:00Z`).toLocaleString('en-US', {
+    dayColumn(`${v}-15`).toLocaleString('en-US', {
       month: 'long',
       year: 'numeric',
       timeZone: 'UTC',
@@ -321,7 +325,14 @@ export function MonthlyReportPage() {
               label="Sales (before GST)"
               value={formatMoney(r.totals.sales)}
               testId="month-sales"
-              note={<Change pct={r.previous.changePct} than={r.previous.label} />}
+              note={
+                <Change
+                  pct={r.previous.changePct}
+                  current={r.totals.sales}
+                  previous={r.previous.sales}
+                  than={r.previous.label}
+                />
+              }
             />
             {r.profit && (
               <Kpi
@@ -454,7 +465,7 @@ export function ProfitReportPage() {
   });
   const r = q.data;
   return (
-    <div className="stack-lg">
+    <div className="stack-lg" data-testid="report" aria-busy={q.isPlaceholderData}>
       <BackLink />
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <PeriodPicker period={period} options={['today', 'week', 'month', 'lastMonth', 'custom']} />
@@ -569,7 +580,7 @@ export function GstReportPage() {
   });
   const r = q.data;
   return (
-    <div className="stack-lg">
+    <div className="stack-lg" data-testid="report" aria-busy={q.isPlaceholderData}>
       <BackLink />
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <PeriodPicker period={period} options={['month', 'lastMonth', 'custom']} />

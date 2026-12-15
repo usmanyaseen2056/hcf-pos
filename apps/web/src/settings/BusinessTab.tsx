@@ -1,5 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { DEFAULT_TERMS_TEXT } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { DUE_DAYS, dueLabel } from '../sales/PaymentDueField';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -21,7 +23,7 @@ const schema = z.object({
   postalCode: z.string().trim().min(1, 'Required'),
   phone: optional,
   email: optional,
-  gstNumber: optional,
+  gstNumber: z.string().trim().min(1, 'Required: it is printed on every invoice'),
   returnPolicyText: z.string().trim().min(1, 'Required'),
   returnWindowDays: z
     .string()
@@ -31,6 +33,14 @@ const schema = z.object({
     .transform(Number),
   thankYouText: optional,
   timeZone: z.string().trim().min(1, 'Required'),
+  website: optional,
+  paymentDueDays: z
+    .string()
+    .trim()
+    .regex(/^\d{1,3}$/, 'Whole days, 0 to 365')
+    .refine((v) => Number(v) <= 365, 'Whole days, 0 to 365')
+    .transform(Number),
+  thermalReceiptEnabled: z.boolean(),
 });
 type Input = z.input<typeof schema>;
 type Output = z.output<typeof schema>;
@@ -62,7 +72,10 @@ export function BusinessTab() {
       const d = business.data;
       form.reset(
         Object.fromEntries(
-          Object.entries(d).map(([k, v]) => [k, typeof v === 'number' ? String(v) : (v ?? '')]),
+          Object.entries(d).map(([k, v]) => [
+            k,
+            typeof v === 'number' ? String(v) : typeof v === 'boolean' ? v : (v ?? ''),
+          ]),
         ),
       );
     } else if (business.isSuccess) {
@@ -70,7 +83,10 @@ export function BusinessTab() {
         province: 'AB',
         timeZone: 'America/Edmonton',
         city: 'Calgary',
+        returnPolicyText: DEFAULT_TERMS_TEXT,
         returnWindowDays: '14',
+        paymentDueDays: '0',
+        thermalReceiptEnabled: false,
       });
     }
   }, [business.data, business.isSuccess, form]);
@@ -122,6 +138,14 @@ export function BusinessTab() {
           <FormField label="Email" htmlFor="b-email" error={e.email}>
             <input id="b-email" className="input" type="email" {...reg('email')} />
           </FormField>
+          <FormField label="Website" htmlFor="b-website" error={e.website}>
+            <input
+              id="b-website"
+              className="input"
+              placeholder="www.homecomfortfurniture.ca"
+              {...reg('website')}
+            />
+          </FormField>
           <FormField
             label="Time zone (all times are shown in it)"
             htmlFor="b-tz"
@@ -135,11 +159,15 @@ export function BusinessTab() {
               ))}
             </select>
           </FormField>
-          <FormField label="Return & exchange policy" htmlFor="b-policy" error={e.returnPolicyText}>
+          <FormField
+            label="Terms & conditions (printed as Notes / Terms on invoices and estimates)"
+            htmlFor="b-policy"
+            error={e.returnPolicyText}
+          >
             <textarea
               id="b-policy"
               className="input textarea"
-              rows={3}
+              rows={12}
               {...reg('returnPolicyText')}
             />
           </FormField>
@@ -155,9 +183,28 @@ export function BusinessTab() {
               {...reg('returnWindowDays')}
             />
           </FormField>
+          <FormField
+            label="Payment due on new invoices"
+            htmlFor="b-due-days"
+            error={e.paymentDueDays}
+          >
+            <select id="b-due-days" className="input" {...reg('paymentDueDays')}>
+              {[...new Set([...DUE_DAYS, Number(business.data?.paymentDueDays ?? 0)])]
+                .sort((a, b) => a - b)
+                .map((n) => (
+                  <option key={n} value={n}>
+                    {dueLabel(n)}
+                  </option>
+                ))}
+            </select>
+          </FormField>
           <FormField label="Thank-you message" htmlFor="b-thanks" error={e.thankYouText}>
             <input id="b-thanks" className="input" {...reg('thankYouText')} />
           </FormField>
+          <label className="form-grid__full checkbox">
+            <input type="checkbox" {...reg('thermalReceiptEnabled')} /> Show the 80 mm receipt
+            printer option (only if the shop has a receipt printer)
+          </label>
           <div className="form-grid__full stack">
             <Status mutation={save} />
             <button type="submit" className="btn btn--primary" disabled={save.isPending}>
@@ -189,8 +236,8 @@ export function BusinessTab() {
       <section className="card">
         <h2 className="card__title">Printing</h2>
         <p className="muted" style={{ margin: 0 }}>
-          Invoices and receipts print on US Letter. Printer options (receipt printer, copies) arrive
-          with the POS in Phase 05.
+          Invoices and receipts print on US Letter. The printer is chosen in the browser’s print
+          window.
         </p>
       </section>
     </div>
