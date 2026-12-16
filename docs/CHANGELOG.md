@@ -1,5 +1,10 @@
 # Changelog
 
+## Terms & Conditions: full stop at the end (2026-12-16)
+
+- The client's terms now end "…statutory consumer rights remain protected." An Owner's own wording
+  in Settings is not changed.
+
 ## Address suggestions: more accurate postal codes (2026-12-16)
 
 - When the map knows only the street, not the house, its postal code was a guess from another part

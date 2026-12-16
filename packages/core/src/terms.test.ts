@@ -7,7 +7,7 @@ describe('the client’s Terms & Conditions (2026-12-12)', () => {
     expect(heading).toBe('TERMS & CONDITIONS – HOME COMFORT FURNITURE INC.');
     expect([empty, more]).toEqual(['', []]);
     expect(body).toMatch(/^All sales are final\. No refunds, exchanges or cancellations for /);
-    expect(body).toMatch(/All applicable statutory consumer rights remain protected$/);
+    expect(body).toMatch(/All applicable statutory consumer rights remain protected\.$/);
   });
 
   it('fits the Settings field (2,000 characters)', () => {
