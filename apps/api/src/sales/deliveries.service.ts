@@ -5,7 +5,7 @@
  * collected (a payment), and a "Delivery payment" expense for the driver pay, linked to the invoice.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { money, round2, columnDay, dayColumn, shopDate } from '@hcf/core';
+import { addDays, money, round2, columnDay, dayColumn, shopDate } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
@@ -243,6 +243,60 @@ export class DeliveriesService {
       orderBy: [{ scheduledDate: 'asc' }, { windowStart: 'asc' }, { number: 'asc' }],
     });
     return rows.map((d) => this.row(d));
+  }
+
+  /**
+   * The Deliveries box on the Dashboard (owner 2026-12-16): today's deliveries and pickups, late ones
+   * (date passed, not delivered), how many are booked tomorrow and how many sales have no date yet.
+   */
+  async board(today: string) {
+    const include = {
+      invoice: { include: { customer: true } },
+      deliveryPerson: true,
+      items: { include: { component: { include: { sku: { include: { variant: true } } } } } },
+    } as const;
+    const [todays, late, tomorrow, waiting] = await Promise.all([
+      this.prisma.delivery.findMany({
+        where: { scheduledDate: dayColumn(today), status: { not: 'CANCELLED' } },
+        include,
+        orderBy: [{ windowStart: 'asc' }, { number: 'asc' }],
+      }),
+      this.prisma.delivery.findMany({
+        where: {
+          scheduledDate: { lt: dayColumn(today) },
+          status: { in: ['SCHEDULED', 'OUT_FOR_DELIVERY', 'FAILED'] },
+        },
+        include,
+        orderBy: [{ scheduledDate: 'asc' }, { windowStart: 'asc' }, { number: 'asc' }],
+        take: 20,
+      }),
+      this.prisma.delivery.count({
+        where: {
+          scheduledDate: dayColumn(addDays(today, 1)),
+          status: { in: ['SCHEDULED', 'OUT_FOR_DELIVERY'] },
+        },
+      }),
+      // Sales still to hand over with no delivery or pickup booked for a date.
+      this.prisma.invoice.count({
+        where: {
+          status: { in: ['ISSUED', 'PARTIALLY_FULFILLED'] },
+          deliveries: {
+            none: {
+              status: { in: ['SCHEDULED', 'OUT_FOR_DELIVERY'] },
+              scheduledDate: { not: null },
+            },
+          },
+        },
+      }),
+    ]);
+    return {
+      today,
+      toGo: todays.filter((d) => d.status !== 'DONE').length,
+      tomorrow,
+      notScheduled: waiting,
+      late: late.map((d) => this.row(d)),
+      todays: todays.map((d) => this.row(d)),
+    };
   }
 
   private row(

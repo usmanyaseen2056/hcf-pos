@@ -143,8 +143,8 @@ export class SalesController {
   // ── Customers ──────────────────────────────────────────────────────────────
   @RequirePermission('CUSTOMER_MANAGE', 'SALE_CREATE')
   @Get('customers')
-  searchCustomers(@Query('search') search?: string) {
-    return this.customers.search((search ?? '').slice(0, 80));
+  searchCustomers(@Query('search') search?: string, @Query('address') address?: string) {
+    return this.customers.search((search ?? '').slice(0, 80), { addresses: address === '1' });
   }
 
   @RequirePermission('CUSTOMER_MANAGE', 'SALE_CREATE')

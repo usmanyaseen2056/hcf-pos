@@ -6,17 +6,21 @@ import { api, errorMessage } from '../api/client';
 import { usePublicSettings, type Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
-import {
-  SALE_LISTS,
-  customerTypeLabel,
-  useCustomer,
-  useCustomers,
-  type Address,
-  type CustomerProfile,
-} from './api';
+import { SALE_LISTS, useCustomer, useCustomers, type Address, type CustomerProfile } from './api';
 import { AddressField } from './AddressField';
 import { NewCustomerForm } from './CustomerDialog';
 import { amountText } from '../numbers';
+
+/**
+ * The Address column (owner 2026-12-16): the main address on one line, "+1" when there are more.
+ */
+export function addressCell(addresses: Address[]): string {
+  const main = addresses.find((a) => a.isDefault) ?? addresses[0];
+  if (!main) return '—';
+  const line =
+    main.text ?? [main.line1, main.line2, main.city, main.postalCode].filter(Boolean).join(', ');
+  return addresses.length > 1 ? `${line} +${addresses.length - 1}` : line;
+}
 
 /** Customers (docs/screens/Customers.dc.html): search, add and view customer accounts. */
 export function CustomersPage({ me }: { me: Me }) {
@@ -24,7 +28,7 @@ export function CustomersPage({ me }: { me: Me }) {
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(false);
   const selected = params.get('id');
-  const list = useCustomers(search.trim());
+  const list = useCustomers(search.trim(), true);
   const canEdit = me.permissions.includes('CUSTOMER_MANAGE');
   return (
     <div className="stack-lg">
@@ -32,8 +36,8 @@ export function CustomersPage({ me }: { me: Me }) {
         <input
           className="input"
           type="search"
-          aria-label="Search by name, phone or email"
-          placeholder="Search by name, phone or email"
+          aria-label="Search by name, phone, email or address"
+          placeholder="Search by name, phone, email or address"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -56,7 +60,7 @@ export function CustomersPage({ me }: { me: Me }) {
                 <tr>
                   <th>Name</th>
                   <th>Phone</th>
-                  <th>Type</th>
+                  <th>Address</th>
                 </tr>
               }
             >
@@ -73,7 +77,7 @@ export function CustomersPage({ me }: { me: Me }) {
                     {c.email && <span className="muted small block">{c.email}</span>}
                   </td>
                   <td className="nowrap">{c.phone ?? '—'}</td>
-                  <td>{customerTypeLabel(c.type)}</td>
+                  <td data-testid="customer-address">{addressCell(c.addresses)}</td>
                 </tr>
               ))}
             </ListTable>

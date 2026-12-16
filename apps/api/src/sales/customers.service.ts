@@ -99,7 +99,7 @@ export class CustomersService {
    * earlier step always come first, so the answer is the same as asking everything at once. Each
    * step uses an index (migration customer_search_indexes), so keep the expressions as they are.
    */
-  async search(q: string) {
+  async search(q: string, options: { addresses?: boolean } = {}) {
     const term = q.trim().toLowerCase();
     const digits = phoneDigits(term);
     const like = term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
@@ -144,6 +144,19 @@ export class CustomersService {
     const steps: (() => Promise<{ id: string }[]>)[] = [() => ask(startsWith)];
     if (phoneOrEmail.length) steps.push(() => ask(Prisma.join(phoneOrEmail, ' OR ')));
     if (term.length >= 3) steps.push(() => askLoosely(similar));
+    // The Customers page also finds a street, city or postal code (owner 2026-12-16), after the
+    // matches above, so the sale screen's search is unchanged.
+    if (options.addresses && term.length >= 3) {
+      const compact = like.replace(/\s+/g, '');
+      steps.push(
+        () => this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Customer" c WHERE ${shown} AND EXISTS (
+          SELECT 1 FROM "CustomerAddress" a WHERE a."customerId" = c.id AND (
+            lower(a.line1 || ' ' || coalesce(a.line2, '') || ' ' || a.city || ' ' || a."postalCode") LIKE ${`%${like}%`}
+            OR replace(lower(a."postalCode"), ' ', '') LIKE ${`%${compact}%`}))
+        ORDER BY ${byName} LIMIT ${SEARCH_LIMIT}`,
+      );
+    }
     // Each step gives a full list: at most `found.size` of them are repeats of earlier steps.
     const found = new Set<string>();
     for (const step of steps) {

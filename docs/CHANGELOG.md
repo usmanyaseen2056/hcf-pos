@@ -1,5 +1,16 @@
 # Changelog
 
+## Dashboard deliveries box; Address on the Customers list (2026-12-16)
+
+- **Dashboard → Deliveries** (only for people who may manage deliveries): today's deliveries and
+  pickups with time, driver, address, status and the balance to collect; late ones (date passed, not
+  delivered) first in red; counts for "Today, still to go", "Tomorrow" and "Not scheduled yet".
+  A customer's name opens Deliveries on that day; "Open Deliveries →" opens the Deliveries section.
+  Nothing about deliveries, money or stock changed.
+- **Customers list**: the Type column is replaced by Address (main address, "+1" when there are more,
+  "—" when none). The search also finds street, city and postal code (with or without the space).
+  The type (Regular / Credit) and the credit limit stay in the customer form, unchanged.
+
 ## Print fixes from the reviewer's browser test (2026-12-14)
 
 - A service's note ("Sofa price difference") prints under its line on the estimate, the invoice, the
