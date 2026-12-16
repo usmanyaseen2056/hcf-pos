@@ -9,7 +9,7 @@ import {
 } from '@hcf/core';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
 import { usePublicSettings, type Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
@@ -35,7 +35,10 @@ const timeWindow = (d: DeliveryRow) =>
 export function DeliveriesPage() {
   const timeZone = usePublicSettings().data?.timeZone;
   const today = shopDate(new Date(), timeZone);
-  const [day, setDay] = useState(today);
+  // ?day=2026-12-16 opens that day (the Dashboard's Deliveries box links here).
+  const [params] = useSearchParams();
+  const asked = params.get('day');
+  const [day, setDay] = useState(asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : today);
   const start = addDays(day, -((weekdayIndex(day) + 1) % 7)); // Sunday
   const days = Array.from({ length: 7 }, (_, k) => addDays(start, k));
   const week = useQuery({

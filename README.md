@@ -287,7 +287,9 @@ stopped database does.
   delivery, balance due …) and the invoice page with items, payments, deliveries and history.
 - **Customers**: search (name, phone, email, close spellings), add from the sale screen, "already
   exists" warning on the same phone or email, Canadian postal codes (A1A 1A1), balance, store credit
-  and history.
+  and history. The Customers list shows each customer's main address ("+1" when there are more) and
+  can be searched by street, city or postal code. There is no customer type or credit limit on
+  screen (they changed nothing; saved values are kept in the database).
 
 ## Client changes (2026-12-11)
 
@@ -318,7 +320,9 @@ stopped database does.
   the day view with drivers, delivery notes (no prices). **Mark delivered** does everything at once:
   stock leaves the chosen location, the reservation ends, the balance collected becomes a payment, and
   the driver pay becomes a "Delivery payment" expense linked to the invoice (Expenses page).
-  Customer pickups use the same steps.
+  Customer pickups use the same steps. The **Dashboard** has a Deliveries box (for those who may
+  manage deliveries): today's deliveries and pickups, late ones first in red, the counts for today,
+  tomorrow and "not scheduled yet", and an "Open Deliveries →" button.
 - **Cancel order** (permission "Returns…", Manager/Owner PIN, reason): before anything is delivered;
   a credit note cancels the invoice, the reserved stock goes back to Available, and the advance
   goes back the way it was paid (card to card, cash to cash …; a Finance sale all to store credit). The split is

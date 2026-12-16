@@ -293,6 +293,18 @@ export interface CancelSplit {
   storeCredit: string;
 }
 
+/** The Deliveries box on the Dashboard. */
+export interface DeliveryBoard {
+  today: string;
+  /** Today's deliveries and pickups not delivered yet. */
+  toGo: number;
+  tomorrow: number;
+  /** Sales still to hand over with no date booked. */
+  notScheduled: number;
+  late: DeliveryRow[];
+  todays: DeliveryRow[];
+}
+
 export interface DeliveryRow {
   id: string;
   number: number;
@@ -347,10 +359,14 @@ export const usePrice = (cart: Cart) =>
     retry: false,
   });
 
-export const useCustomers = (search: string) =>
+/** `withAddresses`: the Customers page also finds a street, city or postal code. */
+export const useCustomers = (search: string, withAddresses = false) =>
   useQuery({
-    queryKey: ['customers', search],
-    queryFn: () => api<CustomerSummary[]>(`/customers?search=${encodeURIComponent(search)}`),
+    queryKey: ['customers', search, withAddresses],
+    queryFn: () =>
+      api<CustomerSummary[]>(
+        `/customers?search=${encodeURIComponent(search)}${withAddresses ? '&address=1' : ''}`,
+      ),
     placeholderData: keepPreviousData,
   });
 
@@ -457,6 +473,3 @@ export function openPdf(
 ) {
   window.open(`/api/documents/${kind}/${id}.pdf`, '_blank', 'noopener');
 }
-
-export const customerTypeLabel = (t: CustomerSummary['type']) =>
-  ({ WALK_IN: 'Walk-in', REGULAR: 'Regular', CREDIT: 'Credit' })[t];

@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { periodLabel, utcRange } from '../reports/period.js';
 import { ReportsService } from '../reports/reports.service.js';
 import { invoiceOwing } from '../sales/customers.service.js';
+import { DeliveriesService } from '../sales/deliveries.service.js';
 import { FinanceService } from '../sales/finance.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { BackupStatusService } from '../backup/backup-status.service.js';
@@ -31,6 +32,7 @@ export class DashboardController {
     private readonly tasks: TasksService,
     private readonly backup: BackupStatusService,
     private readonly finance: FinanceService,
+    private readonly deliveries: DeliveriesService,
   ) {}
 
   private async owed() {
@@ -98,6 +100,13 @@ export class DashboardController {
       myTasks: mine.rows.slice(0, 5),
       openTasks: mine.rows.length,
     };
+  }
+
+  /** The Deliveries box (owner 2026-12-16): only for those who manage deliveries. */
+  @RequirePermission('DELIVERY_MANAGE')
+  @Get('deliveries')
+  async deliveriesBoard() {
+    return this.deliveries.board(await this.reports.today());
   }
 
   private lowStock() {

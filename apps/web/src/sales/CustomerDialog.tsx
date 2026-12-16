@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../api/client';
 import { Dialog } from '../components/Dialog';
 import { AddressField } from './AddressField';
-import { customerTypeLabel, useCustomers, type CustomerSummary } from './api';
+import { useCustomers, type CustomerSummary } from './api';
 
 export interface NewCustomerFields {
   firstName: string;
@@ -69,7 +69,7 @@ export function CustomerDialog({
               <button key={c.id} type="button" className="choice" onClick={() => onChosen(c)}>
                 <span className="strong">{c.name}</span>{' '}
                 <span className="muted small">
-                  {[c.phone, c.email, customerTypeLabel(c.type)].filter(Boolean).join(' · ')}
+                  {[c.phone, c.email].filter(Boolean).join(' · ')}
                 </span>
               </button>
             ))}
@@ -245,22 +245,6 @@ export function NewCustomerForm({
             value={f.postalCode}
             onChange={(e) => set({ postalCode: e.target.value.toUpperCase() })}
           />
-        </div>
-        <div className="field">
-          <span className="label">Customer type</span>
-          <div className="choice-group" role="group" aria-label="Customer type">
-            {(['REGULAR', 'CREDIT'] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                className="choice"
-                aria-pressed={f.type === t}
-                onClick={() => set({ type: t })}
-              >
-                {customerTypeLabel(t)}
-              </button>
-            ))}
-          </div>
         </div>
       </div>
       {shownDupes.length > 0 && (

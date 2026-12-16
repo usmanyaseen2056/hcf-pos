@@ -376,7 +376,8 @@ service and no live remote dashboard.
 - Address suggestions when internet is available (Section 21); typing by
   hand always works.
 
-- Types: Walk-in, Regular, Credit (optional credit limit). Orders with
+- Types: Walk-in, Regular, Credit (optional credit limit); since 2026-12-16 (owner) the type and
+  credit limit are not shown or chosen on screen (new customers are Regular). Orders with
   delivery, a balance or store credit need a named customer.
 
 - Duplicate warning on same phone/email; Owner/Manager can merge.

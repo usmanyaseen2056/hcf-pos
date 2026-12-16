@@ -7,7 +7,9 @@ import { can, usePublicSettings, type Me } from '../api/session';
 import { formatDateTime } from '../time';
 import type { ReactNode } from 'react';
 import { Change, useToday } from '../reports/common';
+import { LoadState } from '../settings/common';
 import { dueText, type TaskRow } from '../tasks/TasksPage';
+import type { DeliveryBoard, DeliveryRow } from '../sales/api';
 
 interface Summary {
   today: string;
@@ -124,6 +126,7 @@ export function DashboardPage({ me }: { me: Me }) {
           note={s ? `${s.openBalances} open balances` : ''}
         />
       </div>
+      {can(me, 'DELIVERY_MANAGE') && <DeliveriesCard />}
       <div className="two-col">
         <section className="card">
           <h2 className="card__title">Recent invoices</h2>
@@ -219,6 +222,96 @@ export function DashboardPage({ me }: { me: Me }) {
         <HealthCard />
       </div>
     </>
+  );
+}
+
+const deliveryPill: Record<DeliveryRow['status'], string> = {
+  SCHEDULED: 'pill--warn',
+  OUT_FOR_DELIVERY: 'pill--warn',
+  DONE: 'pill--ok',
+  FAILED: 'pill--danger',
+  CANCELLED: '',
+};
+
+/** "Delivery" or "Pickup", the time window and the driver, for one line of the box. */
+export function deliveryWhen(d: DeliveryRow, withDate = false): string {
+  return [
+    withDate && d.date ? d.date : null,
+    d.type === 'PICKUP' ? 'Pickup' : 'Delivery',
+    d.windowStart ? `${d.windowStart}–${d.windowEnd ?? ''}` : 'no time set',
+    d.type === 'PICKUP' ? null : (d.deliveryPerson?.name ?? 'no driver yet'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/**
+ * Deliveries box (owner 2026-12-16): today's deliveries and pickups, late ones first in red, and the
+ * counts for today, tomorrow and sales without a date. Only for those who manage deliveries.
+ */
+export function DeliveriesCard() {
+  const board = useQuery({
+    queryKey: ['deliveries', 'dashboard'],
+    queryFn: () => api<DeliveryBoard>('/dashboard/deliveries'),
+  });
+  const b = board.data;
+  const line = (d: DeliveryRow, late: boolean) => (
+    <li key={d.id} className="list__row">
+      <span>
+        <Link
+          to={`/deliveries?day=${d.date ?? b?.today ?? ''}`}
+          className="strong"
+          aria-label={`${d.label} ${d.customer}`}
+        >
+          {d.customer}
+        </Link>
+        <span className="muted small block">
+          {d.label} · {deliveryWhen(d, late)}
+          {d.address && d.type !== 'PICKUP' ? ` · ${d.address}` : ''}
+        </span>
+      </span>
+      <span className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+        {money(d.balanceDue).greaterThan(0) && d.status !== 'DONE' && (
+          <span className="small nowrap">Collect {formatMoney(d.balanceDue)}</span>
+        )}
+        <span className={`pill ${late ? 'pill--danger' : deliveryPill[d.status]}`}>
+          {late ? `Late · ${d.statusLabel}` : d.statusLabel}
+        </span>
+      </span>
+    </li>
+  );
+  return (
+    <section className="card" aria-labelledby="dash-deliveries-title" data-testid="dash-deliveries">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2 id="dash-deliveries-title" className="card__title" style={{ margin: 0 }}>
+          Deliveries
+        </h2>
+        <Link to="/deliveries" className="btn" data-testid="dash-open-deliveries">
+          Open Deliveries →
+        </Link>
+      </div>
+      {!b ? (
+        <LoadState query={board} />
+      ) : (
+        <>
+          <dl className="facts" data-testid="dash-delivery-counts" style={{ marginTop: 12 }}>
+            <dt>Today, still to go:</dt>
+            <dd>{b.toGo}</dd>
+            <dt>Tomorrow:</dt>
+            <dd>{b.tomorrow}</dd>
+            <dt>Not scheduled yet:</dt>
+            <dd>{b.notScheduled}</dd>
+          </dl>
+          {b.late.length === 0 && b.todays.length === 0 && (
+            <p className="muted">Nothing scheduled for today.</p>
+          )}
+          <ul className="list" data-testid="dash-delivery-list">
+            {b.late.map((d) => line(d, true))}
+            {b.todays.map((d) => line(d, false))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 

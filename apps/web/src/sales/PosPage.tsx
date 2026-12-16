@@ -10,7 +10,6 @@ import { LoadState } from '../settings/common';
 import {
   SALE_LISTS,
   cartFromEstimate,
-  customerTypeLabel,
   useApprovers,
   useCatalog,
   useCustomer,
@@ -498,9 +497,7 @@ export function PosPage({ me }: { me: Me }) {
                   <span className="strong" data-testid="sale-customer">
                     {customer.name}
                   </span>
-                  <span className="muted small block">
-                    {[customer.phone, customerTypeLabel(customer.type)].filter(Boolean).join(' · ')}
-                  </span>
+                  <span className="muted small block">{customer.phone}</span>
                 </>
               ) : (
                 <span className="muted">No customer chosen</span>

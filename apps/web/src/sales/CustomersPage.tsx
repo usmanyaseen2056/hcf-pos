@@ -6,17 +6,20 @@ import { api, errorMessage } from '../api/client';
 import { usePublicSettings, type Me } from '../api/session';
 import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
-import {
-  SALE_LISTS,
-  customerTypeLabel,
-  useCustomer,
-  useCustomers,
-  type Address,
-  type CustomerProfile,
-} from './api';
+import { SALE_LISTS, useCustomer, useCustomers, type Address, type CustomerProfile } from './api';
 import { AddressField } from './AddressField';
 import { NewCustomerForm } from './CustomerDialog';
-import { amountText } from '../numbers';
+
+/**
+ * The Address column (owner 2026-12-16): the main address on one line, "+1" when there are more.
+ */
+export function addressCell(addresses: Address[]): string {
+  const main = addresses.find((a) => a.isDefault) ?? addresses[0];
+  if (!main) return '—';
+  const line =
+    main.text ?? [main.line1, main.line2, main.city, main.postalCode].filter(Boolean).join(', ');
+  return addresses.length > 1 ? `${line} +${addresses.length - 1}` : line;
+}
 
 /** Customers (docs/screens/Customers.dc.html): search, add and view customer accounts. */
 export function CustomersPage({ me }: { me: Me }) {
@@ -24,7 +27,7 @@ export function CustomersPage({ me }: { me: Me }) {
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(false);
   const selected = params.get('id');
-  const list = useCustomers(search.trim());
+  const list = useCustomers(search.trim(), true);
   const canEdit = me.permissions.includes('CUSTOMER_MANAGE');
   return (
     <div className="stack-lg">
@@ -32,8 +35,8 @@ export function CustomersPage({ me }: { me: Me }) {
         <input
           className="input"
           type="search"
-          aria-label="Search by name, phone or email"
-          placeholder="Search by name, phone or email"
+          aria-label="Search by name, phone, email or address"
+          placeholder="Search by name, phone, email or address"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -56,7 +59,7 @@ export function CustomersPage({ me }: { me: Me }) {
                 <tr>
                   <th>Name</th>
                   <th>Phone</th>
-                  <th>Type</th>
+                  <th>Address</th>
                 </tr>
               }
             >
@@ -73,7 +76,7 @@ export function CustomersPage({ me }: { me: Me }) {
                     {c.email && <span className="muted small block">{c.email}</span>}
                   </td>
                   <td className="nowrap">{c.phone ?? '—'}</td>
-                  <td>{customerTypeLabel(c.type)}</td>
+                  <td data-testid="customer-address">{addressCell(c.addresses)}</td>
                 </tr>
               ))}
             </ListTable>
@@ -145,6 +148,8 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
           lastName: f.lastName || null,
           phone: f.phone || null,
           email: f.email || null,
+          // Type and credit limit are no longer on screen (owner 2026-12-16); a saved
+          // customer keeps what it has.
           creditLimit: f.type === 'CREDIT' && f.creditLimit ? f.creditLimit : null,
           notes: f.notes || null,
           isActive: true,
@@ -235,32 +240,6 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
               onChange={(e) => setF({ ...f, email: e.target.value })}
             />
           </div>
-          <div className="field">
-            <label htmlFor="cu-type">Customer type</label>
-            <select
-              id="cu-type"
-              className="input"
-              value={f.type}
-              onChange={(e) => setF({ ...f, type: e.target.value as typeof f.type })}
-            >
-              <option value="REGULAR">Regular</option>
-              {/* Walk-in is kept only on old records (client 2026-12-11). */}
-              {f.type === 'WALK_IN' && <option value="WALK_IN">Walk-in (old)</option>}
-              <option value="CREDIT">Credit</option>
-            </select>
-          </div>
-          {f.type === 'CREDIT' && (
-            <div className="field">
-              <label htmlFor="cu-limit">Credit limit</label>
-              <input
-                id="cu-limit"
-                className="input"
-                inputMode="decimal"
-                value={f.creditLimit}
-                onChange={(e) => setF({ ...f, creditLimit: amountText(e.target.value) })}
-              />
-            </div>
-          )}
         </div>
         {addresses.map((a, k) => (
           <div key={a.id ?? k} className="form-grid">
