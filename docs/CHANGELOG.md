@@ -1,5 +1,17 @@
 # Changelog
 
+## Address suggestions: more accurate postal codes (2026-12-16)
+
+- When the map knows only the street, not the house, its postal code was a guess from another part
+  of the street. Such a row now leaves the postal code empty and says "postal code not known, please
+  type it"; the house number you typed is kept ("1001 Macleod Trail SE", not "Macleod Trail SE").
+- The same address seen several times (a mall, a post office inside it) is shown once, with the
+  building's own postal code. "14 Ave NW" and "14 Avenue NW" are one row.
+- A postal code that is not a full Canadian code, or not of that province (Alberta codes start
+  with T), is never filled in.
+- The address with the house number and street you typed comes first ("4 Ave SW" no longer offers
+  "4 17 Avenue SW").
+
 ## Dashboard deliveries box; Address on the Customers list (2026-12-16)
 
 - **Dashboard → Deliveries** (only for people who may manage deliveries): today's deliveries and
