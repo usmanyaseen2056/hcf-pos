@@ -9,7 +9,9 @@
   Nothing about deliveries, money or stock changed.
 - **Customers list**: the Type column is replaced by Address (main address, "+1" when there are more,
   "—" when none). The search also finds street, city and postal code (with or without the space).
-  The type (Regular / Credit) and the credit limit stay in the customer form, unchanged.
+- **Customer type and credit limit are gone from the screens** (Add/Edit customer, the sale screen's
+  customer search): they changed nothing in the app. Nothing is deleted: a customer already saved as
+  Credit keeps its type and limit in the database; new customers are saved as Regular.
 
 ## Print fixes from the reviewer's browser test (2026-12-14)
 

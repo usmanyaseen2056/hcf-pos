@@ -288,7 +288,8 @@ stopped database does.
 - **Customers**: search (name, phone, email, close spellings), add from the sale screen, "already
   exists" warning on the same phone or email, Canadian postal codes (A1A 1A1), balance, store credit
   and history. The Customers list shows each customer's main address ("+1" when there are more) and
-  can be searched by street, city or postal code; the customer type stays in the customer form.
+  can be searched by street, city or postal code. There is no customer type or credit limit on
+  screen (they changed nothing; saved values are kept in the database).
 
 ## Client changes (2026-12-11)
 

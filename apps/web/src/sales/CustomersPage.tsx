@@ -9,7 +9,6 @@ import { LoadState } from '../settings/common';
 import { SALE_LISTS, useCustomer, useCustomers, type Address, type CustomerProfile } from './api';
 import { AddressField } from './AddressField';
 import { NewCustomerForm } from './CustomerDialog';
-import { amountText } from '../numbers';
 
 /**
  * The Address column (owner 2026-12-16): the main address on one line, "+1" when there are more.
@@ -149,6 +148,8 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
           lastName: f.lastName || null,
           phone: f.phone || null,
           email: f.email || null,
+          // Type and credit limit are no longer on screen (owner 2026-12-16); a saved
+          // customer keeps what it has.
           creditLimit: f.type === 'CREDIT' && f.creditLimit ? f.creditLimit : null,
           notes: f.notes || null,
           isActive: true,
@@ -239,32 +240,6 @@ function ProfileForm({ c, canEdit }: { c: CustomerProfile; canEdit: boolean }) {
               onChange={(e) => setF({ ...f, email: e.target.value })}
             />
           </div>
-          <div className="field">
-            <label htmlFor="cu-type">Customer type</label>
-            <select
-              id="cu-type"
-              className="input"
-              value={f.type}
-              onChange={(e) => setF({ ...f, type: e.target.value as typeof f.type })}
-            >
-              <option value="REGULAR">Regular</option>
-              {/* Walk-in is kept only on old records (client 2026-12-11). */}
-              {f.type === 'WALK_IN' && <option value="WALK_IN">Walk-in (old)</option>}
-              <option value="CREDIT">Credit</option>
-            </select>
-          </div>
-          {f.type === 'CREDIT' && (
-            <div className="field">
-              <label htmlFor="cu-limit">Credit limit</label>
-              <input
-                id="cu-limit"
-                className="input"
-                inputMode="decimal"
-                value={f.creditLimit}
-                onChange={(e) => setF({ ...f, creditLimit: amountText(e.target.value) })}
-              />
-            </div>
-          )}
         </div>
         {addresses.map((a, k) => (
           <div key={a.id ?? k} className="form-grid">

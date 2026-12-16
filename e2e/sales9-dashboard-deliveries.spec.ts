@@ -112,3 +112,28 @@ test('2. Customers list: Address column in place of Type; search by address', as
   await search.fill('t2x0a1');
   await expect(table.getByRole('row').filter({ hasText: 'Sarah Thompson' })).toBeVisible();
 });
+
+test('3. No customer type or credit limit on screen; a saved Credit customer keeps them', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  await page.goto('/customers');
+  await page.getByRole('button', { name: 'Priya Sharma', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save changes' })).toBeVisible();
+  await expect(page.getByLabel('Customer type')).toHaveCount(0);
+  await expect(page.getByLabel('Credit limit')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByRole('status').filter({ hasText: /saved/i })).toBeVisible();
+  const [priya] = await call<{ id: string }[]>('get', '/api/customers?search=Priya');
+  const profile = await call<{ type: string; creditLimit: string | null }>(
+    'get',
+    `/api/customers/${priya!.id}`,
+  );
+  expect(profile).toMatchObject({ type: 'CREDIT', creditLimit: '2000.00' });
+
+  await page.goto('/pos');
+  await page.getByRole('button', { name: 'Choose customer' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Add new customer' }).click();
+  await expect(dialog.getByRole('group', { name: 'Customer type' })).toHaveCount(0);
+});

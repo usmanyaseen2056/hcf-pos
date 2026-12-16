@@ -473,6 +473,3 @@ export function openPdf(
 ) {
   window.open(`/api/documents/${kind}/${id}.pdf`, '_blank', 'noopener');
 }
-
-export const customerTypeLabel = (t: CustomerSummary['type']) =>
-  ({ WALK_IN: 'Walk-in', REGULAR: 'Regular', CREDIT: 'Credit' })[t];
