@@ -190,9 +190,16 @@ $sale = Post '/sales' @{ customerId = $customer.id; billDiscount = $null; delive
 Check ($sale.number -eq 1001) "the first invoice has the starting number 1001 (got $($sale.number))"
 Check ($sale.total -eq '78.75') "75.00 + GST 3.75 = 78.75 (got $($sale.total))"
 $pdf = Join-Path $env:TEMP 'hcf-invoice.pdf'
-Invoke-WebRequest -Uri "$Base/documents/invoice/$($sale.id).pdf" -Headers $H -WebSession $session -OutFile $pdf -UseBasicParsing
-$head = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($pdf), 0, 5)
-Check ($head -eq '%PDF-' -and (Get-Item $pdf).Length -gt 10000) "the invoice PDF was made ($((Get-Item $pdf).Length) bytes)"
+try {
+  Invoke-WebRequest -Uri "$Base/documents/invoice/$($sale.id).pdf" -Headers $H -WebSession $session -OutFile $pdf -UseBasicParsing
+  $head = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($pdf), 0, 5)
+  Check ($head -eq '%PDF-' -and (Get-Item $pdf).Length -gt 10000) "the invoice PDF was made ($((Get-Item $pdf).Length) bytes)"
+} catch {
+  Check $false "the invoice PDF was made ($($_.Exception.Message))"
+}
+Write-Host '  (Chromium for PDFs:)'
+Get-ChildItem (Join-Path $AppDir 'browsers') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "       $($_.Name)" }
+& icacls.exe (Join-Path $AppDir 'browsers') | Select-Object -First 4 | ForEach-Object { Write-Host "       $_" }
 
 Step 'The sign-in limit is on in production'
 $limited = $false
@@ -209,8 +216,8 @@ Check $limited 'too many sign-ins from one PC are refused (429)'
 Write-Host ''
 if ($Script:failures -gt 0) {
   Write-Host "$($Script:failures) check(s) failed." -ForegroundColor Red
-  Get-ChildItem (Join-Path $AppDir 'logs') -ErrorAction SilentlyContinue | ForEach-Object {
-    Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 40
+  Get-ChildItem (Join-Path $AppDir 'logs') -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 80
   }
   exit 1
 }
