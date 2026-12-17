@@ -34,6 +34,7 @@ for (const local of [
   'test',
   'test-data',
   'test-backups',
+  'test-drive',
   '.env',
 ])
   await rm(join(out, 'apps', 'api', local), { recursive: true, force: true });
