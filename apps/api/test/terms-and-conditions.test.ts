@@ -64,7 +64,7 @@ describe('Terms & Conditions', () => {
     const last = text.at(-1)!;
     expect(last).toContain('Notes / Terms');
     expect(last).toContain('All sales are final');
-    expect(last).toContain('statutory consumer rights remain protected');
+    expect(last).toContain('statutory consumer rights remain protected.');
     expect(last).toContain(oneLine);
     expect(text).toHaveLength(1); // a normal sale still fits on one page
   });
@@ -105,6 +105,16 @@ describe('Terms & Conditions', () => {
       data: { returnPolicyText: sample },
     });
     await t.prisma.$executeRawUnsafe(sql);
+    // The next update adds the full stop at the end (owner 2026-12-16); run twice, one stop.
+    const stop = readFileSync(join(dir, '20261216200000_terms_full_stop', 'migration.sql'), 'utf8');
+    await t.prisma.$executeRawUnsafe(stop);
+    await t.prisma.$executeRawUnsafe(stop);
     expect(await text()).toBe(DEFAULT_TERMS_TEXT);
+    await t.prisma.businessSettings.update({
+      where: { id: 1 },
+      data: { returnPolicyText: 'Our own words, remain protected' },
+    });
+    await t.prisma.$executeRawUnsafe(stop);
+    expect(await text()).toBe('Our own words, remain protected');
   });
 });

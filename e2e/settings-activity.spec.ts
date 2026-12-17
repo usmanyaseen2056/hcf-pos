@@ -40,7 +40,7 @@ test('Business & invoice shows the client’s Terms & Conditions, editable', asy
   const terms = page.getByLabel(/Terms & conditions/);
   await expect(terms).toBeEditable();
   await expect(terms).toHaveValue(
-    /^TERMS & CONDITIONS – HOME COMFORT FURNITURE INC\.\n\nAll sales are final\.[\s\S]+statutory consumer rights remain protected$/,
+    /^TERMS & CONDITIONS – HOME COMFORT FURNITURE INC\.\n\nAll sales are final\.[\s\S]+statutory consumer rights remain protected\.$/,
   );
 });
 
@@ -52,6 +52,6 @@ test('a new install (no business details yet) starts with the Terms & Conditions
   await openSettingsTab(page, 'Business & invoice');
   await expect(page.getByLabel('GST registration number')).toHaveValue('');
   await expect(page.getByLabel(/Terms & conditions/)).toHaveValue(
-    /All sales are final\.[\s\S]+statutory consumer rights remain protected$/,
+    /All sales are final\.[\s\S]+statutory consumer rights remain protected\.$/,
   );
 });

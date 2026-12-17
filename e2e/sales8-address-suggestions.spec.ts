@@ -154,3 +154,29 @@ test('Customers page: the same dropdown; opening a customer searches nothing', a
   await expect(page.getByTestId('address-suggestions')).toHaveCount(0);
   expect(asked).toEqual(['123 Main']);
 });
+
+test('a street without a known postal code: says so, keeps the house number, code left to type', async ({
+  page,
+}) => {
+  await page.route('**/api/addresses/suggest?*', (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        suggestions: [
+          { line1: '1001 Macleod Trail SE', city: 'Calgary', province: 'AB', postalCode: '' },
+        ],
+      },
+    }),
+  );
+  await signIn(page, OWNER);
+  const form = await newCustomerForm(page);
+  await form.getByLabel('Postal code').fill('T2G 1J8');
+  await form.getByLabel('Address — start typing').fill('1001 Macleod');
+  const row = form.getByRole('option');
+  await expect(row).toHaveText(
+    /1001 Macleod Trail SE.*Calgary, AB · postal code not known, please type it/,
+  );
+  await row.click();
+  await expect(form.getByLabel('Address — start typing')).toHaveValue('1001 Macleod Trail SE');
+  await expect(form.getByLabel('Postal code')).toHaveValue('');
+});

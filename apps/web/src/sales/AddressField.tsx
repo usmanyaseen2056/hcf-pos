@@ -31,7 +31,8 @@ export const nextRow = (current: number, step: 1 | -1, rows: number) =>
  * The street address box with suggestions (only when the shop set it up and the internet works;
  * typing by hand always works). It searches only when someone types in the box, so a picked
  * address, or one loaded from the customer, never searches by itself. The server sends Canadian
- * addresses only, Calgary first, then the rest of Alberta.
+ * addresses only, Calgary first, then the rest of Alberta. A row whose postal code the map does not
+ * know for sure leaves it empty, and says so (owner 2026-12-16).
  */
 export function AddressField({
   id,
@@ -166,7 +167,10 @@ export function AddressField({
                   onClick={() => pick(s)}
                 >
                   <span className="strong">{s.line1}</span>
-                  <span className="suggest__place">{suggestionPlace(s)}</span>
+                  <span className="suggest__place">
+                    {suggestionPlace(s)}
+                    {!s.postalCode && ' · postal code not known, please type it'}
+                  </span>
                 </li>
               ))}
             </ul>
