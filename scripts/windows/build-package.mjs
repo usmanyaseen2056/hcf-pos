@@ -52,3 +52,10 @@ await import('node:fs/promises').then(({ writeFile }) =>
   ),
 );
 console.log(`Windows package ready: ${out}`);
+if (process.platform !== 'win32')
+  console.warn(
+    '\nNOTE: built on ' +
+      process.platform +
+      ", so it holds this system's libraries, not Windows' (the sign-in would fail on the shop PC).\n" +
+      'For the shop, download the package from GitHub → Releases (built and tested on Windows).',
+  );

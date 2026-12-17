@@ -181,17 +181,20 @@ On the main PC itself, `http://localhost` is treated by browsers as a secure add
 
 ## Windows go-live (Phase 11)
 
-The owner guide is [docs/WINDOWS-INSTALL.md](docs/WINDOWS-INSTALL.md). The Windows package is
-built on the Mac or Windows development PC with:
+The owner guide is [docs/WINDOWS-INSTALL.md](docs/WINDOWS-INSTALL.md). **The package for the shop
+comes from GitHub**, built and install-tested on Windows by CI (it needs Windows' own libraries, such
+as the sign-in password library, so a package built on the Mac does not work on Windows):
 
-```bash
-pnpm deploy:windows
-```
+- **A version** (`git tag v1.0.1 && git push origin v1.0.1`): CI attaches
+  `HCF-POS-windows-v1.0.1-….zip` to the GitHub Release `v1.0.1`, kept for good.
+- **A test package**: GitHub → Actions → CI → **Run workflow** (or a commit with `[package]` in its
+  message): the zip is a download on that run's page for 3 days.
 
-The package is written to `dist/windows/HCF-POS`. Copy that folder and the PostgreSQL/Node installers
-to the main Windows 11 PC, then follow the guide. The installer is
-`dist/windows/HCF-POS/scripts/windows/install.ps1`; it uses the base seed and asks for the starting
-invoice number, never the demo seed.
+Only a package that passed the whole Windows install test is kept. `pnpm deploy:windows` still
+builds `dist/windows/HCF-POS` on this computer (CI uses it), but only for the system it runs on.
+Unzip to `C:\HCF-Install` on the main PC; the installer is
+`C:\HCF-Install\HCF-POS\scripts\windows\install.ps1`; it uses the base seed and asks for the
+starting invoice number, never the demo seed.
 
 The shop network is plain HTTP by design. In production the API refuses addresses outside the exact
 `SHOP_LAN_CIDRS` subnet supplied during installation, and Windows Firewall uses the same range.

@@ -1,5 +1,16 @@
 # Changelog
 
+## The Windows package comes from GitHub, tested on Windows (2026-12-17)
+
+- The package for the main PC is built on Windows by GitHub and kept only if it passes the full
+  install test: on a version (v1.0.1 …) it is attached to the GitHub Release for good; "Run workflow"
+  gives a test download for 3 days. A package built on the Mac lacks Windows' sign-in library.
+- The Windows install test now also makes a sale (invoice 1001, 75.00 + GST 3.75 = 78.75) and its
+  invoice PDF on the installed app, and checks the package itself (Windows sign-in library, nothing
+  from the build machine).
+- Install guide fixed: the install command is `.\HCF-POS\scripts\windows\install.ps1` from
+  `C:\HCF-Install` (the old line pointed at a folder that does not exist there).
+
 ## Terms & Conditions: full stop at the end (2026-12-16)
 
 - The client's terms now end "…statutory consumer rights remain protected." An Owner's own wording

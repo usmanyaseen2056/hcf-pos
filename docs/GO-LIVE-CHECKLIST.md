@@ -6,7 +6,8 @@ Print this page and tick each box. Details are in `WINDOWS-INSTALL.md` and `REST
 
 ## Before the visit
 
-- [ ] On the Mac: `pnpm deploy:windows`. Copy the `dist\windows\HCF-POS` folder to a USB stick.
+- [ ] From GitHub → Releases → the version: download `HCF-POS-windows-….zip` (built and
+      install-tested on Windows). Copy the zip to a USB stick. Not a package built on the Mac.
 - [ ] Also on the stick: the **PostgreSQL 16** Windows `.exe` installer and the **Node.js 22** `.msi`.
 - [ ] Written down: starting invoice number ______, GST number ______, website ______,
       shop network (e.g. `192.168.1.0/24`) ______, email settings (optional).
@@ -16,7 +17,8 @@ Print this page and tick each box. Details are in `WINDOWS-INSTALL.md` and `REST
 
 - [ ] Windows Update done, PC restarted.
 - [ ] Router: this PC has a **fixed IP**, e.g. `192.168.1.20` → ____________
-- [ ] Package copied to `C:\HCF-Install`; PowerShell opened **as administrator**.
+- [ ] Zip extracted to `C:\HCF-Install` (so `C:\HCF-Install\HCF-POS` exists); PowerShell opened
+      **as administrator**.
 - [ ] Install command from `WINDOWS-INSTALL.md` section 2 run with the real **starting invoice
       number** and shop network.
 - [ ] **PostgreSQL superuser password** chosen when asked, written down, handed to the Owner

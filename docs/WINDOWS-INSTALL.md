@@ -8,7 +8,11 @@ administrator should run the installer. It creates no Windows user account and c
 1. Choose the front-counter PC that staff switch on first.
 2. Run Windows Update and restart when it asks.
 3. Give the PC a fixed IP address in the router. Note it, for example `192.168.1.20`.
-4. Copy the HCF-POS package to a folder such as `C:\HCF-Install`.
+4. Get the package: on GitHub, open **Releases**, choose the version (for example `v1.0.1`) and
+   download `HCF-POS-windows-….zip`. It was built on Windows and passed the full install test there.
+   (Do not use a package built on the Mac: it lacks the Windows sign-in library.) On the main PC,
+   right-click the zip → **Extract All…** → `C:\HCF-Install`. You then have
+   `C:\HCF-Install\HCF-POS\scripts\windows\install.ps1`.
 5. Download the PostgreSQL 16 Windows `.exe` installer and the Node.js 22 `.msi` installer from their
 official sites. The app downloads Chromium during installation for PDF printing, so the main PC
 needs internet access during setup; normal sales do not need internet access.
@@ -22,7 +26,7 @@ it changes no Windows setting):
 
 ```powershell
 Set-Location C:\HCF-Install
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\install.ps1 `
+powershell -ExecutionPolicy Bypass -File .\HCF-POS\scripts\windows\install.ps1 `
   -PackageDir ".\HCF-POS" `
   -PostgreSQLInstaller "C:\Install\PostgreSQL-16.exe" `
   -NodeInstaller "C:\Install\node-v22.msi" `
@@ -123,7 +127,7 @@ As a normal Windows account, try to open `C:\HCF-POS\.env`, `C:\HCF-POS\secrets`
 Copy the new package to the PC and run:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
+powershell -ExecutionPolicy Bypass -File C:\HCF-POS\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
 ```
 
 The upgrade stops the app, makes a database and data-folder backup, applies migrations, and starts
