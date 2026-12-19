@@ -8,11 +8,9 @@ administrator should run the installer. It creates no Windows user account and c
 1. Choose the front-counter PC that staff switch on first.
 2. Run Windows Update and restart when it asks.
 3. Give the PC a fixed IP address in the router. Note it, for example `192.168.1.20`.
-4. Get the package: on GitHub, open **Releases**, choose the version (for example `v1.0.1`) and
-   download `HCF-POS-windows-….zip`. It was built on Windows and passed the full install test there.
-   (Do not use a package built on the Mac: it lacks the Windows sign-in library.) On the main PC,
-   right-click the zip → **Extract All…** → `C:\HCF-Install`. You then have
-   `C:\HCF-Install\HCF-POS\scripts\windows\install.ps1`.
+4. Get the package: build it on a Windows PC with [BUILD-ON-WINDOWS.md](BUILD-ON-WINDOWS.md) (a
+   package built on the Mac lacks the Windows sign-in library). Put it in `C:\HCF-Install`, so
+   that `C:\HCF-Install\HCF-POS\scripts\windows\install.ps1` exists.
 5. Download the PostgreSQL 16 Windows `.exe` installer and the Node.js 22 `.msi` installer from their
 official sites. The app downloads Chromium during installation for PDF printing, so the main PC
 needs internet access during setup; normal sales do not need internet access.

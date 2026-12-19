@@ -58,5 +58,5 @@ if (process.platform !== 'win32')
     '\nNOTE: built on ' +
       process.platform +
       ", so it holds this system's libraries, not Windows' (the sign-in would fail on the shop PC).\n" +
-      'For the shop, download the package from GitHub → Releases (built and tested on Windows).',
+      'For the shop, build it on a Windows PC: docs/BUILD-ON-WINDOWS.md.',
   );

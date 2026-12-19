@@ -16,7 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Windows only on "Run workflow" (Actions → CI): the account has no billing for Windows
+        # minutes, so pushes run Ubuntu only (owner 2026-12-19). The Windows package is built and
+        # tested on the Windows laptop instead (docs/BUILD-ON-WINDOWS.md).
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
 
     steps:
       - uses: actions/checkout@v5
@@ -71,7 +74,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Windows only on "Run workflow" (Actions → CI): the account has no billing for Windows
+        # minutes, so pushes run Ubuntu only (owner 2026-12-19). The Windows package is built and
+        # tested on the Windows laptop instead (docs/BUILD-ON-WINDOWS.md).
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
 
     env:
       NODE_ENV: test
@@ -130,19 +136,20 @@ jobs:
   # install.ps1 with the official PostgreSQL 16 installer, health.ps1, sign-in over HTTP, a backup,
   # upgrade.ps1 (backup first) and restore.ps1 into a fresh database. Windows PowerShell 5.1.
   #
-  # The package that passed is kept to download (the one for the USB stick, built on Windows so it
-  # has the Windows libraries): on a version tag (v1.0.1 …) it is attached to a GitHub Release,
-  # which keeps it for good; on "Run workflow" or a commit with [package] in its message it is a
-  # download for 3 days (the private repository's storage is small).
+  # Only on "Run workflow". The package that passed is kept to download: run on a version tag
+  # (v1.0.1 …) it is attached to a GitHub Release; on a branch it is a 3-day download. Without
+  # GitHub billing the package is built on the Windows laptop instead (docs/BUILD-ON-WINDOWS.md).
   windows-install:
     name: Windows install smoke test
+    # Only on "Run workflow" (no billing for Windows minutes; owner 2026-12-19).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
       contents: write # only used to create the Release on a version tag
     env:
       PG_INSTALLER_URL: https://get.enterprisedb.com/postgresql/postgresql-16.11-1-windows-x64.exe
-      KEEP_PACKAGE: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[package]') }}
+      KEEP_PACKAGE: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v5
 

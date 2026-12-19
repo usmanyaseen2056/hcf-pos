@@ -1,5 +1,12 @@
 # Changelog
 
+## The Windows package is built on the Windows test laptop (2026-12-19)
+
+- No GitHub billing for Windows minutes: the package is built on the Windows 11 test laptop from a
+  "Download ZIP" of the branch (`docs/BUILD-ON-WINDOWS.md`: `corepack enable`, `pnpm install`,
+  `pnpm deploy:windows`). Checked from a copy without `.git` or `.env`: nothing needs git or bash.
+- CI: pushes run on Ubuntu only; the Windows jobs run only with Actions → CI → **Run workflow**.
+
 ## The Windows package comes from GitHub, tested on Windows (2026-12-17)
 
 - The package for the main PC is built on Windows by GitHub and kept only if it passes the full

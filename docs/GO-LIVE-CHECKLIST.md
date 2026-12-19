@@ -6,8 +6,9 @@ Print this page and tick each box. Details are in `WINDOWS-INSTALL.md` and `REST
 
 ## Before the visit
 
-- [ ] From GitHub → Releases → the version: download `HCF-POS-windows-….zip` (built and
-      install-tested on Windows). Copy the zip to a USB stick. Not a package built on the Mac.
+- [ ] On the Windows test laptop: build the package with `docs/BUILD-ON-WINDOWS.md`, install it
+      there and test it (sign-in, a sale, the invoice PDF opens). Put `HCF-POS.zip` on a USB stick.
+      Not a package built on the Mac.
 - [ ] Also on the stick: the **PostgreSQL 16** Windows `.exe` installer and the **Node.js 22** `.msi`.
 - [ ] Written down: starting invoice number ______, GST number ______, website ______,
       shop network (e.g. `192.168.1.0/24`) ______, email settings (optional).
