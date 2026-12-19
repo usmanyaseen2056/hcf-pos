@@ -8,6 +8,9 @@
 - The Windows install test now also makes a sale (invoice 1001, 75.00 + GST 3.75 = 78.75) and its
   invoice PDF on the installed app, and checks the package itself (Windows sign-in library, nothing
   from the build machine).
+- **Invoice PDFs on the shop PC:** the app read `.env` only after the PDF library had already
+  looked for Chromium, so on Windows it looked in the wrong folder and every PDF (print, email)
+  failed. `.env` is now read before anything else loads. Found by the new Windows install test.
 - Install guide fixed: the install command is `.\HCF-POS\scripts\windows\install.ps1` from
   `C:\HCF-Install` (the old line pointed at a folder that does not exist there).
 

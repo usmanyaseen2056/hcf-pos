@@ -119,7 +119,7 @@ export type AppConfig = z.infer<typeof ConfigSchema>;
 let envLoaded = false;
 
 /** Load the repository-root .env once (if present). Real environment variables win. */
-function loadEnvFile(): void {
+export function loadEnvFile(): void {
   if (envLoaded) return;
   envLoaded = true;
   const rootEnv = new URL('../../../.env', import.meta.url);
