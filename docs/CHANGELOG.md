@@ -1,5 +1,14 @@
 # Changelog
 
+## Calgary time checked against other computer time zones (Windows laptop report 2026-12-20)
+
+- No app change. Alberta keeps UTC−6 all year since its Official Time Act of 2026 (clocks did not
+  go back on 1 November 2026), so 20:47 UTC on 20 December 2026 is 14:47 in Calgary. The app, Node
+  and PostgreSQL time-zone data agree; a Windows clock without that update shows 13:47.
+- New tests run the server, database and screens with the computer set to Asia/Karachi and
+  America/Chicago: 20:47 UTC shows 14:47 (screens, Excel lists, backup name
+  HCF-backup-2026-12-20-1447), and a sale at 11:30 pm Calgary time is dated 20 December.
+
 ## Invoice and estimate print layout, new Terms & Conditions (client 2026-12-20)
 
 - Invoice header: "Delivery date" (the booked delivery day, "Pickup", or "To be scheduled")
