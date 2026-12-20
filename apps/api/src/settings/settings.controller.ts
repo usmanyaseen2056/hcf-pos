@@ -45,6 +45,8 @@ class BusinessDto extends zodDto(
     returnPolicyText: text(2000),
     returnWindowDays: z.number().int().min(0).max(365).optional(),
     thankYouText: optionalText(500),
+    // One line under the invoice totals; empty = not printed.
+    invoiceNote: z.string().trim().max(200).optional(),
     timeZone: text(60),
     website: optionalText(200).optional(),
     paymentDueDays: z.number().int().min(0).max(365).optional(),

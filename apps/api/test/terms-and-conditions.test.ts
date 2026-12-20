@@ -4,7 +4,7 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_TERMS_TEXT } from '@hcf/core';
+import { DEFAULT_TERMS_TEXT, PREVIOUS_TERMS_TEXT } from '@hcf/core';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
@@ -59,12 +59,43 @@ describe('Terms & Conditions', () => {
     expect(s.returnPolicyText).toBe(DEFAULT_TERMS_TEXT);
   });
 
+  it('invoice header "Delivery date": to be scheduled, then the booked day; a pickup sale says Pickup', async () => {
+    expect((await pages('invoice', invoiceId))[0]).toContain('Delivery date: To be scheduled');
+    const last = await t.prisma.delivery.aggregate({ _max: { number: true } });
+    const location = await t.prisma.location.findFirstOrThrow();
+    await t.prisma.delivery.create({
+      data: {
+        number: (last._max.number ?? 0) + 1,
+        invoiceId,
+        type: 'DELIVERY',
+        scheduledDate: new Date('2026-12-22T00:00:00Z'),
+        fromLocationId: location.id,
+      },
+    });
+    expect((await pages('invoice', invoiceId))[0]).toContain('Delivery date: December 22, 2026');
+
+    const customerId = (await t.prisma.customer.findFirstOrThrow({ where: { firstName: 'Sarah' } }))
+      .id;
+    const skuId = (await t.prisma.sku.findUniqueOrThrow({ where: { code: 'MIL-3-GRY' } })).id;
+    const pickup = await post('/api/sales', {
+      customerId,
+      lines: [{ kind: 'ITEM', skuId, quantity: 1, discount: null, fulfilment: 'PICKUP' }],
+      billDiscount: null,
+      deliveryCharge: '0',
+    });
+    expect(pickup.status, JSON.stringify(pickup.body)).toBe(201);
+    const text = (await pages('invoice', pickup.body.id as string))[0]!;
+    expect(text).toContain('Delivery date: Pickup');
+    expect(text).toContain('Our delivery team will call you before delivery.');
+  });
+
   it.each(['invoice', 'quotation'])('the %s PDF ends with the whole text', async (kind) => {
     const text = await pages(kind, kind === 'invoice' ? invoiceId : estimateId);
     const last = text.at(-1)!;
-    expect(last).toContain('Notes / Terms');
+    expect(last).not.toContain('Notes / Terms');
     expect(last).toContain('All sales are final');
-    expect(last).toContain('statutory consumer rights remain protected.');
+    expect(last).toContain('Statutory consumer rights remain protected.');
+    expect(last).toMatch(/Calgary business! .*Customer signature: Date:/);
     expect(last).toContain(oneLine);
     expect(text).toHaveLength(1); // a normal sale still fits on one page
   });
@@ -77,8 +108,11 @@ describe('Terms & Conditions', () => {
     const saved = await owner
       .put('/api/settings/business')
       .set(APP_HEADER)
-      .send({ ...fields, returnPolicyText: 'Our own words <1>.' });
+      .send({ ...fields, returnPolicyText: 'Our own words <1>.', invoiceNote: '' });
     expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
+    expect(fields.invoiceNote).toBe('Our delivery team will call you before delivery.');
+    // An empty invoice note is not printed.
+    expect((await pages('invoice', invoiceId)).join(' ')).not.toContain('Our delivery team');
     for (const [kind, id] of [
       ['invoice', invoiceId],
       ['quotation', estimateId],
@@ -86,6 +120,7 @@ describe('Terms & Conditions', () => {
       const text = (await pages(kind, id)).join(' ');
       expect(text).toContain('Our own words <1>.');
       expect(text).not.toContain('All sales are final');
+      expect(text).toContain('Customer signature:');
     }
   });
 
@@ -109,12 +144,29 @@ describe('Terms & Conditions', () => {
     const stop = readFileSync(join(dir, '20261216200000_terms_full_stop', 'migration.sql'), 'utf8');
     await t.prisma.$executeRawUnsafe(stop);
     await t.prisma.$executeRawUnsafe(stop);
+    expect(await text()).toBe(PREVIOUS_TERMS_TEXT);
+    // The new wording (client 2026-12-20) replaces exactly the previous default; run twice.
+    const reword = readFileSync(
+      join(dir, '20261220100000_invoice_note_new_terms', 'migration.sql'),
+      'utf8',
+    ).replace(/^ALTER TABLE[\s\S]+?;\n/m, '');
+    await t.prisma.$executeRawUnsafe(reword);
+    await t.prisma.$executeRawUnsafe(reword);
     expect(await text()).toBe(DEFAULT_TERMS_TEXT);
     await t.prisma.businessSettings.update({
       where: { id: 1 },
       data: { returnPolicyText: 'Our own words, remain protected' },
     });
     await t.prisma.$executeRawUnsafe(stop);
+    await t.prisma.$executeRawUnsafe(reword);
     expect(await text()).toBe('Our own words, remain protected');
+    // An Owner who edited the previous default a little keeps their text.
+    const edited = PREVIOUS_TERMS_TEXT.replace('5 days', '7 days');
+    await t.prisma.businessSettings.update({
+      where: { id: 1 },
+      data: { returnPolicyText: edited },
+    });
+    await t.prisma.$executeRawUnsafe(reword);
+    expect(await text()).toBe(edited);
   });
 });

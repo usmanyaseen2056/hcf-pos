@@ -1,5 +1,17 @@
 # Changelog
 
+## Invoice and estimate print layout, new Terms & Conditions (client 2026-12-20)
+
+- Invoice header: "Delivery date" (the booked delivery day, "Pickup", or "To be scheduled")
+  replaces "Amount Due (CAD)", which stays in the totals at the bottom.
+- The "Notes / Terms" heading is gone. The Terms & Conditions are printed small at the bottom of
+  the last page, then "Customer signature: ____  Date: ____". Same on estimates; credit notes
+  unchanged. On a long invoice the block is only on the last page and never split.
+- New Terms & Conditions wording. A shop whose Settings still hold the previous default word for
+  word gets it; an Owner's own text is never changed.
+- New setting, Settings → Business & invoice → **Invoice note** (default "Our delivery team will
+  call you before delivery."): printed small under the invoice totals; empty = not printed.
+
 ## Safer install on the main PC (2026-12-20)
 
 - The installer checks the PC first, before asking or changing anything: another PostgreSQL running

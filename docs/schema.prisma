@@ -430,6 +430,7 @@ model BusinessSettings {
   printLogoAssetId      String?            @db.Uuid // printed documents (PNG/JPG); falls back to logoAssetId
   returnPolicyText      String
   thankYouText          String?
+  invoiceNote           String             @default("Our delivery team will call you before delivery.") // printed under the invoice totals; empty = none (client 2026-12-20)
   returnWindowDays      Int                @default(14) // days from delivery or pickup (owner, 2026-12-02)
   paymentDueDays        Int                @default(0) // invoice "Payment Due" = invoice date + N days; 0 = "On receipt" (2026-12-12)
   thermalReceiptEnabled Boolean            @default(false) // 80 mm receipt option shown on screens (client 2026-12-12)
