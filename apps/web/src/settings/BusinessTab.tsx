@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { DEFAULT_INVOICE_NOTE, DEFAULT_TERMS_TEXT } from '@hcf/core';
+import { DEFAULT_TERMS_TEXT } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DUE_DAYS, dueLabel } from '../sales/PaymentDueField';
 import { useEffect, useState } from 'react';
@@ -32,7 +32,6 @@ const schema = z.object({
     .refine((v) => Number(v) <= 365, 'Whole days, 0 to 365')
     .transform(Number),
   thankYouText: optional,
-  invoiceNote: z.string().trim().max(200, 'One line, at most 200 characters'),
   timeZone: z.string().trim().min(1, 'Required'),
   website: optional,
   paymentDueDays: z
@@ -85,7 +84,6 @@ export function BusinessTab() {
         timeZone: 'America/Edmonton',
         city: 'Calgary',
         returnPolicyText: DEFAULT_TERMS_TEXT,
-        invoiceNote: DEFAULT_INVOICE_NOTE,
         returnWindowDays: '14',
         paymentDueDays: '0',
         thermalReceiptEnabled: false,
@@ -202,13 +200,6 @@ export function BusinessTab() {
           </FormField>
           <FormField label="Thank-you message" htmlFor="b-thanks" error={e.thankYouText}>
             <input id="b-thanks" className="input" {...reg('thankYouText')} />
-          </FormField>
-          <FormField
-            label="Invoice note (printed under the totals; leave empty for none)"
-            htmlFor="b-invoice-note"
-            error={e.invoiceNote}
-          >
-            <input id="b-invoice-note" className="input" maxLength={200} {...reg('invoiceNote')} />
           </FormField>
           <label className="form-grid__full checkbox">
             <input type="checkbox" {...reg('thermalReceiptEnabled')} /> Show the 80 mm receipt

@@ -31,6 +31,7 @@ import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 import { SetDialog, setChoice, type Taken } from './SetDialog';
 import { ServiceDialog, type ServiceLine } from './ServiceDialog';
 import { amountText, moneyProblem } from '../numbers';
+import { InvoiceNoteField } from './InvoiceNoteField';
 import { PaymentDueField } from './PaymentDueField';
 
 const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryCharge: '0' };
@@ -141,6 +142,8 @@ export function PosPage({ me }: { me: Me }) {
   const [validUntil, setValidUntil] = useState<string | null>(null);
   // Invoice "Payment Due": "On receipt" unless Settings or the cashier says otherwise.
   const [paymentDue, setPaymentDue] = useState('');
+  // "Note on invoice" for this bill (client 2026-12-20); empty = none.
+  const [invoiceNote, setInvoiceNote] = useState('');
   const today = shopDate(new Date(), timeZone);
   const [hideProfit, setHideProfit] = useState(false);
   const [delivery, setDelivery] = useState({
@@ -258,6 +261,7 @@ export function PosPage({ me }: { me: Me }) {
     setApproval(null);
     setDelivery({ date: '', windowStart: '', windowEnd: '', deliveryPersonId: '' });
     setPaymentDue('');
+    setInvoiceNote('');
     setEditing(null);
     sessionStorage.removeItem(EDIT_KEY);
     sessionStorage.removeItem(ESTIMATE_KEY);
@@ -319,6 +323,7 @@ export function PosPage({ me }: { me: Me }) {
             approvalToken: token,
             estimateId,
             paymentDueDate: paymentDue || null,
+            invoiceNote: invoiceNote.trim() || null,
             delivery:
               hasDelivery && (delivery.date || delivery.deliveryPersonId)
                 ? {
@@ -708,6 +713,14 @@ export function PosPage({ me }: { me: Me }) {
               defaultDays={publicSettings?.paymentDueDays ?? 0}
               value={paymentDue}
               onChange={setPaymentDue}
+            />
+          )}
+          {cart.lines.length > 0 && !editing && (
+            <InvoiceNoteField
+              id="invoice-note"
+              testId="pos-invoice-note"
+              value={invoiceNote}
+              onChange={setInvoiceNote}
             />
           )}
           {!customer && cart.lines.length > 0 && (

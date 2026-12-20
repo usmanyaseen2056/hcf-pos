@@ -14,6 +14,7 @@ import { ListTable } from '../components/ListTable';
 import { LoadState } from '../settings/common';
 import { SALE_LISTS, openPdf } from './api';
 import { EmailDialog, EmailStatus } from './InvoicePage';
+import { InvoiceNoteField } from './InvoiceNoteField';
 import { PaymentDueField } from './PaymentDueField';
 
 export type EstimateStatus =
@@ -132,6 +133,7 @@ export function QuotationPage() {
   const [busy, setBusy] = useState(false);
   const [validUntil, setValidUntil] = useState<string | null>(null);
   const [paymentDue, setPaymentDue] = useState('');
+  const [invoiceNote, setInvoiceNote] = useState('');
   const qc = useQueryClient();
   const navigate = useNavigate();
   const d = q.data;
@@ -179,7 +181,7 @@ export function QuotationPage() {
     try {
       const r = await api<{ id: string }>(`/quotations/${id}/convert`, {
         method: 'POST',
-        body: { paymentDueDate: paymentDue || null },
+        body: { paymentDueDate: paymentDue || null, invoiceNote: invoiceNote.trim() || null },
       });
       await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
       await refresh();
@@ -434,6 +436,13 @@ export function QuotationPage() {
                   disabled={s !== 'ACCEPTED'}
                   value={paymentDue}
                   onChange={setPaymentDue}
+                />
+                <InvoiceNoteField
+                  id="convert-invoice-note"
+                  testId="convert-invoice-note"
+                  disabled={s !== 'ACCEPTED'}
+                  value={invoiceNote}
+                  onChange={setInvoiceNote}
                 />
                 <button
                   type="button"

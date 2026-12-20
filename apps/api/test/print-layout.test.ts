@@ -1,9 +1,9 @@
 /**
- * Invoice and estimate print layout (client 2026-12-20): "Delivery date" in the header, the invoice
- * note under the totals, and the Terms & Conditions + customer signature at the bottom of the LAST
- * page, never split, on short and long documents (US Letter at 100%).
+ * Invoice and estimate print layout (client 2026-12-20): "Delivery date" in the header, and the Terms & Conditions + customer signature at the bottom of the LAST
+ * page, never split, then the bill's "Note on invoice" (bold, centred, just above the page footer),
+ * on short and long documents (US Letter at 100%).
  */
-import { DEFAULT_INVOICE_NOTE, DEFAULT_TERMS_TEXT } from '@hcf/core';
+import { DEFAULT_TERMS_TEXT, INVOICE_NOTE_EXAMPLE } from '@hcf/core';
 import { getDocumentProxy } from 'unpdf';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PdfService } from '../src/sales/documents/pdf.service.js';
@@ -29,15 +29,20 @@ const business: Business = {
   logoDataUrl: null,
   returnPolicy: DEFAULT_TERMS_TEXT,
   thankYou: 'Thank you for shopping at Home Comfort Furniture.',
-  invoiceNote: DEFAULT_INVOICE_NOTE,
 };
+const NOTE = INVOICE_NOTE_EXAMPLE;
 
-function invoice(lines: number, deliveryDate = 'December 22, 2026'): InvoiceDoc {
+function invoice(
+  lines: number,
+  deliveryDate = 'December 22, 2026',
+  note: string | null = NOTE,
+): InvoiceDoc {
   return {
     number: 1001,
     date: 'December 20, 2026',
     paymentDue: 'On receipt',
     deliveryDate,
+    note,
     customer: {
       name: 'Sarah Thompson',
       addressLines: ['123 Main Street SW', 'Calgary, Alberta T2P 1J9', 'Canada'],
@@ -102,8 +107,13 @@ describe('invoice print layout', () => {
     expect(p!.text).not.toContain('Notes / Terms');
     // "Amount Due" stays only in the totals at the bottom.
     expect(p!.text.match(/Amount Due \(CAD\)/g)).toHaveLength(1);
-    expect(p!.text).toContain(DEFAULT_INVOICE_NOTE);
-    expect(p!.yOf(DEFAULT_INVOICE_NOTE)!).toBeLessThan(p!.yOf('Amount Due (CAD)')!);
+    // The note: after the signature line, just above the footer ("Page 1 of 1 for INVOICE").
+    expect(p!.text).toMatch(
+      /Customer signature: Date: Our delivery team will call you before delivery\. Page 1 of 1/,
+    );
+    const note = p!.yOf(NOTE)!;
+    expect(note).toBeLessThan(p!.yOf('Customer signature')!);
+    expect(note).toBeGreaterThan(p!.yOf('Page 1 of 1')!);
   });
 
   it.each(['Pickup', 'To be scheduled'])('prints "%s" as the delivery date', async (when) => {
@@ -111,9 +121,10 @@ describe('invoice print layout', () => {
     expect(p!.text).toContain(`Delivery date: ${when}`);
   });
 
-  it('an empty invoice note is not printed', async () => {
-    const [p] = await render(invoiceHtml({ ...business, invoiceNote: '' }, invoice(1)));
-    expect(p!.text).not.toContain(DEFAULT_INVOICE_NOTE);
+  it('no note on the bill: nothing printed there', async () => {
+    const [p] = await render(invoiceHtml(business, invoice(1, 'Pickup', null)));
+    expect(p!.text).not.toContain(NOTE);
+    expect(p!.text).toMatch(/Customer signature: Date: Page 1 of 1/);
   });
 
   // 1 line = one page; the others cross a page end at different places (the block fits after the
@@ -127,14 +138,18 @@ describe('invoice print layout', () => {
         expect(p.text).not.toContain('TERMS & CONDITIONS');
         expect(p.text).not.toContain('Customer signature');
         expect(p.text).not.toContain('Calgary business!');
+        expect(p.text).not.toContain(NOTE);
       }
       expect(last.text).toContain('TERMS & CONDITIONS – HOME COMFORT FURNITURE INC.');
       expect(last.text).toContain('Calgary business!');
       expect(last.text).toMatch(/Customer signature: .*Date:/);
-      // Bottom of the page: the signature line is just above the bottom margin.
+      // Bottom of the page: the signature line, then the note just above the bottom margin.
       const y = last.yOf('Customer signature')!;
-      expect(y).toBeGreaterThan(BOTTOM_MARGIN_PT);
-      expect(y).toBeLessThan(BOTTOM_MARGIN_PT + 30);
+      const note = last.yOf(NOTE)!;
+      expect(note).toBeGreaterThan(BOTTOM_MARGIN_PT);
+      expect(note).toBeLessThan(BOTTOM_MARGIN_PT + 25);
+      expect(y).toBeGreaterThan(note);
+      expect(y).toBeLessThan(BOTTOM_MARGIN_PT + 60);
       // Every item is printed, and no page is left without its items or the end block.
       expect(pages.map((p) => p.text).join(' ')).toContain(`Milano Sofa ${lines} —`);
       if (lines === 1) expect(pages).toHaveLength(1);
@@ -175,7 +190,7 @@ describe('estimate print layout', () => {
     expect(p.text).not.toContain('Notes / Terms');
     expect(p.text).toContain('TERMS & CONDITIONS – HOME COMFORT FURNITURE INC.');
     expect(p.text).toMatch(/Customer signature: .*Date:/);
-    expect(p.text).not.toContain(DEFAULT_INVOICE_NOTE); // the note is for invoices only
+    expect(p.text).not.toContain(NOTE); // the note is for invoices only
     expect(p.yOf('Customer signature')!).toBeLessThan(BOTTOM_MARGIN_PT + 30);
   });
 });

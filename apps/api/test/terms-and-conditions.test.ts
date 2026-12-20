@@ -86,7 +86,38 @@ describe('Terms & Conditions', () => {
     expect(pickup.status, JSON.stringify(pickup.body)).toBe(201);
     const text = (await pages('invoice', pickup.body.id as string))[0]!;
     expect(text).toContain('Delivery date: Pickup');
-    expect(text).toContain('Our delivery team will call you before delivery.');
+    // No note typed on this bill: nothing printed above the footer.
+    expect(text).toMatch(/Customer signature: Date: Page 1 of 1/);
+  });
+
+  it('"Note on invoice": typed per bill, saved, shown, printed above the footer, never changed', async () => {
+    const customerId = (await t.prisma.customer.findFirstOrThrow({ where: { firstName: 'Sarah' } }))
+      .id;
+    const skuId = (await t.prisma.sku.findUniqueOrThrow({ where: { code: 'MIL-3-GRY' } })).id;
+    const cart = {
+      customerId,
+      lines: [{ kind: 'ITEM', skuId, quantity: 1, discount: null, fulfilment: 'DELIVERY' }],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const tooLong = await post('/api/sales', { ...cart, invoiceNote: 'x'.repeat(151) });
+    expect(tooLong.status).toBe(400);
+    const sale = await post('/api/sales', {
+      ...cart,
+      invoiceNote: '  Our delivery team will call\nyou before delivery.  ',
+    });
+    expect(sale.status, JSON.stringify(sale.body)).toBe(201);
+    const id = sale.body.id as string;
+    const note = 'Our delivery team will call you before delivery.';
+    expect((await owner.get(`/api/invoices/${id}`)).body.invoiceNote).toBe(note);
+    const text = (await pages('invoice', id)).at(-1)!;
+    expect(text).toMatch(
+      /Customer signature: Date: Our delivery team will call you before delivery\. Page 1 of 1/,
+    );
+    // Issued invoices are frozen: the note can never change.
+    await expect(
+      t.prisma.invoice.update({ where: { id }, data: { invoiceNote: 'Changed' } }),
+    ).rejects.toThrow(/INVOICE_FROZEN/);
   });
 
   it.each(['invoice', 'quotation'])('the %s PDF ends with the whole text', async (kind) => {
@@ -108,11 +139,9 @@ describe('Terms & Conditions', () => {
     const saved = await owner
       .put('/api/settings/business')
       .set(APP_HEADER)
-      .send({ ...fields, returnPolicyText: 'Our own words <1>.', invoiceNote: '' });
+      .send({ ...fields, returnPolicyText: 'Our own words <1>.' });
     expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
-    expect(fields.invoiceNote).toBe('Our delivery team will call you before delivery.');
-    // An empty invoice note is not printed.
-    expect((await pages('invoice', invoiceId)).join(' ')).not.toContain('Our delivery team');
+    expect(fields).not.toHaveProperty('invoiceNote'); // a note per bill, not a setting
     for (const [kind, id] of [
       ['invoice', invoiceId],
       ['quotation', estimateId],

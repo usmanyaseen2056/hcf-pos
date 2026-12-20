@@ -17,5 +17,9 @@ export const PREVIOUS_TERMS_TEXT =
   'TERMS & CONDITIONS – HOME COMFORT FURNITURE INC.\n\n' +
   'All sales are final. No refunds, exchanges or cancellations for change of mind. Deposits and special orders are non-refundable for customer cancellations. No store warranty unless stated in writing. Electric fireplaces are excluded from store warranty. Floor models and clearance items are sold as-is with disclosed imperfections. Full payment is required before pickup or delivery. Customers must inspect items at pickup and are responsible for their own transportation. Pickup is required within 5 days of availability or disclosed storage fees may apply. Visible damage or missing items should be reported in writing within 24 hours with proof of purchase and photos. Customers are responsible for measurements, accessibility, product fit and packaging disposal. Additional charges may apply for failed deliveries or redelivery. Delivery times are estimates and delays may occur. Minor colour and material variations are normal. By purchasing, the customer acknowledges and accepts these terms. All applicable statutory consumer rights remain protected.';
 
-/** Settings → Business & invoice → "Invoice note" (client 2026-12-20): printed under the totals. */
-export const DEFAULT_INVOICE_NOTE = 'Our delivery team will call you before delivery.';
+/**
+ * "Note on invoice" (client 2026-12-20): one line typed per bill at checkout, empty by default.
+ * This is only the example shown in the empty box.
+ */
+export const INVOICE_NOTE_EXAMPLE = 'Our delivery team will call you before delivery.';
+export const INVOICE_NOTE_MAX = 150;

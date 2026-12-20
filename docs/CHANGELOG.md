@@ -9,8 +9,10 @@
   unchanged. On a long invoice the block is only on the last page and never split.
 - New Terms & Conditions wording. A shop whose Settings still hold the previous default word for
   word gets it; an Owner's own text is never changed.
-- New setting, Settings → Business & invoice → **Invoice note** (default "Our delivery team will
-  call you before delivery."): printed small under the invoice totals; empty = not printed.
+- **Note on invoice**, typed per bill at checkout (and when an estimate becomes an invoice): one
+  optional line, at most 150 characters, empty by default. It is saved with the invoice (never
+  changed afterwards), shown on the invoice screen, and printed bold and centred on the last page,
+  just above "Page X of Y". Empty = nothing printed. Not a setting.
 
 ## Safer install on the main PC (2026-12-20)
 

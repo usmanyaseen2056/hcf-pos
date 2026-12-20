@@ -24,8 +24,6 @@ export interface BusinessInput {
   /** Days after delivery or pickup a piece can still be returned (Owner may allow later). */
   returnWindowDays?: number;
   thankYouText: string | null;
-  /** Printed small under the invoice totals; empty = not printed (client 2026-12-20). */
-  invoiceNote?: string;
   timeZone: string;
   /** Printed in the invoice header. */
   website?: string | null;
@@ -47,7 +45,6 @@ const BUSINESS_FIELDS = [
   'returnPolicyText',
   'returnWindowDays',
   'thankYouText',
-  'invoiceNote',
   'timeZone',
   'website',
   'paymentDueDays',

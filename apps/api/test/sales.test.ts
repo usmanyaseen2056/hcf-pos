@@ -195,7 +195,6 @@ describe('Phase 05 — sale, sets, payments', () => {
       'using card: $500.00',
       'Amount Due (CAD): $1,276.71',
       'Delivery date: ', // header (client 2026-12-20): the delivery day, "Pickup" or "To be scheduled"
-      'Our delivery team will call you before delivery.', // the invoice note
       'Customer signature:',
       'for INVOICE #184',
     ])

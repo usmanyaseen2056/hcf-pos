@@ -383,6 +383,7 @@ export class InvoicesService {
       servedBy: i.createdBy.fullName,
       workstation: i.workstation?.name ?? null,
       notes: i.notes,
+      invoiceNote: i.invoiceNote,
       quotation: i.quotation
         ? { id: i.quotation.id, label: `${quoteName(i.quotation)} ${quoteLabel(i.quotation)}` }
         : null,

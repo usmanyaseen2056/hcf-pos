@@ -16,6 +16,7 @@ import {
   dayColumn,
   shopDate,
   addDays,
+  INVOICE_NOTE_MAX,
 } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
@@ -49,10 +50,22 @@ const note = z
   .nullish()
   .transform((v) => v || null);
 
+/**
+ * "Note on invoice" (client 2026-12-20): one line typed at checkout, printed above the footer of
+ * the invoice's last page; empty = none. Saved with the invoice and frozen with it.
+ */
+export const invoiceNote = z
+  .string()
+  .transform((v) => v.replace(/\s+/g, ' ').trim())
+  .pipe(z.string().max(INVOICE_NOTE_MAX, `Note on invoice: at most ${INVOICE_NOTE_MAX} characters`))
+  .nullish()
+  .transform((v) => v || null);
+
 export const ConfirmSchema = CartSchema.extend({
   customerId: z.uuid({ message: 'Choose the customer' }),
   approvalToken: z.string().max(100).nullish(),
   notes: note,
+  invoiceNote,
   estimateId: z.uuid().nullish(),
   /** "Payment Due" printed on the invoice; default invoice date + Settings days (client 2026-12-12). */
   paymentDueDate: z.iso.date().nullish(),
@@ -236,6 +249,7 @@ export class SalesService {
         taxTotal: t.taxTotal,
         total: t.total,
         notes: input.notes ?? null,
+        invoiceNote: input.invoiceNote ?? null,
         quotationId: from.quotationId ?? null,
         // Only services: nothing to deliver or pick up.
         ...(skuIds.length ? {} : { status: 'COMPLETED' as const }),
@@ -1054,6 +1068,7 @@ export class SalesService {
       fulfilment?: ('DELIVERY' | 'PICKUP')[];
       delivery?: ConfirmInput['delivery'];
       notes?: string | null;
+      invoiceNote?: string | null;
       paymentDueDate?: string | null;
     },
     by: AuthContext,
@@ -1067,6 +1082,7 @@ export class SalesService {
       deliveryCharge: q.deliveryCharge.toFixed(2),
       approvalToken: null,
       notes: input.notes ?? null,
+      invoiceNote: input.invoiceNote ?? null,
       estimateId: null,
       paymentDueDate: input.paymentDueDate ?? today,
       delivery: input.delivery ?? null,

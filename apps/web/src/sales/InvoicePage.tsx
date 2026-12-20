@@ -141,6 +141,11 @@ export function InvoicePage({ me }: { me: Me }) {
               </span>
             ) : null}
           </p>
+          {i.invoiceNote ? (
+            <p style={{ margin: '4px 0 0' }} data-testid="invoice-note">
+              Note on invoice: <strong>{i.invoiceNote}</strong>
+            </p>
+          ) : null}
         </div>
         <span
           className={`pill ${i.status === 'CANCELLED' ? 'pill--danger' : balance.isZero() ? 'pill--ok' : 'pill--warn'}`}

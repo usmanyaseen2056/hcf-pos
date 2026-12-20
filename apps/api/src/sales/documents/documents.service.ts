@@ -97,7 +97,6 @@ export class DocumentsService {
         logoDataUrl: logo ? `data:${logo.mimeType};base64,${logo.bytes.toString('base64')}` : null,
         returnPolicy: s.returnPolicyText,
         thankYou: s.thankYouText,
-        invoiceNote: s.invoiceNote,
       },
     };
   }
@@ -170,6 +169,7 @@ export class DocumentsService {
                 ? 'On receipt'
                 : longDate(i.paymentDueDate, 'UTC'),
             deliveryDate,
+            note: i.invoiceNote,
             fromEstimate: i.quotation
               ? { title: quoteName(i.quotation), label: quoteLabel(i.quotation) }
               : null,

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_INVOICE_NOTE, DEFAULT_TERMS_TEXT, PREVIOUS_TERMS_TEXT } from './terms.js';
+import {
+  DEFAULT_TERMS_TEXT,
+  INVOICE_NOTE_EXAMPLE,
+  INVOICE_NOTE_MAX,
+  PREVIOUS_TERMS_TEXT,
+} from './terms.js';
 
 describe('the client’s Terms & Conditions (2026-12-12)', () => {
   it('has the heading, an empty line, then the client’s text from first to last word', () => {
@@ -27,7 +32,8 @@ describe('the client’s Terms & Conditions (2026-12-12)', () => {
     );
   });
 
-  it('has the default invoice note (2026-12-20)', () => {
-    expect(DEFAULT_INVOICE_NOTE).toBe('Our delivery team will call you before delivery.');
+  it('the note on invoice: an example for the empty box, at most 150 characters (2026-12-20)', () => {
+    expect(INVOICE_NOTE_EXAMPLE).toBe('Our delivery team will call you before delivery.');
+    expect(INVOICE_NOTE_MAX).toBe(150);
   });
 });

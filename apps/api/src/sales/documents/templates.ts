@@ -18,8 +18,6 @@ export interface Business {
   logoDataUrl: string | null;
   returnPolicy: string;
   thankYou: string | null;
-  /** One line under the invoice totals (Settings); empty = not printed (client 2026-12-20). */
-  invoiceNote?: string | null;
 }
 
 export const esc = (v: string | number | null | undefined): string =>
@@ -71,6 +69,7 @@ const STYLE = `
   .terms .heading { font-size: 9px; }
   .terms .thanks { margin-top: 5px; font-size: 9.5px; }
   .signline { display: flex; gap: 36px; margin-top: 18px; font-size: 10.5px; }
+  .endnote { text-align: center; font-weight: bold; font-size: 11pt; margin: 16px 0 2px; }
   .signline .blank { display: inline-block; border-bottom: 1px solid #141414; height: 1em; vertical-align: bottom; }
   .box { width: 14px; height: 14px; border: 1px solid #141414; display: inline-block; }
 `;
@@ -131,17 +130,20 @@ export function totalsTable(rows: [string, string, string?][]): string {
 /**
  * The end of the invoice and the estimate (client 2026-12-20): the Terms & Conditions of Settings →
  * Business & invoice as written (a first line followed by an empty line is its bold heading), in
- * small print, then the customer's signature line. One block that is never split; PdfService puts it
+ * small print, then the customer's signature line, then the invoice's "Note on invoice" if any
+ * (centred, bold, just above the page footer). One block that is never split; PdfService puts it
  * at the bottom of the last page (id "page-end").
  */
-export function endBlockHtml(b: Business, withThanks = false): string {
+export function endBlockHtml(b: Business, withThanks = false, note?: string | null): string {
   const text = b.returnPolicy.replace(/\r\n/g, '\n').trim();
   const [, heading, rest] = /^([^\n]+)\n[ \t]*\n([\s\S]+)$/.exec(text) ?? [];
   return `<div id="page-end" class="endblock"><div class="terms">${
     heading ? `<p class="heading"><strong>${esc(heading)}</strong></p>` : ''
   }<p>${esc((rest ?? text).trim())}</p>${
     withThanks && b.thankYou ? `<p class="thanks">${esc(b.thankYou)}</p>` : ''
-  }</div><div class="signline"><span>Customer signature: <span class="blank" style="width:250px"></span></span><span>Date: <span class="blank" style="width:130px"></span></span></div></div>`;
+  }</div><div class="signline"><span>Customer signature: <span class="blank" style="width:250px"></span></span><span>Date: <span class="blank" style="width:130px"></span></span></div>${
+    note?.trim() ? `<p class="endnote">${esc(note.trim())}</p>` : ''
+  }</div>`;
 }
 
 // ── Invoice (client 2026-12-12: the client's own Wave-style invoice) ──────────
@@ -167,6 +169,8 @@ export interface InvoiceDoc {
   paymentDue: string;
   /** Header (client 2026-12-20): "December 22, 2026", "Pickup" or "To be scheduled". */
   deliveryDate: string;
+  /** "Note on invoice", typed at checkout (client 2026-12-20); null = none. */
+  note?: string | null;
   /** Made from an estimate (client 2026-12-12): "From estimate E-18". */
   fromEstimate?: { title: string; label: string } | null;
   customer: { name: string; addressLines: string[]; phone: string | null };
@@ -220,7 +224,6 @@ const INVOICE_STYLE = `
   .tot td.v { width: 110px; white-space: nowrap; }
   .tot tr.b td { font-weight: bold; }
   .tot tr.line td { border-top: 2px solid #ddd; }
-  .inote { text-align: right; font-size: 10px; color: #555; margin: 6px 0 0; }
 `;
 
 export function invoiceHtml(b: Business, d: InvoiceDoc): string {
@@ -297,8 +300,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
       )
       .join('')}</tbody></table>
     <table class="tot"><tbody>${rows.join('')}</tbody></table>
-    ${b.invoiceNote?.trim() ? `<p class="inote">${esc(b.invoiceNote.trim())}</p>` : ''}
-    ${endBlockHtml(b, true)}
+    ${endBlockHtml(b, true, d.note)}
   </body></html>`;
 }
 
