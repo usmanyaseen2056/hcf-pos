@@ -99,11 +99,15 @@ foreach ($local in @('.env', 'data', 'backups', 'secrets', 'test')) {
 }
 Check (Test-Path (Join-Path $Package 'apps\web\dist\index.html')) 'it has the built screens'
 Check (Test-Path (Join-Path $Package 'scripts\windows\install.ps1')) 'it has the install scripts'
+Check ((Get-Content (Join-Path $Package 'PACKAGE.txt') -Raw) -match 'Commit: ') 'PACKAGE.txt names the commit'
+Check ((Test-Path (Join-Path $Package 'RESTORE.md')) -and (Test-Path (Join-Path $Package 'GO-LIVE-CHECKLIST.md'))) 'it has RESTORE.md and GO-LIVE-CHECKLIST.md'
 
 Step 'install.ps1 (unattended, real PostgreSQL 16)'
 Run-Script (Join-Path $Package 'scripts\windows\install.ps1') @(
   '-PackageDir', $Package, '-PostgreSQLInstaller', $PgInstaller,
   '-StartingInvoiceNumber', '1001', '-ShopLanCidrs', '10.0.0.0/8')
+
+Check (Test-Path (Join-Path $AppDir 'INSTALLED.txt')) 'the installer finished only after the app answered its health check'
 
 Step 'health.ps1'
 Check (Wait-Healthy) 'the app and PostgreSQL run and /api/health says ok'

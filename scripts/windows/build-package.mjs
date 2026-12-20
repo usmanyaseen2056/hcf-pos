@@ -1,4 +1,4 @@
-import { cp, mkdir, rm, stat } from 'node:fs/promises';
+import { access, cp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -43,14 +43,42 @@ await cp(join(root, 'apps', 'web', 'dist'), join(out, 'apps', 'web', 'dist'), { 
 await cp(join(root, 'scripts', 'windows'), join(out, 'scripts', 'windows'), { recursive: true });
 await cp(join(root, '.env.example'), join(out, '.env.example'));
 await cp(join(root, 'docs', 'WINDOWS-INSTALL.md'), join(out, 'WINDOWS-INSTALL.md'));
+// The papers the installer needs at the shop, next to the install guide.
+await cp(join(root, 'docs', 'RESTORE.md'), join(out, 'RESTORE.md'));
+await cp(join(root, 'docs', 'GO-LIVE-CHECKLIST.md'), join(out, 'GO-LIVE-CHECKLIST.md'));
 
-const marker = join(out, 'PACKAGE.txt');
+// A package built on Windows must hold Windows' password library, or nobody can sign in at the shop.
+const argon2 = join(out, 'apps', 'api', 'node_modules', '@node-rs', 'argon2-win32-x64-msvc');
+if (process.platform === 'win32') {
+  try {
+    await access(argon2);
+  } catch {
+    console.error(
+      '\nSTOP: the package has no Windows password library (@node-rs/argon2-win32-x64-msvc).\n' +
+        'Delete the node_modules folder, run "pnpm install" again, then "pnpm deploy:windows".',
+    );
+    process.exit(1);
+  }
+}
+
+/** Which code this is: the git commit when there is a .git folder (a GitHub "Download ZIP" has none). */
+function commitOf() {
+  const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
+  const sha = git.status === 0 ? git.stdout.trim() : '';
+  return /^[0-9a-f]{40}$/.test(sha)
+    ? sha
+    : 'unknown (built from a ZIP without git: write down the commit shown on GitHub for the branch)';
+}
 await stat(join(out, 'apps', 'api'));
-await import('node:fs/promises').then(({ writeFile }) =>
-  writeFile(
-    marker,
-    'Home Comfort POS Windows package\nBuild time: ' + new Date().toISOString() + '\n',
-  ),
+await writeFile(
+  join(out, 'PACKAGE.txt'),
+  [
+    'Home Comfort POS Windows package',
+    `Commit: ${commitOf()}`,
+    `Built: ${new Date().toISOString()} (UTC)`,
+    `Built on: ${process.platform}-${process.arch}, Node ${process.version}`,
+    '',
+  ].join('\r\n'),
 );
 console.log(`Windows package ready: ${out}`);
 if (process.platform !== 'win32')
