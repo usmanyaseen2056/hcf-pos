@@ -32,6 +32,16 @@ powershell -ExecutionPolicy Bypass -File .\HCF-POS\scripts\windows\install.ps1 `
   -ShopLanCidrs "192.168.1.0/24"
 ```
 
+Before it asks anything or changes anything, the installer checks the PC and stops with a plain
+message if:
+
+- another PostgreSQL is running or starts at boot ("Port 5432 is used by PostgreSQL …"): open
+  `services.msc`, stop that service, set its Startup type to **Manual**, then run the command again;
+- another program uses port 5432;
+- Node.js is missing or not version 22 and no `-NodeInstaller` was given (with it, Node.js 22 is
+  installed for you);
+- Home Comfort POS is already installed (use `upgrade.ps1` instead).
+
 The installer:
 
 - asks you to **choose a password for the PostgreSQL superuser "postgres"** (at least 12
@@ -49,7 +59,13 @@ The installer:
 - starts the app sequence at the starting invoice number;
 - creates the shop-LAN firewall rule restricted to the exact subnet you supplied;
 - protects `.env`, secrets, uploaded data and backups from normal Windows users;
-- restarts the app automatically after a failure.
+- restarts the app automatically after a failure;
+- waits up to 2 minutes for the app to answer its health check, and only then says
+  **"Installation finished"**. If the app does not answer, it shows the end of the app's log: send
+  those lines.
+
+**If the install stops half-way**, fix what the message says and run the same command again. The
+PostgreSQL it already installed is reused: type the **same "postgres" password** as the first time.
 
 Do not use the demo seed on the real PC.
 

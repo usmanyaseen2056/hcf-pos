@@ -25,18 +25,32 @@ const password = randomBytes(16).toString('hex');
 const superUrl = testDatabaseUrl();
 const appUrl = withDatabase(withUser(superUrl, role, password), appDb);
 
-/** psql's :"name" / :'name' variables, as install.ps1 passes them with -v. */
-function roleSql(): string[] {
-  const vars: Record<string, string> = { app_role: role, app_db: appDb, app_password: password };
-  return readFileSync(ROLE_SQL, 'utf8')
+/**
+ * app-role.sql as psql runs it: :"name" / :'name' variables (install.ps1 passes them with -v), and
+ * \gexec (run the query, then run each value it returns as a statement).
+ */
+function roleSql(pw = password): { sql: string; gexec: boolean }[] {
+  const vars: Record<string, string> = { app_role: role, app_db: appDb, app_password: pw };
+  const parts = readFileSync(ROLE_SQL, 'utf8')
     .replace(/:"(\w+)"/g, (_, k: string) => `"${vars[k]}"`)
     .replace(/:'(\w+)'/g, (_, k: string) => `'${vars[k]}'`)
     .split('\n')
     .filter((l) => !l.trim().startsWith('--'))
     .join('\n')
-    .split(';')
-    .map((s) => s.trim())
-    .filter(Boolean);
+    .split(/(;|\\gexec)/);
+  const out: { sql: string; gexec: boolean }[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const sql = parts[i]!.trim();
+    if (sql) out.push({ sql, gexec: parts[i + 1] === '\\gexec' });
+  }
+  return out;
+}
+
+async function runRoleSql(db: pg.Client, pw = password): Promise<void> {
+  for (const { sql, gexec } of roleSql(pw)) {
+    const r = await db.query<Record<string, string>>(sql);
+    if (gexec) for (const row of r.rows) for (const v of Object.values(row)) await db.query(v);
+  }
 }
 
 async function asSuper<T>(database: string, fn: (db: pg.Client) => Promise<T>): Promise<T> {
@@ -63,9 +77,7 @@ let work = '';
 
 beforeAll(async () => {
   work = await mkdtemp(join(tmpdir(), 'hcf-db-account-'));
-  await asSuper('postgres', async (db) => {
-    for (const statement of roleSql()) await db.query(statement);
-  });
+  await asSuper('postgres', (db) => runRoleSql(db));
 }, 60_000);
 
 afterAll(async () => {
@@ -180,4 +192,22 @@ describe('the app database account', () => {
     );
     expect(r.rows[0]).toEqual({ name: 'Restored shop', owner: role });
   }, 120_000);
+
+  it('a second install run (after a failed one) works: same account and data, new password', async () => {
+    const newPassword = randomBytes(16).toString('hex');
+    await asSuper('postgres', (db) => runRoleSql(db, newPassword));
+    const newUrl = withDatabase(withUser(superUrl, role, newPassword), appDb);
+    const db = new pg.Client({ connectionString: newUrl });
+    await db.connect();
+    try {
+      const r = await db.query<{ name: string; s: boolean }>(
+        `SELECT "businessName" AS name, (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS s
+           FROM "BusinessSettings" WHERE id = 1`,
+      );
+      expect(r.rows[0]).toEqual({ name: 'Restored shop', s: false });
+    } finally {
+      await db.end();
+    }
+    await expect(asApp(appDb, () => Promise.resolve())).rejects.toThrow(/password authentication/);
+  });
 });

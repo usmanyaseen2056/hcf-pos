@@ -1,5 +1,18 @@
 # Changelog
 
+## Safer install on the main PC (2026-12-20)
+
+- The installer checks the PC first, before asking or changing anything: another PostgreSQL running
+  or starting at boot, or anything else on port 5432, stops it with a plain message saying what to
+  do. Node.js must be version 22 (it installs Node.js 22 from `-NodeInstaller`, or says where to get it).
+- If an install stops half-way, running it again works: the PostgreSQL 16 and the app service it
+  made are reused, and the database account step can run twice.
+- The installer says "Installation finished" only after the app answers its health check (up to
+  2 minutes); otherwise it shows the end of the app's log.
+- The upgrade's health check now really reports its result (and is tried for up to 2 minutes).
+- The package's `PACKAGE.txt` names the commit and build date; a package built on Windows without
+  the Windows password library stops the build; `RESTORE.md` and `GO-LIVE-CHECKLIST.md` are in it.
+
 ## The Windows package is built on the Windows test laptop (2026-12-19)
 
 - No GitHub billing for Windows minutes: the package is built on the Windows 11 test laptop from a
