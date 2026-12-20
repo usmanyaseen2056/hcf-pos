@@ -1,3 +1,5 @@
+// First: .env must be read before any library loads (see load-env.ts).
+import './load-env.js';
 import os from 'node:os';
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';

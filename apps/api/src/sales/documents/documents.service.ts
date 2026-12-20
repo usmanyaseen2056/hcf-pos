@@ -125,6 +125,20 @@ export class DocumentsService {
         const delivery = i.deliveries.find(
           (d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY',
         );
+        // Header "Delivery date" (client 2026-12-20): the first booked delivery day; a sale with
+        // nothing to deliver is "Pickup"; a delivery without a day yet is "To be scheduled".
+        const deliveryDays = i.deliveries
+          .filter((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY' && d.scheduledDate)
+          .map((d) => d.scheduledDate!)
+          .sort((a, c) => a.getTime() - c.getTime());
+        const delivers =
+          i.deliveries.some((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY') ||
+          i.lines.some((l) => l.fulfilment === 'DELIVERY');
+        const deliveryDate = deliveryDays[0]
+          ? longDate(deliveryDays[0], 'UTC')
+          : delivers
+            ? 'To be scheduled'
+            : 'Pickup';
         const address = i.customer.addresses.find((a) => a.isDefault) ?? i.customer.addresses[0];
         const allocations = [...i.allocations].sort((a, c) => a.payment.number - c.payment.number);
         const allocated = allocations.reduce((t, a) => t.plus(a.amount.toString()), money('0'));
@@ -154,6 +168,8 @@ export class DocumentsService {
               columnDay(i.paymentDueDate) === shopDate(i.issuedAt, tz)
                 ? 'On receipt'
                 : longDate(i.paymentDueDate, 'UTC'),
+            deliveryDate,
+            note: i.invoiceNote,
             fromEstimate: i.quotation
               ? { title: quoteName(i.quotation), label: quoteLabel(i.quotation) }
               : null,

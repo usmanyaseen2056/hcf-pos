@@ -39,8 +39,10 @@ test('Business & invoice shows the client’s Terms & Conditions, editable', asy
   await openSettingsTab(page, 'Business & invoice');
   const terms = page.getByLabel(/Terms & conditions/);
   await expect(terms).toBeEditable();
+  // The note on invoice is typed per bill at checkout, not here (client 2026-12-20).
+  await expect(page.getByLabel(/Invoice note/)).toHaveCount(0);
   await expect(terms).toHaveValue(
-    /^TERMS & CONDITIONS – HOME COMFORT FURNITURE INC\.\n\nAll sales are final\.[\s\S]+statutory consumer rights remain protected\.$/,
+    /^TERMS & CONDITIONS – HOME COMFORT FURNITURE INC\.\n\nThank you for choosing Home Comfort Furniture![\s\S]+All sales are final\.[\s\S]+Calgary business!$/,
   );
 });
 
@@ -52,6 +54,6 @@ test('a new install (no business details yet) starts with the Terms & Conditions
   await openSettingsTab(page, 'Business & invoice');
   await expect(page.getByLabel('GST registration number')).toHaveValue('');
   await expect(page.getByLabel(/Terms & conditions/)).toHaveValue(
-    /All sales are final\.[\s\S]+statutory consumer rights remain protected\.$/,
+    /All sales are final\.[\s\S]+Statutory consumer rights remain protected\.[\s\S]+Calgary business!$/,
   );
 });

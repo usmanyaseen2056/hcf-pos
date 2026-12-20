@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  # "Run workflow" on GitHub (Actions → CI) also builds the Windows package to download.
+  workflow_dispatch:
 
 jobs:
   # Lint, typecheck, unit tests and build on both systems we use:
@@ -14,7 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Windows only on "Run workflow" (Actions → CI): the account has no billing for Windows
+        # minutes, so pushes run Ubuntu only (owner 2026-12-19). The Windows package is built and
+        # tested on the Windows laptop instead (docs/BUILD-ON-WINDOWS.md).
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
 
     steps:
       - uses: actions/checkout@v5
@@ -69,7 +74,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Windows only on "Run workflow" (Actions → CI): the account has no billing for Windows
+        # minutes, so pushes run Ubuntu only (owner 2026-12-19). The Windows package is built and
+        # tested on the Windows laptop instead (docs/BUILD-ON-WINDOWS.md).
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
 
     env:
       NODE_ENV: test
@@ -127,12 +135,21 @@ jobs:
   # The real install on a clean Windows PC (CLAUDE.md: production is the client's Windows 11 PCs):
   # install.ps1 with the official PostgreSQL 16 installer, health.ps1, sign-in over HTTP, a backup,
   # upgrade.ps1 (backup first) and restore.ps1 into a fresh database. Windows PowerShell 5.1.
+  #
+  # Only on "Run workflow". The package that passed is kept to download: run on a version tag
+  # (v1.0.1 …) it is attached to a GitHub Release; on a branch it is a 3-day download. Without
+  # GitHub billing the package is built on the Windows laptop instead (docs/BUILD-ON-WINDOWS.md).
   windows-install:
     name: Windows install smoke test
+    # Only on "Run workflow" (no billing for Windows minutes; owner 2026-12-19).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    permissions:
+      contents: write # only used to create the Release on a version tag
     env:
       PG_INSTALLER_URL: https://get.enterprisedb.com/postgresql/postgresql-16.11-1-windows-x64.exe
+      KEEP_PACKAGE: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -149,6 +166,18 @@ jobs:
 
       - name: Build the Windows package (what goes on the USB stick)
         run: pnpm deploy:windows
+
+      # Zipped before the test installs from it, so the zip is the package exactly as built.
+      - name: Zip the package
+        if: env.KEEP_PACKAGE == 'true'
+        shell: powershell
+        run: |
+          $name = "HCF-POS-windows-$($env:GITHUB_REF_NAME -replace '[^A-Za-z0-9._-]', '-')-$($env:GITHUB_SHA.Substring(0, 7)).zip"
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f "dist\windows\$name" -C dist\windows HCF-POS
+          if ($LASTEXITCODE -ne 0) { throw 'zip failed' }
+          # Plain ASCII: Windows PowerShell 5.1's "utf8" would start the file with a byte-order mark.
+          [System.IO.File]::AppendAllText($env:GITHUB_ENV, "PACKAGE_ZIP=dist\windows\$name`n", [System.Text.Encoding]::ASCII)
+          Get-Item "dist\windows\$name" | Format-List Name, Length
 
       - name: Cache the PostgreSQL 16 installer
         id: pgcache
@@ -169,3 +198,29 @@ jobs:
         run: >
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\ci\windows-install-smoke.ps1
           -Package "$env:GITHUB_WORKSPACE\dist\windows\HCF-POS" -PgInstaller "$env:RUNNER_TEMP\pg16.exe"
+
+      # Only a package that passed the whole install test is kept.
+      - name: Keep the tested package (download for 3 days)
+        if: env.KEEP_PACKAGE == 'true' && !startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: HCF-POS-windows-package
+          path: ${{ env.PACKAGE_ZIP }}
+          retention-days: 3
+          compression-level: 0 # already a zip
+
+      - name: Attach the tested package to the Release (version tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          Windows package for the main PC, built and install-tested on Windows by CI.
+          Copy to the USB stick: this zip (unzip it to C:\HCF-Install on the main PC), plus
+          - PostgreSQL 16 for Windows: $env:PG_INSTALLER_URL
+          - Node.js 22 LTS for Windows (.msi): https://nodejs.org/en/download
+          Then follow WINDOWS-INSTALL.md (inside the zip) and docs/GO-LIVE-CHECKLIST.md.
+          "@
+          gh release create $env:GITHUB_REF_NAME $env:PACKAGE_ZIP --title "HCF POS $env:GITHUB_REF_NAME" --notes $notes
+          if ($LASTEXITCODE -ne 0) { throw 'creating the release failed' }

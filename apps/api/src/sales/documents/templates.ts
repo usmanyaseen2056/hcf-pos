@@ -63,10 +63,14 @@ const STYLE = `
   .sign { display: flex; gap: 24px; margin-top: 28px; }
   .guarantee { margin: 10px 0 0; padding: 8px 12px; border: 1px solid #b8913a; font-size: 12px; letter-spacing: 0.02em; }
   .sign div { flex: 1; border-top: 1px solid #141414; padding-top: 4px; font-size: 10px; color: #555; }
-  .terms { margin-top: 22px; color: #444; page-break-inside: avoid; }
-  .terms h3 { font-size: 12px; margin: 0 0 4px; color: #444; }
-  .terms p { margin: 0 0 4px; font-size: 10px; line-height: 1.4; white-space: pre-line; }
-  .terms .thanks { margin-top: 8px; font-size: 11.5px; }
+  .endblock { margin-top: 18px; break-inside: avoid; page-break-inside: avoid; }
+  .terms { color: #444; border-top: 1px solid #ddd; padding-top: 6px; }
+  .terms p { margin: 0 0 3px; font-size: 8.5px; line-height: 1.35; white-space: pre-line; }
+  .terms .heading { font-size: 9px; }
+  .terms .thanks { margin-top: 5px; font-size: 9.5px; }
+  .signline { display: flex; gap: 36px; margin-top: 18px; font-size: 10.5px; }
+  .endnote { text-align: center; font-weight: bold; font-size: 11pt; margin: 16px 0 2px; }
+  .signline .blank { display: inline-block; border-bottom: 1px solid #141414; height: 1em; vertical-align: bottom; }
   .box { width: 14px; height: 14px; border: 1px solid #141414; display: inline-block; }
 `;
 
@@ -124,16 +128,21 @@ export function totalsTable(rows: [string, string, string?][]): string {
 }
 
 /**
- * Notes / Terms at the end of the invoice and the estimate: the text of Settings → Business &
- * invoice as written. A first line followed by an empty line is its heading (bold).
+ * The end of the invoice and the estimate (client 2026-12-20): the Terms & Conditions of Settings →
+ * Business & invoice as written (a first line followed by an empty line is its bold heading), in
+ * small print, then the customer's signature line, then the invoice's "Note on invoice" if any
+ * (centred, bold, just above the page footer). One block that is never split; PdfService puts it
+ * at the bottom of the last page (id "page-end").
  */
-export function termsHtml(b: Business, withThanks = false): string {
+export function endBlockHtml(b: Business, withThanks = false, note?: string | null): string {
   const text = b.returnPolicy.replace(/\r\n/g, '\n').trim();
   const [, heading, rest] = /^([^\n]+)\n[ \t]*\n([\s\S]+)$/.exec(text) ?? [];
-  return `<div class="terms"><h3>Notes / Terms</h3>${
+  return `<div id="page-end" class="endblock"><div class="terms">${
     heading ? `<p class="heading"><strong>${esc(heading)}</strong></p>` : ''
   }<p>${esc((rest ?? text).trim())}</p>${
     withThanks && b.thankYou ? `<p class="thanks">${esc(b.thankYou)}</p>` : ''
+  }</div><div class="signline"><span>Customer signature: <span class="blank" style="width:250px"></span></span><span>Date: <span class="blank" style="width:130px"></span></span></div>${
+    note?.trim() ? `<p class="endnote">${esc(note.trim())}</p>` : ''
   }</div>`;
 }
 
@@ -158,6 +167,10 @@ export interface InvoiceDoc {
   date: string;
   /** "December 12, 2026", or "On receipt" when due the day of the invoice. */
   paymentDue: string;
+  /** Header (client 2026-12-20): "December 22, 2026", "Pickup" or "To be scheduled". */
+  deliveryDate: string;
+  /** "Note on invoice", typed at checkout (client 2026-12-20); null = none. */
+  note?: string | null;
   /** Made from an estimate (client 2026-12-12): "From estimate E-18". */
   fromEstimate?: { title: string; label: string } | null;
   customer: { name: string; addressLines: string[]; phone: string | null };
@@ -271,7 +284,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
         ${d.fromEstimate ? `<tr><td class="k">From ${esc(d.fromEstimate.title.toLowerCase())}:</td><td>${esc(d.fromEstimate.label)}</td></tr>` : ''}
         <tr><td class="k">Invoice Date:</td><td>${esc(d.date)}</td></tr>
         <tr><td class="k">Payment Due:</td><td>${esc(d.paymentDue)}</td></tr>
-        <tr class="due"><td class="k">Amount Due (CAD):</td><td>${$(d.amountDue)}</td></tr>
+        <tr class="due"><td class="k">Delivery date:</td><td>${esc(d.deliveryDate)}</td></tr>
       </tbody></table>
     </div>
     <table class="items"><thead><tr><th>Items</th><th class="qty">Quantity</th><th class="num">Price</th>${
@@ -287,7 +300,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
       )
       .join('')}</tbody></table>
     <table class="tot"><tbody>${rows.join('')}</tbody></table>
-    ${termsHtml(b, true)}
+    ${endBlockHtml(b, true, d.note)}
   </body></html>`;
 }
 
@@ -444,7 +457,7 @@ export function estimateHtml(b: Business, e: EstimateDoc): string {
       ['Estimated total', `≈ ${$(e.total)}`, 'grand'],
     ])}
     <div class="foot"><p>Estimate — the price may change. A quotation gives a fixed price.</p></div>
-    ${termsHtml(b)}`,
+    ${endBlockHtml(b)}`,
   );
 }
 
@@ -529,10 +542,9 @@ function estimateDocHtml(b: Business, q: QuotationDoc, lines: DocLine[]): string
       [`GST ${q.taxRatePct}%`, n(q.taxTotal)],
       ['Estimate total (CAD)', $(q.total), 'grand'],
     ])}
-    <p style="margin-top:16px">I accept this estimate at the prices above.</p>
-    <div class="sign"><div>Customer signature</div><div>Print name</div><div>Date</div></div>
     <div class="foot"><p>Estimate ${label} — fixed price until ${esc(q.validUntil)}. Not an invoice.</p></div>
-    ${termsHtml(b)}`,
+    <p style="margin-top:12px">I accept this estimate at the prices above.</p>
+    ${endBlockHtml(b)}`,
   );
 }
 

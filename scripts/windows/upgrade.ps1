@@ -51,9 +51,18 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Base seed failed.' }
   Pop-Location
   Start-Service -Name $serviceName
-  Start-Sleep -Seconds 15
-  & (Join-Path $PSScriptRoot 'health.ps1')
-  if ($LASTEXITCODE -ne 0) { Write-Host "The app did not answer the health check yet (code $LASTEXITCODE). Wait a minute and run health.ps1 again." -ForegroundColor Yellow }
+  # health.ps1 ends with "exit <code>": run it as its own PowerShell, so its code reaches us in
+  # $LASTEXITCODE (and its exit cannot end this script). Tried for up to 2 minutes.
+  $health = Join-Path $PSScriptRoot 'health.ps1'
+  $healthCode = -1
+  for ($i = 0; $i -lt 12 -and $healthCode -ne 0; $i++) {
+    Start-Sleep -Seconds 10
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $health
+    $healthCode = $LASTEXITCODE
+  }
+  if ($healthCode -ne 0) {
+    Write-Host "The app did not answer the health check within 2 minutes (code $healthCode). Wait a minute and run health.ps1 again; if it still fails, send the newest file in $AppDir\logs." -ForegroundColor Yellow
+  }
   Write-Host "Upgrade finished. Pre-upgrade backup: $upgradeDir" -ForegroundColor Green
 } catch {
   if ($service) { Start-Service -Name $serviceName -ErrorAction SilentlyContinue }

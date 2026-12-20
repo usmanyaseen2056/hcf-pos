@@ -1,11 +1,12 @@
 <#
 Windows install smoke test (GitHub Actions, windows-latest, Windows PowerShell 5.1).
 
-On a clean runner, the way the main PC is set up:
-  install.ps1 (real PostgreSQL 16 installer, unattended) -> health.ps1 -> checks (service starts at
-  boot, folders locked, app database account is not a superuser) -> first Owner + sign-in over HTTP
-  -> backup -> upgrade.ps1 (backup first) -> restore.ps1 into a fresh database -> sign-in again,
-  the data from the backup is back -> the sign-in limit is on.
+On a clean runner, the way the main PC is set up: the package is checked (Windows password library,
+  nothing from the build machine) -> install.ps1 (real PostgreSQL 16 installer, unattended) ->
+  health.ps1 -> checks (service starts at boot, folders locked, app database account is not a
+  superuser) -> first Owner + sign-in over HTTP -> backup -> upgrade.ps1 (backup first) ->
+  restore.ps1 into a fresh database -> sign-in again, the data from the backup is back -> a sale and
+  its invoice PDF -> the sign-in limit is on.
 
 Never run this on the shop's PC: it installs services and creates a test Owner.
 #>
@@ -89,10 +90,24 @@ $v = Start-Process -FilePath $PgInstaller -ArgumentList '--version' -Wait -PassT
   -RedirectStandardOutput "$env:TEMP\pgver.out" -RedirectStandardError "$env:TEMP\pgver.err"
 Write-Host "--version exit $($v.ExitCode):"; Get-Content "$env:TEMP\pgver.out", "$env:TEMP\pgver.err" -ErrorAction SilentlyContinue
 
+Step 'The package (what goes on the USB stick)'
+$api = Join-Path $Package 'apps\api'
+Check (Test-Path (Join-Path $api 'node_modules\@node-rs\argon2-win32-x64-msvc')) 'it has the Windows password library (argon2 win32-x64)'
+Check (-not (Test-Path (Join-Path $api 'node_modules\@node-rs\argon2-darwin-x64'))) 'it has no Mac-only password library'
+foreach ($local in @('.env', 'data', 'backups', 'secrets', 'test')) {
+  Check (-not (Test-Path (Join-Path $api $local))) "it carries no $local from the build machine"
+}
+Check (Test-Path (Join-Path $Package 'apps\web\dist\index.html')) 'it has the built screens'
+Check (Test-Path (Join-Path $Package 'scripts\windows\install.ps1')) 'it has the install scripts'
+Check ((Get-Content (Join-Path $Package 'PACKAGE.txt') -Raw) -match 'Commit: ') 'PACKAGE.txt names the commit'
+Check ((Test-Path (Join-Path $Package 'RESTORE.md')) -and (Test-Path (Join-Path $Package 'GO-LIVE-CHECKLIST.md'))) 'it has RESTORE.md and GO-LIVE-CHECKLIST.md'
+
 Step 'install.ps1 (unattended, real PostgreSQL 16)'
 Run-Script (Join-Path $Package 'scripts\windows\install.ps1') @(
   '-PackageDir', $Package, '-PostgreSQLInstaller', $PgInstaller,
   '-StartingInvoiceNumber', '1001', '-ShopLanCidrs', '10.0.0.0/8')
+
+Check (Test-Path (Join-Path $AppDir 'INSTALLED.txt')) 'the installer finished only after the app answered its health check'
 
 Step 'health.ps1'
 Check (Wait-Healthy) 'the app and PostgreSQL run and /api/health says ok'
@@ -169,6 +184,27 @@ Check ($r.code -eq 0 -and $r.out.Trim() -eq 'hcf_app') 'the restored database st
 $acl = (& icacls.exe (Join-Path $AppDir 'data') | Out-String)
 Check ($acl -match [regex]::Escape("NT SERVICE\$AppService") -and -not ($acl -match 'BUILTIN\\Users|Everyone')) 'the restored data folder has the app''s rights only'
 
+Step 'A sale and its invoice PDF (Chromium printing on Windows)'
+$customer = Post '/customers' @{ firstName = 'Test'; lastName = 'Customer'; phone = '(403) 555-0101'; type = 'REGULAR' } $session
+$services = Invoke-RestMethod -Uri "$Base/sales/services" -Headers $H -WebSession $session
+$assembly = $services | Where-Object { $_.name -eq 'Assembly' } | Select-Object -First 1
+Check ($null -ne $assembly) 'the base services are there (Assembly)'
+$sale = Post '/sales' @{ customerId = $customer.id; billDiscount = $null; deliveryCharge = '0';
+  lines = @(@{ kind = 'SERVICE'; serviceId = $assembly.id; price = '75.00'; quantity = 1; discount = $null }) } $session
+Check ($sale.number -eq 1001) "the first invoice has the starting number 1001 (got $($sale.number))"
+Check ($sale.total -eq '78.75') "75.00 + GST 3.75 = 78.75 (got $($sale.total))"
+$pdf = Join-Path $env:TEMP 'hcf-invoice.pdf'
+try {
+  Invoke-WebRequest -Uri "$Base/documents/invoice/$($sale.id).pdf" -Headers $H -WebSession $session -OutFile $pdf -UseBasicParsing
+  $head = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($pdf), 0, 5)
+  Check ($head -eq '%PDF-' -and (Get-Item $pdf).Length -gt 10000) "the invoice PDF was made ($((Get-Item $pdf).Length) bytes)"
+} catch {
+  Check $false "the invoice PDF was made ($($_.Exception.Message))"
+}
+Write-Host '  (Chromium for PDFs:)'
+Get-ChildItem (Join-Path $AppDir 'browsers') -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "       $($_.Name)" }
+& icacls.exe (Join-Path $AppDir 'browsers') | Select-Object -First 4 | ForEach-Object { Write-Host "       $_" }
+
 Step 'The sign-in limit is on in production'
 $limited = $false
 for ($i = 0; $i -lt 15 -and -not $limited; $i++) {
@@ -184,8 +220,8 @@ Check $limited 'too many sign-ins from one PC are refused (429)'
 Write-Host ''
 if ($Script:failures -gt 0) {
   Write-Host "$($Script:failures) check(s) failed." -ForegroundColor Red
-  Get-ChildItem (Join-Path $AppDir 'logs') -ErrorAction SilentlyContinue | ForEach-Object {
-    Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 40
+  Get-ChildItem (Join-Path $AppDir 'logs') -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "--- $($_.FullName)"; Get-Content $_.FullName -Tail 80
   }
   exit 1
 }

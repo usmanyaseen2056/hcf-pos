@@ -377,6 +377,7 @@ describe('8. Delivery companies', () => {
       number: 200,
       date: 'December 8, 2026',
       paymentDue: 'January 7, 2027',
+      deliveryDate: 'December 9, 2026',
       customer: { name: 'Sarah Thompson', addressLines: [], phone: null },
       lines: [],
       deliveryCharge: '79.00',

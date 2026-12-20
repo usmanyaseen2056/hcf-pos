@@ -8,7 +8,9 @@ administrator should run the installer. It creates no Windows user account and c
 1. Choose the front-counter PC that staff switch on first.
 2. Run Windows Update and restart when it asks.
 3. Give the PC a fixed IP address in the router. Note it, for example `192.168.1.20`.
-4. Copy the HCF-POS package to a folder such as `C:\HCF-Install`.
+4. Get the package: build it on a Windows PC with [BUILD-ON-WINDOWS.md](BUILD-ON-WINDOWS.md) (a
+   package built on the Mac lacks the Windows sign-in library). Put it in `C:\HCF-Install`, so
+   that `C:\HCF-Install\HCF-POS\scripts\windows\install.ps1` exists.
 5. Download the PostgreSQL 16 Windows `.exe` installer and the Node.js 22 `.msi` installer from their
 official sites. The app downloads Chromium during installation for PDF printing, so the main PC
 needs internet access during setup; normal sales do not need internet access.
@@ -22,13 +24,23 @@ it changes no Windows setting):
 
 ```powershell
 Set-Location C:\HCF-Install
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\install.ps1 `
+powershell -ExecutionPolicy Bypass -File .\HCF-POS\scripts\windows\install.ps1 `
   -PackageDir ".\HCF-POS" `
   -PostgreSQLInstaller "C:\Install\PostgreSQL-16.exe" `
   -NodeInstaller "C:\Install\node-v22.msi" `
   -StartingInvoiceNumber 184 `
   -ShopLanCidrs "192.168.1.0/24"
 ```
+
+Before it asks anything or changes anything, the installer checks the PC and stops with a plain
+message if:
+
+- another PostgreSQL is running or starts at boot ("Port 5432 is used by PostgreSQL …"): open
+  `services.msc`, stop that service, set its Startup type to **Manual**, then run the command again;
+- another program uses port 5432;
+- Node.js is missing or not version 22 and no `-NodeInstaller` was given (with it, Node.js 22 is
+  installed for you);
+- Home Comfort POS is already installed (use `upgrade.ps1` instead).
 
 The installer:
 
@@ -47,7 +59,13 @@ The installer:
 - starts the app sequence at the starting invoice number;
 - creates the shop-LAN firewall rule restricted to the exact subnet you supplied;
 - protects `.env`, secrets, uploaded data and backups from normal Windows users;
-- restarts the app automatically after a failure.
+- restarts the app automatically after a failure;
+- waits up to 2 minutes for the app to answer its health check, and only then says
+  **"Installation finished"**. If the app does not answer, it shows the end of the app's log: send
+  those lines.
+
+**If the install stops half-way**, fix what the message says and run the same command again. The
+PostgreSQL it already installed is reused: type the **same "postgres" password** as the first time.
 
 Do not use the demo seed on the real PC.
 
@@ -123,7 +141,7 @@ As a normal Windows account, try to open `C:\HCF-POS\.env`, `C:\HCF-POS\secrets`
 Copy the new package to the PC and run:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
+powershell -ExecutionPolicy Bypass -File C:\HCF-POS\scripts\windows\upgrade.ps1 -PackageDir "C:\HCF-Upgrade\HCF-POS"
 ```
 
 The upgrade stops the app, makes a database and data-folder backup, applies migrations, and starts

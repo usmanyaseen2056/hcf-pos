@@ -4,7 +4,7 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_TERMS_TEXT } from '@hcf/core';
+import { DEFAULT_TERMS_TEXT, PREVIOUS_TERMS_TEXT } from '@hcf/core';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { APP_HEADER, signIn, startTestApp, type TestApp } from './support/app.js';
@@ -59,12 +59,74 @@ describe('Terms & Conditions', () => {
     expect(s.returnPolicyText).toBe(DEFAULT_TERMS_TEXT);
   });
 
+  it('invoice header "Delivery date": to be scheduled, then the booked day; a pickup sale says Pickup', async () => {
+    expect((await pages('invoice', invoiceId))[0]).toContain('Delivery date: To be scheduled');
+    const last = await t.prisma.delivery.aggregate({ _max: { number: true } });
+    const location = await t.prisma.location.findFirstOrThrow();
+    await t.prisma.delivery.create({
+      data: {
+        number: (last._max.number ?? 0) + 1,
+        invoiceId,
+        type: 'DELIVERY',
+        scheduledDate: new Date('2026-12-22T00:00:00Z'),
+        fromLocationId: location.id,
+      },
+    });
+    expect((await pages('invoice', invoiceId))[0]).toContain('Delivery date: December 22, 2026');
+
+    const customerId = (await t.prisma.customer.findFirstOrThrow({ where: { firstName: 'Sarah' } }))
+      .id;
+    const skuId = (await t.prisma.sku.findUniqueOrThrow({ where: { code: 'MIL-3-GRY' } })).id;
+    const pickup = await post('/api/sales', {
+      customerId,
+      lines: [{ kind: 'ITEM', skuId, quantity: 1, discount: null, fulfilment: 'PICKUP' }],
+      billDiscount: null,
+      deliveryCharge: '0',
+    });
+    expect(pickup.status, JSON.stringify(pickup.body)).toBe(201);
+    const text = (await pages('invoice', pickup.body.id as string))[0]!;
+    expect(text).toContain('Delivery date: Pickup');
+    // No note typed on this bill: nothing printed above the footer.
+    expect(text).toMatch(/Customer signature: Date: Page 1 of 1/);
+  });
+
+  it('"Note on invoice": typed per bill, saved, shown, printed above the footer, never changed', async () => {
+    const customerId = (await t.prisma.customer.findFirstOrThrow({ where: { firstName: 'Sarah' } }))
+      .id;
+    const skuId = (await t.prisma.sku.findUniqueOrThrow({ where: { code: 'MIL-3-GRY' } })).id;
+    const cart = {
+      customerId,
+      lines: [{ kind: 'ITEM', skuId, quantity: 1, discount: null, fulfilment: 'DELIVERY' }],
+      billDiscount: null,
+      deliveryCharge: '0',
+    };
+    const tooLong = await post('/api/sales', { ...cart, invoiceNote: 'x'.repeat(151) });
+    expect(tooLong.status).toBe(400);
+    const sale = await post('/api/sales', {
+      ...cart,
+      invoiceNote: '  Our delivery team will call\nyou before delivery.  ',
+    });
+    expect(sale.status, JSON.stringify(sale.body)).toBe(201);
+    const id = sale.body.id as string;
+    const note = 'Our delivery team will call you before delivery.';
+    expect((await owner.get(`/api/invoices/${id}`)).body.invoiceNote).toBe(note);
+    const text = (await pages('invoice', id)).at(-1)!;
+    expect(text).toMatch(
+      /Customer signature: Date: Our delivery team will call you before delivery\. Page 1 of 1/,
+    );
+    // Issued invoices are frozen: the note can never change.
+    await expect(
+      t.prisma.invoice.update({ where: { id }, data: { invoiceNote: 'Changed' } }),
+    ).rejects.toThrow(/INVOICE_FROZEN/);
+  });
+
   it.each(['invoice', 'quotation'])('the %s PDF ends with the whole text', async (kind) => {
     const text = await pages(kind, kind === 'invoice' ? invoiceId : estimateId);
     const last = text.at(-1)!;
-    expect(last).toContain('Notes / Terms');
+    expect(last).not.toContain('Notes / Terms');
     expect(last).toContain('All sales are final');
-    expect(last).toContain('statutory consumer rights remain protected.');
+    expect(last).toContain('Statutory consumer rights remain protected.');
+    expect(last).toMatch(/Calgary business! .*Customer signature: Date:/);
     expect(last).toContain(oneLine);
     expect(text).toHaveLength(1); // a normal sale still fits on one page
   });
@@ -79,6 +141,7 @@ describe('Terms & Conditions', () => {
       .set(APP_HEADER)
       .send({ ...fields, returnPolicyText: 'Our own words <1>.' });
     expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
+    expect(fields).not.toHaveProperty('invoiceNote'); // a note per bill, not a setting
     for (const [kind, id] of [
       ['invoice', invoiceId],
       ['quotation', estimateId],
@@ -86,6 +149,7 @@ describe('Terms & Conditions', () => {
       const text = (await pages(kind, id)).join(' ');
       expect(text).toContain('Our own words <1>.');
       expect(text).not.toContain('All sales are final');
+      expect(text).toContain('Customer signature:');
     }
   });
 
@@ -109,12 +173,29 @@ describe('Terms & Conditions', () => {
     const stop = readFileSync(join(dir, '20261216200000_terms_full_stop', 'migration.sql'), 'utf8');
     await t.prisma.$executeRawUnsafe(stop);
     await t.prisma.$executeRawUnsafe(stop);
+    expect(await text()).toBe(PREVIOUS_TERMS_TEXT);
+    // The new wording (client 2026-12-20) replaces exactly the previous default; run twice.
+    const reword = readFileSync(
+      join(dir, '20261220100000_invoice_note_new_terms', 'migration.sql'),
+      'utf8',
+    ).replace(/^ALTER TABLE[\s\S]+?;\n/m, '');
+    await t.prisma.$executeRawUnsafe(reword);
+    await t.prisma.$executeRawUnsafe(reword);
     expect(await text()).toBe(DEFAULT_TERMS_TEXT);
     await t.prisma.businessSettings.update({
       where: { id: 1 },
       data: { returnPolicyText: 'Our own words, remain protected' },
     });
     await t.prisma.$executeRawUnsafe(stop);
+    await t.prisma.$executeRawUnsafe(reword);
     expect(await text()).toBe('Our own words, remain protected');
+    // An Owner who edited the previous default a little keeps their text.
+    const edited = PREVIOUS_TERMS_TEXT.replace('5 days', '7 days');
+    await t.prisma.businessSettings.update({
+      where: { id: 1 },
+      data: { returnPolicyText: edited },
+    });
+    await t.prisma.$executeRawUnsafe(reword);
+    expect(await text()).toBe(edited);
   });
 });

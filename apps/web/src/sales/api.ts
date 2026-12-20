@@ -187,6 +187,8 @@ export interface InvoiceDetail {
   issuedAt: string;
   /** "2027-01-07" — printed as "Payment Due" (client 2026-12-12). */
   paymentDueDate?: string;
+  /** "Note on invoice" typed at checkout (client 2026-12-20). */
+  invoiceNote?: string | null;
   status: 'ISSUED' | 'PARTIALLY_FULFILLED' | 'COMPLETED' | 'CANCELLED';
   servedBy: string;
   workstation: string | null;

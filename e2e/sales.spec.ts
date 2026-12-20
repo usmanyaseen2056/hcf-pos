@@ -282,6 +282,31 @@ test('payment due on the sale: On receipt (default) / 15 / 30 days / pick a date
   await expect(page.getByTestId('invoice-payment-due')).toContainText('payment due 2099-03-15');
 });
 
+test('a cashier types a "Note on invoice" for this bill: saved and shown on the invoice', async ({
+  page,
+}) => {
+  await signIn(page, AYESHA);
+  await openPos(page);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await chooseCustomer(page, 'Sarah Thompson');
+  const note = page.getByTestId('pos-invoice-note');
+  await expect(note).toHaveValue(''); // empty by default
+  await expect(note).toHaveAttribute('placeholder', /Our delivery team will call you/);
+  await expect(note).toHaveAttribute('maxlength', '150');
+  await note.fill('Please call before 5 pm.');
+  await page.getByTestId('pos-confirm').click();
+  await expect(page.getByTestId('pay-balance')).toBeVisible();
+  await page.goto(page.url().replace(/\/pay$/, ''));
+  await expect(page.getByTestId('invoice-note')).toHaveText(
+    'Note on invoice: Please call before 5 pm.',
+  );
+  // The next sale starts without a note.
+  await openPos(page);
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await expect(page.getByTestId('pos-invoice-note')).toHaveValue('');
+});
+
 test('06-1. estimate, the Wave steps: create → approve → send → edit (back to Draft) → approve → send → accept → convert, same total', async ({
   page,
 }) => {

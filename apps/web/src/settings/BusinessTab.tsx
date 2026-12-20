@@ -160,7 +160,7 @@ export function BusinessTab() {
             </select>
           </FormField>
           <FormField
-            label="Terms & conditions (printed as Notes / Terms on invoices and estimates)"
+            label="Terms & conditions (printed small at the end of invoices and estimates)"
             htmlFor="b-policy"
             error={e.returnPolicyText}
           >

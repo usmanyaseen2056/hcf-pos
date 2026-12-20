@@ -16,6 +16,7 @@ apps/api/e2e-data/
 apps/api/backups/
 apps/api/secrets/
 apps/api/test-backups/
+apps/api/test-drive/
 apps/api/e2e-backups/
 
 # Working notes kept by hand (not in git)

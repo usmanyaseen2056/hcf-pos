@@ -194,10 +194,14 @@ describe('Phase 05 — sale, sets, payments', () => {
       'Total: $1,776.71',
       'using card: $500.00',
       'Amount Due (CAD): $1,276.71',
-      'Notes / Terms',
+      'Delivery date: ', // header (client 2026-12-20): the delivery day, "Pickup" or "To be scheduled"
+      'Customer signature:',
       'for INVOICE #184',
     ])
       expect(text).toContain(words);
+    // "Amount Due" only in the totals now; no "Notes / Terms" heading.
+    expect(text.match(/Amount Due \(CAD\)/g)).toHaveLength(1);
+    expect(text).not.toContain('Notes / Terms');
     expect(text).toMatch(/Payment on [A-Z][a-z]+ \d{1,2}, \d{4} using card/);
   });
 
@@ -508,7 +512,7 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
       .html;
     expect(printed).toContain('ESTIMATE — price guaranteed until 2026-12-26');
     expect(printed).toContain('The prices below are fixed until 2026-12-26.');
-    expect(printed).toContain('<div>Customer signature</div>');
+    expect(printed).toContain('Customer signature: <span class="blank"');
     expect(printed).not.toMatch(/quotation/i);
     // The old rough estimates cannot be made any more (only read).
     expect((await post(maria, '/api/estimates', { customerId: ids.sarah, lines: [] })).status).toBe(

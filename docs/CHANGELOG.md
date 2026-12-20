@@ -1,5 +1,62 @@
 # Changelog
 
+## Calgary time checked against other computer time zones (Windows laptop report 2026-12-20)
+
+- No app change. Alberta keeps UTC−6 all year since its Official Time Act of 2026 (clocks did not
+  go back on 1 November 2026), so 20:47 UTC on 20 December 2026 is 14:47 in Calgary. The app, Node
+  and PostgreSQL time-zone data agree; a Windows clock without that update shows 13:47.
+- New tests run the server, database and screens with the computer set to Asia/Karachi and
+  America/Chicago: 20:47 UTC shows 14:47 (screens, Excel lists, backup name
+  HCF-backup-2026-12-20-1447), and a sale at 11:30 pm Calgary time is dated 20 December.
+
+## Invoice and estimate print layout, new Terms & Conditions (client 2026-12-20)
+
+- Invoice header: "Delivery date" (the booked delivery day, "Pickup", or "To be scheduled")
+  replaces "Amount Due (CAD)", which stays in the totals at the bottom.
+- The "Notes / Terms" heading is gone. The Terms & Conditions are printed small at the bottom of
+  the last page, then "Customer signature: ____  Date: ____". Same on estimates; credit notes
+  unchanged. On a long invoice the block is only on the last page and never split.
+- New Terms & Conditions wording. A shop whose Settings still hold the previous default word for
+  word gets it; an Owner's own text is never changed.
+- **Note on invoice**, typed per bill at checkout (and when an estimate becomes an invoice): one
+  optional line, at most 150 characters, empty by default. It is saved with the invoice (never
+  changed afterwards), shown on the invoice screen, and printed bold and centred on the last page,
+  just above "Page X of Y". Empty = nothing printed. Not a setting.
+
+## Safer install on the main PC (2026-12-20)
+
+- The installer checks the PC first, before asking or changing anything: another PostgreSQL running
+  or starting at boot, or anything else on port 5432, stops it with a plain message saying what to
+  do. Node.js must be version 22 (it installs Node.js 22 from `-NodeInstaller`, or says where to get it).
+- If an install stops half-way, running it again works: the PostgreSQL 16 and the app service it
+  made are reused, and the database account step can run twice.
+- The installer says "Installation finished" only after the app answers its health check (up to
+  2 minutes); otherwise it shows the end of the app's log.
+- The upgrade's health check now really reports its result (and is tried for up to 2 minutes).
+- The package's `PACKAGE.txt` names the commit and build date; a package built on Windows without
+  the Windows password library stops the build; `RESTORE.md` and `GO-LIVE-CHECKLIST.md` are in it.
+
+## The Windows package is built on the Windows test laptop (2026-12-19)
+
+- No GitHub billing for Windows minutes: the package is built on the Windows 11 test laptop from a
+  "Download ZIP" of the branch (`docs/BUILD-ON-WINDOWS.md`: `corepack enable`, `pnpm install`,
+  `pnpm deploy:windows`). Checked from a copy without `.git` or `.env`: nothing needs git or bash.
+- CI: pushes run on Ubuntu only; the Windows jobs run only with Actions → CI → **Run workflow**.
+
+## The Windows package comes from GitHub, tested on Windows (2026-12-17)
+
+- The package for the main PC is built on Windows by GitHub and kept only if it passes the full
+  install test: on a version (v1.0.1 …) it is attached to the GitHub Release for good; "Run workflow"
+  gives a test download for 3 days. A package built on the Mac lacks Windows' sign-in library.
+- The Windows install test now also makes a sale (invoice 1001, 75.00 + GST 3.75 = 78.75) and its
+  invoice PDF on the installed app, and checks the package itself (Windows sign-in library, nothing
+  from the build machine).
+- **Invoice PDFs on the shop PC:** the app read `.env` only after the PDF library had already
+  looked for Chromium, so on Windows it looked in the wrong folder and every PDF (print, email)
+  failed. `.env` is now read before anything else loads. Found by the new Windows install test.
+- Install guide fixed: the install command is `.\HCF-POS\scripts\windows\install.ps1` from
+  `C:\HCF-Install` (the old line pointed at a folder that does not exist there).
+
 ## Terms & Conditions: full stop at the end (2026-12-16)
 
 - The client's terms now end "…statutory consumer rights remain protected." An Owner's own wording

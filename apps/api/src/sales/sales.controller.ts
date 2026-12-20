@@ -79,6 +79,7 @@ class ConvertDto extends zodDto(
       .default([]),
     delivery: ConfirmSchema.shape.delivery,
     notes: z.string().trim().max(1000).nullish(),
+    invoiceNote: ConfirmSchema.shape.invoiceNote,
     paymentDueDate: ConfirmSchema.shape.paymentDueDate,
   }),
 ) {}
@@ -307,6 +308,7 @@ export class SalesController {
         fulfilment: body.fulfilment,
         delivery: body.delivery ?? null,
         notes: body.notes ?? null,
+        invoiceNote: body.invoiceNote ?? null,
         paymentDueDate: body.paymentDueDate ?? null,
       },
       auth,
