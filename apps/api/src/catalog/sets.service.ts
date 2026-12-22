@@ -18,7 +18,9 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { priceInSetNow } from '../inventory/stock-view.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { checkAttributes } from './attributes.js';
-import type { SetInput } from './set-input.js';
+import type { ProductInput } from './product-input.js';
+import { ProductsService } from './products.service.js';
+import type { NewSetSku, SetInput } from './set-input.js';
 
 const invalid = (message: string, path?: string) =>
   new AppError(
@@ -49,6 +51,7 @@ export class SetsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly activity: ActivityService,
+    private readonly products: ProductsService,
   ) {}
 
   /** Single products to pick for a set, with each colour's price and stock (cost for the Owner). */
@@ -86,7 +89,19 @@ export class SetsService {
       }));
   }
 
+  /** Showroom and Warehouse ids, read once (the stock of each colour is shown per location). */
+  private locationIds: { showroom?: string; warehouse?: string } | null = null;
+  private async loadLocations() {
+    if (this.locationIds) return;
+    const rows = await this.prisma.location.findMany({ select: { id: true, name: true } });
+    this.locationIds = {
+      showroom: rows.find((l) => l.name === 'Showroom')?.id,
+      warehouse: rows.find((l) => l.name === 'Warehouse')?.id,
+    };
+  }
+
   private async reservedOf(skuIds: string[]) {
+    await this.loadLocations();
     const rows = skuIds.length
       ? await this.prisma.stockReservation.groupBy({
           by: ['skuId'],
@@ -99,12 +114,18 @@ export class SetsService {
 
   private colour(s: ItemSku, reserved: Map<string, number>, seeCost: boolean) {
     const onHand = s.stockLevels.reduce((t, l) => t + l.onHand, 0);
+    const at = (locationId: string | undefined) =>
+      s.stockLevels.find((l) => l.locationId === locationId)?.onHand ?? 0;
     return {
       skuId: s.id,
       variant: s.variant.name,
       code: s.code,
       price: s.price.toFixed(2),
+      isActive: s.isActive,
+      showroom: at(this.locationIds?.showroom),
+      warehouse: at(this.locationIds?.warehouse),
       available: Math.max(0, onHand - (reserved.get(s.id) ?? 0)),
+      lowStockLevel: s.lowStockLevel,
       ...(seeCost ? { cost: s.avgCost.toFixed(2) } : {}),
     };
   }
@@ -147,6 +168,7 @@ export class SetsService {
         id: i.id,
         itemId: i.itemId,
         name: i.item.name,
+        itemActive: i.item.isActive,
         quantity: i.quantity,
         discount: discountOf(i.discountType, i.discountValue),
         colours: i.item.skus
@@ -204,7 +226,7 @@ export class SetsService {
   /** Create (id = null) or update a set. The set price of each version is fixed here. */
   async save(id: string | null, input: SetInput, by: AuthContext): Promise<{ id: string }> {
     return runInTransaction(this.prisma, async (tx) => {
-      const result = await this.saveInTx(tx, id, input);
+      const result = await this.saveInTx(tx, id, input, by);
       await this.activity.log(
         {
           action: id ? 'PRODUCT_UPDATED' : 'PRODUCT_CREATED',
@@ -221,7 +243,12 @@ export class SetsService {
   }
 
   /** The whole save inside the caller's transaction (also used by the Excel import). */
-  async saveInTx(tx: Tx, id: string | null, input: SetInput) {
+  async saveInTx(
+    tx: Tx,
+    id: string | null,
+    input: SetInput,
+    by: Pick<AuthContext, 'userId' | 'permissions'>,
+  ) {
     const existing = id
       ? await tx.product.findUnique({
           where: { id },
@@ -250,16 +277,135 @@ export class SetsService {
     const attributes = checkAttributes(category.name, category.attributes, input.attributes);
     if (attributes.problems.length) throw invalid(attributes.problems.join('. '), 'attributes');
 
-    // ── The items: single products, each once ───────────────────────────
-    const itemIds = input.items.map((i) => i.itemId);
-    if (new Set(itemIds).size !== itemIds.length)
+    const newSkus = input.versions.flatMap((v) =>
+      Object.values(v.skus).filter((x): x is NewSetSku => typeof x !== 'string'),
+    );
+    if (!by.permissions.has('SEE_COST_PROFIT') && newSkus.some((x) => x.cost !== undefined)) {
+      throw new AppError(
+        'COST_NOT_ALLOWED',
+        'Only people who may see purchase cost can set it.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    // ── The pieces: each once, referred to by key ───────────────────────
+    const keyOf = (item: SetInput['items'][number]) => item.key ?? item.itemId!;
+    const keys = input.items.map(keyOf);
+    if (new Set(keys).size !== keys.length) throw invalid('A piece is in the set twice.', 'items');
+    const chosen = input.items.flatMap((i) => (i.itemId ? [i.itemId] : []));
+    if (new Set(chosen).size !== chosen.length)
       throw invalid('A product is in the set twice: change its quantity instead.', 'items');
+    const names = input.versions.map((v) => titleCase(v.name));
+    if (new Set(names.map((n) => n.toLowerCase())).size !== names.length)
+      throw invalid('Two colour versions have the same name.', 'versions');
+    input.versions.forEach((v, vi) => {
+      input.items.forEach((item, ii) => {
+        const value = v.skus[keyOf(item)];
+        if (value === undefined)
+          throw invalid(
+            `Choose the colour of piece ${ii + 1} for "${names[vi]}".`,
+            `versions.${vi}.skus.${ii}`,
+          );
+        if (item.newItem && typeof value === 'string')
+          throw invalid('A new piece has no colours yet.', `versions.${vi}.skus.${ii}`);
+      });
+    });
+
+    // ── New pieces become single products, in this same transaction ────
+    const itemIdOf = new Map<string, string>();
+    const skuIdOf = new Map<string, string>(); // `${versionIndex}|${key}` → SKU id
+    const madeItems: string[] = [];
+    const madeColours: string[] = [];
+    let supplierId = input.supplierId ?? null;
+    if (input.items.some((i) => i.newItem)) {
+      if (input.newSupplierName) {
+        const found = await tx.supplier.findFirst({
+          where: { name: { equals: input.newSupplierName, mode: 'insensitive' } },
+        });
+        supplierId =
+          found?.id ?? (await tx.supplier.create({ data: { name: input.newSupplierName } })).id;
+      } else if (supplierId && !(await tx.supplier.findUnique({ where: { id: supplierId } }))) {
+        throw invalid('Choose a supplier.', 'supplierId');
+      }
+    }
+    for (const item of input.items) {
+      if (item.itemId) {
+        itemIdOf.set(keyOf(item), item.itemId);
+        continue;
+      }
+      const key = keyOf(item);
+      const pieceName = item.newItem!.name.trim();
+      const productInput: ProductInput = {
+        // Named after the set, so two sets may both have a "Sofa" (names are unique per category).
+        name: `${input.name.trim()} — ${pieceName}`,
+        categoryId: category.id,
+        supplierId,
+        newSupplierName: null,
+        taxCategoryId: tax.id,
+        description: pieceName,
+        sellAs: 'SINGLE',
+        attributes: input.attributes,
+        // Every piece is a normal product, sold alone too (calculations §18).
+        isActive: true,
+        pieces: [{ key: 'piece', name: pieceName, dimensions: item.newItem!.dimensions }],
+        variants: input.versions.map((_, vi) => ({
+          key: `v${vi}`,
+          name: names[vi]!,
+          isActive: true,
+        })),
+        skus: input.versions.map((v, vi) => {
+          const x = v.skus[key] as NewSetSku;
+          return {
+            variantKey: `v${vi}`,
+            pieceKey: 'piece',
+            code: x.code,
+            price: x.price,
+            ...(x.cost !== undefined ? { cost: x.cost } : {}),
+            lowStockLevel: x.lowStockLevel,
+            restockLevel: x.restockLevel,
+            isActive: true,
+            openingShowroom: x.openingShowroom,
+            openingWarehouse: x.openingWarehouse,
+          };
+        }),
+      };
+      const made = await this.products.saveInTx(tx, null, productInput, by);
+      itemIdOf.set(key, made.id);
+      madeItems.push(productInput.name);
+      const madeSkus = await tx.sku.findMany({
+        where: { productId: made.id },
+        include: { variant: true },
+      });
+      names.forEach((name, vi) => {
+        const sku = madeSkus.find((x) => x.variant.name.toLowerCase() === name.toLowerCase());
+        if (sku) skuIdOf.set(`${vi}|${key}`, sku.id);
+      });
+    }
+    // New colours of pieces the shop already has.
+    for (const [vi, v] of input.versions.entries()) {
+      for (const item of input.items) {
+        const key = keyOf(item);
+        const value = v.skus[key]!;
+        if (typeof value === 'string') {
+          skuIdOf.set(`${vi}|${key}`, value);
+        } else if (item.itemId) {
+          skuIdOf.set(
+            `${vi}|${key}`,
+            await this.products.addColourInTx(tx, item.itemId, { name: names[vi]!, ...value }, by),
+          );
+          madeColours.push(`${names[vi]} (piece ${input.items.indexOf(item) + 1})`);
+        }
+      }
+    }
+
+    // ── The items: single products ──────────────────────────────────────
+    const itemIds = input.items.map((i) => itemIdOf.get(keyOf(i))!);
     const products = await tx.product.findMany({
       where: { id: { in: itemIds } },
       include: { skus: { include: skuInclude } },
     });
     input.items.forEach((item, i) => {
-      const product = products.find((x) => x.id === item.itemId);
+      const product = products.find((x) => x.id === itemIds[i]);
       if (!product) throw invalid('One of the products does not exist.', `items.${i}.itemId`);
       if (product.sellAs !== 'SINGLE')
         throw invalid(
@@ -267,47 +413,63 @@ export class SetsService {
           `items.${i}.itemId`,
         );
       const old = item.id && existing?.setItems.find((x) => x.id === item.id);
-      if (item.id && (!old || old.itemId !== item.itemId))
+      if (item.id && (!old || old.itemId !== itemIds[i]))
         throw invalid('A piece of another set was sent.', `items.${i}`);
       if (!product.isActive && !old)
         throw invalid(`${product.name} is not for sale any more.`, `items.${i}.itemId`);
     });
 
     // ── The colour versions: one SKU of every item, and the set price ──────
-    const names = input.versions.map((v) => titleCase(v.name));
-    if (new Set(names.map((n) => n.toLowerCase())).size !== names.length)
-      throw invalid('Two colour versions have the same name.', 'versions');
     const versions = input.versions.map((v, vi) => {
       const old = v.id && existing?.variants.find((x) => x.id === v.id);
       if (v.id && !old)
         throw invalid('A colour version of another set was sent.', `versions.${vi}`);
       const parts = input.items.map((item, ii) => {
-        const skuId = v.skus[item.itemId];
-        const product = products.find((x) => x.id === item.itemId)!;
+        const skuId = skuIdOf.get(`${vi}|${keyOf(item)}`);
+        const product = products.find((x) => x.id === itemIds[ii])!;
         const sku = product.skus.find((s) => s.id === skuId);
         if (!sku)
           throw invalid(
             `Choose the colour of ${product.name} for "${names[vi]}".`,
             `versions.${vi}.skus.${ii}`,
           );
-        return { item, sku };
+        return { item: { ...item, itemId: itemIds[ii]! }, sku };
       });
+      const pieces = parts.map((x) => ({
+        price: x.sku.price.toFixed(2),
+        quantity: x.item.quantity,
+        discount: x.item.discount,
+      }));
       let figures;
       try {
-        figures = setFromPieces({
-          pieces: parts.map((x) => ({
-            price: x.sku.price.toFixed(2),
-            quantity: x.item.quantity,
-            discount: x.item.discount,
-          })),
-          setDiscount: input.setDiscount,
-        });
+        figures = setFromPieces({ pieces, setDiscount: v.setPrice ? null : input.setDiscount });
+        if (v.setPrice) {
+          // This colour's own set price (owner, 2026-12-22): exactly what was typed is saved.
+          const own = money(v.setPrice);
+          if (own.greaterThan(figures.piecesTotal))
+            throw invalid(
+              `The set price of "${names[vi]}" ($${own.toFixed(2)}) is more than its pieces cost one by one in the set ($${figures.piecesTotal.toFixed(2)}).`,
+              `versions.${vi}.setPrice`,
+            );
+          const off = figures.piecesTotal.minus(own);
+          figures = setFromPieces({
+            pieces,
+            setDiscount: off.greaterThan(0) ? { type: 'AMOUNT', value: off.toFixed(2) } : null,
+          });
+        }
       } catch (e) {
-        if (e instanceof CalculationError) throw invalid(e.message, 'setDiscount');
+        if (e instanceof CalculationError) throw invalid(e.message, `versions.${vi}.setPrice`);
         throw e;
       }
       return { input: v, name: names[vi]!, old, parts, figures };
     });
+    // The discount kept on the set: the one typed, or the first colour's when prices are per colour.
+    const firstOff = versions[0]!.figures.setDiscountAmount;
+    const setDiscount: SetInput['setDiscount'] = input.versions[0]!.setPrice
+      ? firstOff.greaterThan(0)
+        ? { type: 'AMOUNT', value: firstOff.toFixed(2) }
+        : null
+      : input.setDiscount;
 
     // ── Write ────────────────────────────────────────────────────────────
     const data = {
@@ -319,8 +481,8 @@ export class SetsService {
       isActive: input.isActive,
       allowPieceRemoval: input.allowPieceRemoval,
       pieceRemovalRule: input.pieceRemovalRule,
-      setDiscountType: input.setDiscount?.type ?? null,
-      setDiscountValue: input.setDiscount ? money(input.setDiscount.value).toFixed(2) : null,
+      setDiscountType: setDiscount?.type ?? null,
+      setDiscountValue: setDiscount ? money(setDiscount.value).toFixed(2) : null,
     };
     const set = existing
       ? await tx.product.update({ where: { id: existing.id }, data })
@@ -335,6 +497,7 @@ export class SetsService {
     }
     const setItemIds = new Map<string, string>();
     for (const [sortOrder, item] of input.items.entries()) {
+      const itemId = itemIds[sortOrder]!;
       const itemData = {
         quantity: item.quantity,
         discountType: item.discount?.type ?? null,
@@ -343,8 +506,8 @@ export class SetsService {
       };
       const row = item.id
         ? await tx.setItem.update({ where: { id: item.id }, data: itemData })
-        : await tx.setItem.create({ data: { ...itemData, setId: set.id, itemId: item.itemId } });
-      setItemIds.set(item.itemId, row.id);
+        : await tx.setItem.create({ data: { ...itemData, setId: set.id, itemId } });
+      setItemIds.set(itemId, row.id);
     }
 
     for (const v of versions) {
@@ -380,12 +543,14 @@ export class SetsService {
       details: {
         name: set.name,
         sellAs: 'SET',
-        pieces: input.items.map((i) => {
-          const product = products.find((x) => x.id === i.itemId)!;
+        pieces: input.items.map((i, ii) => {
+          const product = products.find((x) => x.id === itemIds[ii])!;
           return `${i.quantity} × ${product.name}${i.discount ? ` (−${i.discount.type === 'PERCENT' ? `${i.discount.value}%` : `$${i.discount.value}`} each)` : ''}`;
         }),
-        setDiscount: input.setDiscount,
+        setDiscount,
         versions: versions.map((v) => ({ name: v.name, setPrice: v.figures.setPrice.toFixed(2) })),
+        ...(madeItems.length ? { newPieces: madeItems } : {}),
+        ...(madeColours.length ? { newColours: madeColours } : {}),
       },
     };
   }

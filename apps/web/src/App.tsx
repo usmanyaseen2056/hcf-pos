@@ -13,6 +13,7 @@ import { SettingsPage } from './settings/SettingsPage';
 import { ImportPage, StockCountPage } from './inventory/CountImportPages';
 import { InventoryPage } from './inventory/InventoryPage';
 import { ProductFormPage } from './inventory/ProductFormPage';
+import { SetFormPage } from './inventory/SetFormPage';
 import { RestockPage } from './inventory/RestockPage';
 import { DamagedPage, SkuHistoryPage, StockAdjustPage } from './inventory/StockPages';
 import { ReportsPage, StockReportPage } from './reports/ReportsPage';
@@ -120,7 +121,7 @@ export function AppRoutes({ me }: { me: Me }) {
         />
         <Route
           path="inventory/new/set"
-          element={guard(['PRODUCTS_MANAGE'], <ProductFormPage me={me} sellAs="SET" />)}
+          element={guard(['PRODUCTS_MANAGE'], <SetFormPage me={me} />)}
         />
         <Route
           path="inventory/products/:id"
@@ -128,7 +129,7 @@ export function AppRoutes({ me }: { me: Me }) {
         />
         <Route
           path="inventory/sets/:id"
-          element={guard(['PRODUCTS_MANAGE'], <ProductFormPage me={me} sellAs="SET" />)}
+          element={guard(['PRODUCTS_MANAGE'], <SetFormPage me={me} />)}
         />
         <Route path="inventory/skus/:id" element={<SkuHistoryPage me={me} />} />
         <Route path="inventory/adjust" element={guard(['STOCK_MANAGE'], <StockAdjustPage />)} />

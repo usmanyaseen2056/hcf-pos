@@ -366,7 +366,9 @@ service and no live remote dashboard.
   clearance, return to supplier, or write off.
 
 - Stock count per location; differences become adjustments after
-  approval.
+  approval. While a count is open, the items in it are locked in that
+  location: no sales from it, transfers or adjustments until it is
+  approved or cancelled (owner, 2026-12-22).
 
 # 4. Customers
 

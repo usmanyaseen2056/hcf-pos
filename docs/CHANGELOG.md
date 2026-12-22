@@ -1,5 +1,25 @@
 # Changelog
 
+## Inventory review fixes (owner 2026-12-22)
+
+- **Add set:** each piece is a product the shop already sells (same stock, chosen by search) or a
+  new one. The set, its new pieces and new colours are saved in **one** transaction: if anything is
+  wrong nothing is half-made, and Save works again after fixing it.
+- **Set price per colour:** each colour of a set has its own set price, saved exactly as typed. A set
+  price above the pieces bought one by one is refused (it used to be cut back silently).
+- **Edit set:** pieces are shown, not edited (name, price and cost change on the item's page, "Edit
+  item"), so a changed price can no longer give a wrong set price; the real Showroom / Warehouse
+  stock is shown; new colours (a colour of each piece, or a new colour of it) and new pieces work.
+- **Purchase cost:** saving a single item no longer rounds its average cost to cents; the cost is
+  only sent when it was changed.
+- **Stock count:** while a count is open, its items are locked in that location (no sales from it,
+  transfers or adjustments), so a chair sold during the count is not added back. Items switched off
+  but still on the shelf are counted too.
+- **Inventory list:** the "Low stock" card counts what the "Low stock" button shows (sets included)
+  and shows the number out of stock; the Damaged card says how many still need the Owner's
+  decision; a set row no longer shows its pieces' reservations as its own; with more than 1,000
+  products the list says only the first 1,000 are shown and to search for the others.
+
 ## Add set: remove a colour added by mistake (owner 2026-12-22)
 
 - Step 4 "Colours and opening stock" now has a **Remove** button on each colour that is not saved

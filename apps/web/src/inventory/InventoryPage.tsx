@@ -135,17 +135,28 @@ export function InventoryPage({ me }: { me: Me }) {
         <div className="card">
           <p className="stat__label muted">Low stock</p>
           <p className="stat__value">{summary?.lowStock ?? '…'}</p>
-          <p className="stat__note muted small">Below minimum level</p>
+          <p className="stat__note muted small">
+            At or below the alert level
+            {summary ? ` · ${summary.outOfStock} out of stock` : ''}
+          </p>
         </div>
         <div className="card">
           <p className="stat__label muted">Damaged (not for sale)</p>
           <p className="stat__value">{summary?.damaged ?? '…'}</p>
-          {can('STOCK_MANAGE') ? (
+          {summary && summary.damagedUndecided === 0 ? (
+            <p className="stat__note muted small">No decision needed</p>
+          ) : can('STOCK_MANAGE') ? (
             <Link className="stat__note small" to="/inventory/damaged">
-              Owner decision needed
+              {summary
+                ? `${summary.damagedUndecided} need an Owner decision`
+                : 'Owner decision needed'}
             </Link>
           ) : (
-            <p className="stat__note muted small">Owner decision needed</p>
+            <p className="stat__note muted small">
+              {summary
+                ? `${summary.damagedUndecided} need an Owner decision`
+                : 'Owner decision needed'}
+            </p>
           )}
         </div>
       </div>
@@ -215,11 +226,17 @@ export function InventoryPage({ me }: { me: Me }) {
             })}
           </ListTable>
         )}
+        {list.data?.limited && (
+          <p className="small" role="status" data-testid="inventory-limited">
+            Only the first 1,000 products (A–Z) are listed. Search by name, SKU or colour to find
+            the others.
+          </p>
+        )}
         <p className="muted small">
           Showroom and Warehouse count every unit there, damaged ones too. Available = Showroom +
           Warehouse − Damaged − Reserved: damaged units are never for sale. A set is counted from
-          its items wherever they are (open “pieces” to see each location); the items are sold on
-          their own too, from the same stock.
+          its items wherever they are (open “pieces” to see each location and what is reserved); the
+          items are sold on their own too, from the same stock.
           {seeCost ? ' Purchase cost is visible to the Owner only.' : ''}
         </p>
       </section>

@@ -375,7 +375,9 @@ export async function loadInventory(
         pieces,
         showroom: count((x) => x.showroom),
         warehouse: count((x) => x.warehouse),
-        reserved: pieces.reduce((t, x) => t + x.reserved, 0),
+        // Reservations belong to pieces (and may be for other sales), never to a set: each piece
+        // shows its own under "pieces".
+        reserved: 0,
         available,
         damaged: 0,
         state: available <= 0 ? 'out' : short ? 'low' : 'ok',

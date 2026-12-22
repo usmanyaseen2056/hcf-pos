@@ -229,14 +229,18 @@ stopped database does.
   everyone else.
 - **Add / edit products** (permission "Add and edit products, and import them from Excel": Owner;
   a Manager if granted): single item or set, supplier (or a new one), photo (PNG/JPG ≤ 5 MB, kept in
-  the data folder), tax, the category's own details, colours, pieces, set sizes with prices, "allow
-  piece removal" and its price rule, low-stock alert, SKU codes (made up automatically when left
-  empty, e.g. `MDR-SOF-GRY`; you may type your own; they must be unique), opening stock per location.
-  The Owner sees set cost, profit and "customer saves".
+  the data folder), tax, the category's own details, colours, "allow piece removal" and its price
+  rule, low-stock alert, SKU codes (made up automatically when left empty, e.g. `MDR-SOF-GRY`; you
+  may type your own; they must be unique), opening stock per location. A set's pieces are products
+  the shop already sells (same stock) or new ones made with the set; each colour of a set has its own
+  set price; the whole set is saved in one go. On Edit set, a piece's name, price and cost are only
+  shown ("Edit item" changes them). The Owner sees set cost, profit and "customer saves".
 - **Stock changes** (permission "Stock adjustments, transfers and counts"): moves Warehouse ↔
   Showroom (no PIN; numbered TR-1, TR-2 …), adjustments with a reason **and a Manager/Owner PIN**,
   damaged stock with the Owner's decision (back to sellable, sell as clearance, return to supplier —
   waits for the supplier return — or write off), and stock counts per location approved with a PIN.
+  While a count is open, its items are locked in that location (no sales from it, moves or
+  adjustments), so the approval only corrects what was really miscounted.
   Every change goes through one stock service that writes the movement and the new level together;
   stock can never go below zero, and stock reserved for customers cannot be taken away. Each SKU has a
   history page.

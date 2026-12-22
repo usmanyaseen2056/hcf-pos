@@ -13,6 +13,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { StockService, type StockChange } from '../stock/stock.service.js';
 import { loadInventory, type InventoryRow } from './stock-view.js';
 
+/** Products on the Inventory list at once (A–Z); the rest are found by searching. */
+export const LIST_LIMIT = 1000;
+
 export type InventoryFilter = 'all' | 'low' | 'out' | 'damaged' | 'inactive';
 export type AdjustmentType = 'ADD' | 'REMOVE' | 'TO_DAMAGED';
 
@@ -77,7 +80,12 @@ export class InventoryService {
           ],
         }
       : {};
-    const all = await loadInventory(this.prisma, where, 1000);
+    const [all, total] = await Promise.all([
+      loadInventory(this.prisma, where, LIST_LIMIT),
+      this.prisma.product.count({ where }),
+    ]);
+    // More products than one screen holds: the first LIST_LIMIT (A–Z) and a note to search.
+    const limited = total > LIST_LIMIT;
     const wanted = all.filter((row) => {
       const variantMatches =
         !search ||
@@ -95,7 +103,7 @@ export class InventoryService {
     });
     // The cards above the list (whole-shop counts and stock value) come from GET /inventory/summary,
     // once per screen: recounting all 10,000 products on every search was too slow (SRS §15).
-    return { rows: wanted.map((r) => this.forViewer(r, viewer)) };
+    return { rows: wanted.map((r) => this.forViewer(r, viewer)), limited };
   }
 
   private forViewer(row: InventoryRow, viewer: AuthContext) {
@@ -114,16 +122,23 @@ export class InventoryService {
     const rows = await loadInventory(this.prisma, { isActive: true }, 100_000);
     const active = rows.filter((r) => r.active);
     const skus = active.flatMap((r) => r.skus.filter((s) => s.isActive));
-    const damaged = await this.prisma.damagedItem.aggregate({
-      where: { closedAt: null },
-      _sum: { quantity: true },
-    });
+    const [damaged, undecided] = await Promise.all([
+      this.prisma.damagedItem.aggregate({ where: { closedAt: null }, _sum: { quantity: true } }),
+      // "Return to supplier" is decided: it only waits for the supplier return.
+      this.prisma.damagedItem.aggregate({
+        where: { closedAt: null, decision: null },
+        _sum: { quantity: true },
+      }),
+    ]);
     const value = round2(sum(skus.map((s) => money(s.avgCost).times(s.showroom + s.warehouse))));
     return {
       products: new Set(active.map((r) => r.productId)).size,
       variants: active.length,
-      lowStock: skus.filter((s) => s.state !== 'ok').length,
+      // The same rows as the "Low stock" and "Out of stock" buttons show (sets included).
+      lowStock: active.filter((r) => r.state === 'low').length,
+      outOfStock: active.filter((r) => r.state === 'out').length,
       damaged: damaged._sum.quantity ?? 0,
+      damagedUndecided: undecided._sum.quantity ?? 0,
       ...(viewer.permissions.has('SEE_COST_PROFIT') ? { stockValue: value.toFixed(2) } : {}),
     };
   }
@@ -546,7 +561,11 @@ export class InventoryService {
     };
   }
 
-  /** Start a count: every active SKU (optionally of some categories), counted = system to begin. */
+  /**
+   * Start a count: every active SKU (optionally of some categories) and every inactive one that still
+   * has units there; counted = system to begin. While it is open, those items are locked in that
+   * room (StockService), so the approval only corrects what was really miscounted.
+   */
   async startCount(input: { locationId: string; categoryIds: string[] }, by: AuthContext) {
     return runInTransaction(this.prisma, async (tx) => {
       const locations = await this.stock.locations(tx);
@@ -562,11 +581,15 @@ export class InventoryService {
       }
       const skus = await tx.sku.findMany({
         where: {
-          isActive: true,
-          product: {
-            isActive: true,
-            ...(input.categoryIds.length ? { categoryId: { in: input.categoryIds } } : {}),
-          },
+          ...(input.categoryIds.length
+            ? { product: { categoryId: { in: input.categoryIds } } }
+            : {}),
+          // Everything for sale, and anything switched off that still has units here: those are
+          // on the shelf too and must be counted.
+          OR: [
+            { isActive: true, product: { isActive: true } },
+            { stockLevels: { some: { locationId: input.locationId, onHand: { gt: 0 } } } },
+          ],
         },
         include: { stockLevels: { where: { locationId: input.locationId } } },
       });
