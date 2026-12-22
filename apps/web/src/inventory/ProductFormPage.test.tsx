@@ -162,6 +162,9 @@ describe('Add set: one page, four numbered cards, plain words', () => {
     expect(html).toContain('aria-label="Piece 1 name"');
     expect(html).toContain('aria-label="Piece 2 name"');
     expect(html).not.toContain('aria-label="Piece 3 name"');
+    // One colour to start, and the last colour can never be removed.
+    expect(html).toContain('aria-label="Colour 1"');
+    expect(html).not.toContain('aria-label="Remove Colour 1"');
     expect(
       html.match(/how many in the set" class="input qty-input" inputMode="numeric" value="1"/g),
     ).toHaveLength(2);

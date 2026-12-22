@@ -1,5 +1,11 @@
 # Changelog
 
+## Add set: remove a colour added by mistake (owner 2026-12-22)
+
+- Step 4 "Colours and opening stock" now has a **Remove** button on each colour that is not saved
+  yet (never on the last colour), like Add item already had. Saved colours are switched off with
+  "Active" as before.
+
 ## Calgary time checked against other computer time zones (Windows laptop report 2026-12-20)
 
 - No app change. Alberta keeps UTC−6 all year since its Official Time Act of 2026 (clocks did not

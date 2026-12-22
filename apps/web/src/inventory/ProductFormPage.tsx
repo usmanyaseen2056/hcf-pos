@@ -1195,12 +1195,14 @@ function ProductForm({
       Active
     </label>
   );
-  const finishRemove = (v: Variant) =>
+  /** Only a colour / finish that is not saved yet, and never the last one. */
+  const finishRemove = (v: Variant, vi: number) =>
     !v.id &&
     f.variants.length > 1 && (
       <button
         type="button"
         className="btn btn--small btn--danger"
+        aria-label={`Remove ${v.name || `Colour ${vi + 1}`}`}
         onClick={() => removeNewVariant(v.key)}
       >
         Remove
@@ -1523,6 +1525,7 @@ function ProductForm({
             <div className="set-box__head">
               <div className="set-colour-name">{finishName(variant, vi)}</div>
               {finishActive(variant)}
+              {finishRemove(variant, vi)}
             </div>
             <table
               className="table form-table set-stock"
@@ -1763,7 +1766,7 @@ function ProductForm({
                       <td>
                         {finishName(v, vi)}
                         {finishActive(v)}
-                        {finishRemove(v)}
+                        {finishRemove(v, vi)}
                       </td>
                       <td>{skuInput(v, p, label)}</td>
                       {seeCost && (

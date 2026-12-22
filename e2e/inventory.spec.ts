@@ -433,6 +433,15 @@ test('11. add set: quantity per piece, one row per colour × piece, piece-remova
   // Bug 6: short placeholder.
   await page.getByRole('button', { name: 'Add colour' }).click();
   await expect(page.getByLabel('SKU Colour 3 Table')).toHaveAttribute('placeholder', 'Auto');
+  // Owner 2026-12-22: a colour added by mistake can be removed again (only while not saved).
+  await page.getByRole('button', { name: 'Remove Colour 3' }).click();
+  await expect(page.getByLabel('Colour 3', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Colour 2', { exact: true })).toHaveValue('Oak');
+  await page.getByRole('button', { name: 'Remove Oak' }).click();
+  await expect(page.getByRole('table', { name: 'Stock Oak' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Remove (Walnut|Colour)/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add colour' }).click();
+  await page.getByLabel('Colour 2', { exact: true }).fill('Oak');
 
   // Bug 7: the price choices appear only after "Yes", with an example from the numbers typed:
   // without the Bench, 1,695 × 1,999 / 2,044 = 1,657.68 (§5), or 899 + 4 × 199 = 1,695.00.
