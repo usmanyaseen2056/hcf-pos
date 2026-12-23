@@ -60,8 +60,8 @@ function ResetDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Reset demo data" onClose={onClose}>
       <p style={{ marginTop: 0 }}>
-        Everything goes back to the sample data: sales, customers, products and settings made in
-        the demo are removed, and everyone is signed out. The demo passwords stay the same.
+        Everything goes back to the sample data: sales, customers, products and settings made in the
+        demo are removed, and everyone is signed out. The demo passwords stay the same.
       </p>
       {error && (
         <p className="alert alert--danger" role="alert">
