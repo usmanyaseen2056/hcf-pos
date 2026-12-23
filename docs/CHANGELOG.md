@@ -1,5 +1,16 @@
 # Changelog
 
+## Invoice and estimate PDF: signature above the Terms & Conditions (owner 2026-12-23)
+
+- The end of the last page is now: totals → **Customer signature ____ Date ____** (one full-width
+  row, signature line about 60%, date about 30%, 10 pt labels, dark grey lines, room above and
+  below to sign by hand) → a thin divider → TERMS & CONDITIONS → the thank-you line → the invoice's
+  note → "Page X of Y".
+- The estimate ends the same way (it now also prints the thank-you line). The credit note is
+  unchanged.
+- The signature and the terms stay together at the bottom of the last page: never split, and never
+  the signature alone at the bottom of an earlier page. A short invoice stays on one page.
+
 ## Sale screen: owner test of the new cart (owner 2026-12-23)
 
 - The sale screen uses the whole window width (the page was capped at 1400 px); the cart is

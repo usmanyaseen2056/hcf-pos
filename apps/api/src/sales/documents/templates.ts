@@ -64,13 +64,16 @@ const STYLE = `
   .guarantee { margin: 10px 0 0; padding: 8px 12px; border: 1px solid #b8913a; font-size: 12px; letter-spacing: 0.02em; }
   .sign div { flex: 1; border-top: 1px solid #141414; padding-top: 4px; font-size: 10px; color: #555; }
   .endblock { margin-top: 18px; break-inside: avoid; page-break-inside: avoid; }
-  .terms { color: #444; border-top: 1px solid #ddd; padding-top: 6px; }
+  .terms { color: #444; border-top: 1px solid #ccc; padding-top: 6px; }
   .terms p { margin: 0 0 3px; font-size: 8.5px; line-height: 1.35; white-space: pre-line; }
   .terms .heading { font-size: 9px; }
-  .terms .thanks { margin-top: 5px; font-size: 9.5px; }
-  .signline { display: flex; gap: 36px; margin-top: 18px; font-size: 10.5px; }
+  .thanks { margin: 6px 0 0; font-size: 9.5px; color: #444; }
+  .signline { display: flex; justify-content: space-between; margin: 28pt 0 18pt; font-size: 10pt; color: #333; }
+  .signline > span { display: flex; align-items: flex-end; gap: 6pt; }
+  .signline .sig { width: 60%; }
+  .signline .date { width: 30%; }
   .endnote { text-align: center; font-weight: bold; font-size: 11pt; margin: 16px 0 2px; }
-  .signline .blank { display: inline-block; border-bottom: 1px solid #141414; height: 1em; vertical-align: bottom; }
+  .signline .blank { flex: 1; border-bottom: 1px solid #444; height: 1.2em; }
   .box { width: 14px; height: 14px; border: 1px solid #141414; display: inline-block; }
 `;
 
@@ -128,22 +131,21 @@ export function totalsTable(rows: [string, string, string?][]): string {
 }
 
 /**
- * The end of the invoice and the estimate (client 2026-12-20): the Terms & Conditions of Settings →
- * Business & invoice as written (a first line followed by an empty line is its bold heading), in
- * small print, then the customer's signature line, then the invoice's "Note on invoice" if any
+ * The end of the invoice and the estimate (owner 2026-12-23): the customer's signature and date
+ * lines first, with room to sign by hand, then a thin divider and the Terms & Conditions of
+ * Settings → Business & invoice as written (a first line followed by an empty line is its bold
+ * heading) in small print, then the thank-you line, then the invoice's "Note on invoice" if any
  * (centred, bold, just above the page footer). One block that is never split; PdfService puts it
  * at the bottom of the last page (id "page-end").
  */
-export function endBlockHtml(b: Business, withThanks = false, note?: string | null): string {
+export function endBlockHtml(b: Business, note?: string | null): string {
   const text = b.returnPolicy.replace(/\r\n/g, '\n').trim();
   const [, heading, rest] = /^([^\n]+)\n[ \t]*\n([\s\S]+)$/.exec(text) ?? [];
-  return `<div id="page-end" class="endblock"><div class="terms">${
+  return `<div id="page-end" class="endblock"><div class="signline"><span class="sig">Customer signature: <span class="blank"></span></span><span class="date">Date: <span class="blank"></span></span></div><div class="terms">${
     heading ? `<p class="heading"><strong>${esc(heading)}</strong></p>` : ''
-  }<p>${esc((rest ?? text).trim())}</p>${
-    withThanks && b.thankYou ? `<p class="thanks">${esc(b.thankYou)}</p>` : ''
-  }</div><div class="signline"><span>Customer signature: <span class="blank" style="width:250px"></span></span><span>Date: <span class="blank" style="width:130px"></span></span></div>${
-    note?.trim() ? `<p class="endnote">${esc(note.trim())}</p>` : ''
-  }</div>`;
+  }<p>${esc((rest ?? text).trim())}</p></div>${
+    b.thankYou ? `<p class="thanks">${esc(b.thankYou)}</p>` : ''
+  }${note?.trim() ? `<p class="endnote">${esc(note.trim())}</p>` : ''}</div>`;
 }
 
 // ── Invoice (client 2026-12-12: the client's own Wave-style invoice) ──────────
@@ -300,7 +302,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
       )
       .join('')}</tbody></table>
     <table class="tot"><tbody>${rows.join('')}</tbody></table>
-    ${endBlockHtml(b, true, d.note)}
+    ${endBlockHtml(b, d.note)}
   </body></html>`;
 }
 
