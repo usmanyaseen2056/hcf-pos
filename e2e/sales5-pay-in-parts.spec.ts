@@ -33,7 +33,7 @@ test('A1/A3. Mark Lee: $20 card + $28.30 cash → paid, picked up, Showroom stoc
   await expect(id(page, 'sale-customer')).toHaveText('Mark Lee');
   await page.getByRole('button', { name: 'Accent Cushion Set Gold', exact: true }).click();
   await expect(id(page, 'sale-total')).toHaveText('$48.29');
-  await page.getByRole('button', { name: 'Confirm sale & take payment' }).click();
+  await page.getByRole('button', { name: 'Confirm & take payment' }).click();
 
   // 1st payment: $20 by card (Part payment). Back on the invoice: $28.29 still to pay.
   await expect(id(page, 'pay-balance')).toHaveText('$48.29');

@@ -1,5 +1,25 @@
 # Changelog
 
+## Sale screen: new "Current sale" panel (owner 2026-12-22, approved design "Full screen")
+
+- Lines as a table with a black header: Item · Qty · Price · Disc · Amount, a red ✕ on each line.
+  Under 1500 px wide, Price and Disc are written under the item name.
+- The selected line is filled gold-brown with a ▶ and a gold bar; a line just added is selected and
+  scrolled into view; tap a line's name to select it. Only the selected line shows big − / +,
+  Discount (services: "Edit price or note") and, for a set, Pieces. A set stays one line, its pieces
+  in small text.
+- The lines take all free height and scroll; the options, totals and buttons below them stay in view
+  (1366 × 768 and 1920 × 1080 checked).
+- "Delivery…" opens a pop-up: delivery charge, date, delivered by (+ Add delivery company), time
+  window buttons Any time / Morning 9–12 / Afternoon 12–4 / Evening 4–8 / Custom. After "Save
+  delivery" a bar shows it in the cart ("Wed, Dec 23 · Morning 9–12 · driver", tap to edit) and
+  Delivery appears in the totals.
+- Payment due and Note on invoice are small buttons that open their field.
+- Total in large type; under 820 px tall the "Items" row is hidden. Buttons: Clear · Estimate ·
+  Confirm & take payment.
+- Escape now closes only the window on top (the company window over the delivery pop-up).
+- No change to prices, tax, stock or the server.
+
 ## Pieces made in a set are not shown as separate products (owner 2026-12-22)
 
 - New **"Also sell on its own"** box on each product (database: `Product.sellOnItsOwn`). It is off

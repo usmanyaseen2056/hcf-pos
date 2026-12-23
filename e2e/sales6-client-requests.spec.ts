@@ -55,6 +55,8 @@ test('2 + 3 + 8. one delivery per sale; 1 of 4 chairs removed in the cart; compa
 
   // 3. One chair less, right on the cart line: pieces keep their own prices (rule of this set),
   //    799.00 + 3 × 149.00 = 1,246.00 (§5 INDIVIDUAL_PRICES).
+  // The set line was just added, so it is selected: "Pieces" opens its pieces.
+  await set.getByRole('button', { name: 'Pieces', exact: true }).click();
   await set.getByRole('button', { name: 'One less Ria Dining Chair' }).click();
   await expect(set).toContainText('3 of 4 × Ria Dining Chair');
   await expect(set).toContainText('$1,246.00');
@@ -68,29 +70,31 @@ test('2 + 3 + 8. one delivery per sale; 1 of 4 chairs removed in the cart; compa
 
   await page.getByRole('button', { name: 'Oslo Coffee Table Oak', exact: true }).click();
 
-  // 2. One Fulfilment for the whole sale — not one per line.
-  await expect(page.getByRole('combobox', { name: /Fulfilment/ })).toHaveCount(1);
-  await page.getByLabel('Fulfilment', { exact: true }).selectOption('DELIVERY');
-  await page.getByLabel('Delivery charge').fill('79');
-  // Delivery date | Time window in one row; the time window waits for the date (owner, 2026-12-09).
-  const slot = page.getByLabel('Time window');
-  await expect(slot).toBeDisabled();
-  await expect(slot.locator('option:checked')).toHaveText('Pick a date first');
-  await page.getByLabel('Delivery date (optional)').fill('2026-12-20');
-  await expect(slot).toBeEnabled();
-  await expect(slot.locator('option:checked')).toHaveText('Any time');
-  await expect(slot.locator('option')).toHaveText([
+  // 2. One Fulfilment for the whole sale — not one per line. "Delivery…" opens a pop-up.
+  await expect(page.getByRole('group', { name: 'Fulfilment' })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Delivery…' }).click();
+  const dd = page.getByRole('dialog', { name: 'Delivery details' });
+  await dd.getByLabel('Delivery charge').fill('79');
+  // The time window waits for the date (owner, 2026-12-09).
+  const slot = dd.getByRole('group', { name: 'Time window' });
+  await expect(slot.getByRole('button', { name: 'Any time' })).toBeDisabled();
+  await dd.getByLabel('Delivery date', { exact: true }).fill('2026-12-20');
+  await expect(slot.getByRole('button')).toHaveText([
     'Any time',
     'Morning 9–12',
     'Afternoon 12–4',
     'Evening 4–8',
-    'Custom…',
+    'Custom',
   ]);
-  await slot.selectOption({ label: 'Morning 9–12' });
-  await expect(page.getByRole('group', { name: 'Custom time window' })).toHaveCount(0);
-  // Custom…: From and To side by side, empty until chosen; "To" before "From" is an error.
-  await slot.selectOption({ label: 'Custom…' });
-  const custom = page.getByRole('group', { name: 'Custom time window' });
+  await expect(slot.getByRole('button', { name: 'Any time' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await slot.getByRole('button', { name: 'Morning 9–12' }).click();
+  await expect(dd.getByRole('group', { name: 'Custom time window' })).toHaveCount(0);
+  // Custom: From and To side by side, empty until chosen; "To" before "From" is an error.
+  await slot.getByRole('button', { name: 'Custom' }).click();
+  const custom = dd.getByRole('group', { name: 'Custom time window' });
   await expect(custom.getByLabel('From')).toHaveValue('');
   await expect(custom.getByLabel('To')).toHaveValue('');
   await custom.getByLabel('From').fill('14:00');
@@ -101,17 +105,22 @@ test('2 + 3 + 8. one delivery per sale; 1 of 4 chairs removed in the cart; compa
   await custom.getByLabel('To').fill('16:00');
   await expect(custom.getByRole('alert')).toHaveCount(0);
   // 8. Pick the delivery company when scheduling. A Cashier only picks: no "+ Add" (request A).
-  const by = page.getByRole('group', { name: 'Delivered by' });
+  const by = dd.getByRole('group', { name: 'Delivered by' });
   await by.getByLabel('Delivery company').selectOption({ label: '[Delivery company]' });
   await expect(by.getByRole('button', { name: '+ Add delivery company' })).toHaveCount(0);
   await expect(by).toContainText('To add a new company, ask a Manager or the Owner.');
+  await dd.getByRole('button', { name: 'Save delivery' }).click();
+  // Saved: a summary bar in the cart (tap to edit) and Delivery in the totals.
+  await expect(page.getByTestId('delivery-summary')).toContainText(
+    'Sun, Dec 20 · 14:00–16:00 · [Delivery company]',
+  );
+  await expect(id(page, 'sale-delivery')).toHaveText('$79.00');
   // 1,246.00 + 379.00 + 79.00 = 1,704.00; GST 85.20; total 1,789.20
   await expect(id(page, 'sale-subtotal')).toHaveText('$1,704.00');
   await expect(id(page, 'sale-gst')).toHaveText('$85.20');
   await expect(id(page, 'sale-total')).toHaveText('$1,789.20');
-  await expect(page.getByText('Delivery charge', { exact: true })).toHaveCount(2); // the box + the total row
 
-  await page.getByRole('button', { name: 'Confirm sale & take payment' }).click();
+  await page.getByRole('button', { name: 'Confirm & take payment' }).click();
   await expect(page).toHaveURL(/\/sales\/invoices\/[0-9a-f-]+\/pay$/);
   await page.goto(page.url().replace(/\/pay$/, ''));
 
@@ -212,19 +221,26 @@ test('B. sale screen: products and cart scroll separately; customer, total and p
       if (await dialog.isVisible())
         await dialog.getByRole('button', { name: 'Add to sale' }).click();
     }
-    await page.getByLabel('Fulfilment', { exact: true }).selectOption('DELIVERY');
-    await expect(page.getByTestId('sale-total')).toBeVisible();
-    // The delivery date and time are compact: every box 44px high, From and To side by side.
-    await page.getByLabel('Delivery date (optional)').fill('2026-12-20');
-    await page.getByLabel('Time window').selectOption({ label: 'Custom…' });
+    await page.getByRole('button', { name: 'Delivery…' }).click();
+    // The delivery pop-up is compact: every box 44px high, charge | date and From | To side by side.
+    const dd = page.getByRole('dialog', { name: 'Delivery details' });
+    await dd.getByLabel('Delivery date', { exact: true }).fill('2026-12-20');
+    await dd.getByRole('button', { name: 'Custom' }).click();
     const when = await page.evaluate(() => {
       const r = (el: Element) => el.getBoundingClientRect();
-      const inputs = [...document.querySelectorAll('.delivery-when .input')].map(r);
+      const inputs = [
+        ...document.querySelectorAll(
+          '.delivery-dialog__grid .input, .delivery-when__custom .input',
+        ),
+      ].map(r);
       return { heights: inputs.map((x) => Math.round(x.height)), tops: inputs.map((x) => x.top) };
     });
-    expect(when.heights, `${width}×${height}: date, window, From, To`).toEqual([44, 44, 44, 44]);
-    expect(when.tops[0], 'date and time window on one row').toBe(when.tops[1]);
+    expect(when.heights, `${width}×${height}: charge, date, From, To`).toEqual([44, 44, 44, 44]);
+    expect(when.tops[0], 'charge and date on one row').toBe(when.tops[1]);
     expect(when.tops[2], 'From and To side by side').toBe(when.tops[3]);
+    await dd.getByRole('button', { name: 'Save delivery' }).click();
+    await expect(page.getByTestId('delivery-summary')).toContainText('Sun, Dec 20 · Any time');
+    await expect(page.getByTestId('sale-total')).toBeVisible();
     const sizes = await page.evaluate(() => {
       const box = (s: string) => document.querySelector(s)!;
       const content = box('.content');
@@ -243,7 +259,7 @@ test('B. sale screen: products and cart scroll separately; customer, total and p
     for (const el of [
       page.getByRole('button', { name: /^(Choose customer|Change \/ New)$/ }),
       page.getByTestId('sale-total'),
-      page.getByRole('button', { name: 'Confirm sale & take payment' }),
+      page.getByRole('button', { name: 'Confirm & take payment' }),
       page.getByRole('button', { name: 'Estimate', exact: true }),
       page.getByLabel('Search product by name, SKU or color'),
     ])
@@ -265,13 +281,13 @@ test('A. "Delivered by" card: the Owner adds a company without leaving the sale;
   await customers.getByRole('button', { name: /^Sarah Thompson/ }).click();
   await page.getByRole('button', { name: 'Oslo Coffee Table Oak', exact: true }).click();
 
-  // Pickup: no card. Delivery: the card at once, before any date.
+  // Pickup: no card. "Delivery…": the card in the pop-up at once, before any date.
   const by = page.getByRole('group', { name: 'Delivered by' });
-  await page.getByLabel('Fulfilment', { exact: true }).selectOption('PICKUP');
+  await page.getByRole('button', { name: 'Pickup', exact: true }).click();
   await expect(by).toHaveCount(0);
-  await page.getByLabel('Fulfilment', { exact: true }).selectOption('DELIVERY');
+  await page.getByRole('button', { name: 'Delivery…' }).click();
   await expect(by).toBeVisible();
-  await expect(page.getByLabel('Delivery date (optional)')).toHaveValue('');
+  await expect(page.getByLabel('Delivery date', { exact: true })).toHaveValue('');
   await expect(by.getByLabel('Delivery company')).toHaveValue('');
 
   // + Add delivery company: a small window; the new company is chosen, its phone and address shown.
@@ -302,9 +318,16 @@ test('A. "Delivered by" card: the Owner adds a company without leaving the sale;
     '"Prairie Freight Co." already exists in Delivery people.',
   );
   await add.getByRole('button', { name: 'Cancel' }).click();
+  await page
+    .getByRole('dialog', { name: 'Delivery details' })
+    .getByRole('button', { name: 'Save delivery' })
+    .click();
+  await expect(page.getByTestId('delivery-summary')).toContainText(
+    'No date yet · Prairie Freight Co.',
+  );
 
   // Confirm without a date: the delivery is made with the company, "no date yet".
-  await page.getByRole('button', { name: 'Confirm sale & take payment' }).click();
+  await page.getByRole('button', { name: 'Confirm & take payment' }).click();
   await expect(page).toHaveURL(/\/sales\/invoices\/[0-9a-f-]+\/pay$/);
   await page.goto(page.url().replace(/\/pay$/, ''));
   await expect(page.getByText(/DN-\d+ · Delivery/)).toHaveCount(1);
@@ -328,7 +351,7 @@ test('A. typing in "Add delivery company" stays in its field while the sale scre
   await page.goto('/pos');
   await page.getByRole('button', { name: 'Clear' }).click();
   await page.getByRole('button', { name: 'Oslo Coffee Table Oak', exact: true }).click();
-  await page.getByLabel('Fulfilment', { exact: true }).selectOption('DELIVERY');
+  await page.getByRole('button', { name: 'Delivery…' }).click();
   await page
     .getByRole('group', { name: 'Delivered by' })
     .getByRole('button', { name: '+ Add delivery company' })
@@ -357,5 +380,9 @@ test('A. typing in "Add delivery company" stays in its field while the sale scre
   for (const [label, text] of fields)
     await expect(add.getByLabel(label, { exact: true })).toHaveValue(text);
   await add.getByRole('button', { name: 'Cancel' }).click();
+  await page
+    .getByRole('dialog', { name: 'Delivery details' })
+    .getByRole('button', { name: 'Cancel' })
+    .click();
   await page.getByRole('button', { name: 'Clear' }).click();
 });

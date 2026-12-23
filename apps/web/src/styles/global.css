@@ -1126,7 +1126,8 @@ input[type='radio'] {
 /* ── Sale screen (docs/screens/NewSale.dc.html) ─────────── */
 .pos {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 420px;
+  /* The cart: 420px on a 15-inch screen, up to 600px on a 22-inch one (cart design 2026-12-22). */
+  grid-template-columns: minmax(0, 1fr) clamp(420px, 31vw, 600px);
   gap: 20px;
   align-items: start;
 }

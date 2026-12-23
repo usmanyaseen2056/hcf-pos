@@ -27,13 +27,14 @@ import {
 } from './api';
 import { AddDeliveryCompanyDialog } from './AddDeliveryCompanyDialog';
 import { CustomerDialog } from './CustomerDialog';
-import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
-import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
+import { timeWindowProblem } from './DeliveryWhenFields';
+import { DeliveryDialog, shortDay, windowLabel, type DeliveryDraft } from './DeliveryDialog';
 import { SetDialog, setChoice, type Taken } from './SetDialog';
 import { ServiceDialog, type ServiceLine } from './ServiceDialog';
 import { amountText, moneyProblem } from '../numbers';
 import { InvoiceNoteField } from './InvoiceNoteField';
-import { PaymentDueField } from './PaymentDueField';
+import { DUE_DAYS, PaymentDueField, dueLabel } from './PaymentDueField';
+import './pos-cart.css';
 
 const EMPTY: Cart = { customerId: null, lines: [], billDiscount: null, deliveryCharge: '0' };
 const KEY = 'hcf-cart';
@@ -228,7 +229,25 @@ export function PosPage({ me }: { me: Me }) {
       ...c,
       lines: c.lines.map((l, k) => (k === i ? ({ ...l, ...patch } as CartLine) : l)),
     }));
-  const addItem = (skuId: string) =>
+  // The selected cart line (approved cart design, 2026-12-22): only it shows − / +, Discount and
+  // Pieces. A line just added is selected; tapping a line's name selects it.
+  const [selectedLine, setSelectedLine] = useState<number | null>(null);
+  const [piecesOpen, setPiecesOpen] = useState(false);
+  const selected = selectedLine !== null && selectedLine < cart.lines.length ? selectedLine : null;
+  const selectLine = (i: number | null) => {
+    setSelectedLine(i);
+    setPiecesOpen(false);
+  };
+  const removeLine = (i: number) => {
+    const left = cart.lines.length - 1;
+    update({ lines: cart.lines.filter((_, k) => k !== i) });
+    if (selected === null) return;
+    if (selected === i) selectLine(left > 0 ? left - 1 : null);
+    else if (selected > i) setSelectedLine(selected - 1);
+  };
+  const addItem = (skuId: string) => {
+    const same = cart.lines.findIndex((l) => l.kind === 'ITEM' && l.skuId === skuId && !l.discount);
+    selectLine(same >= 0 ? same : cart.lines.length);
     setCart((c) => {
       const same = c.lines.findIndex((l) => l.kind === 'ITEM' && l.skuId === skuId && !l.discount);
       if (same >= 0)
@@ -250,6 +269,7 @@ export function PosPage({ me }: { me: Me }) {
         ],
       };
     });
+  };
   const clear = () => {
     setCart(EMPTY);
     setCustomer(null);
@@ -257,6 +277,8 @@ export function PosPage({ me }: { me: Me }) {
     setDelivery({ date: '', windowStart: '', windowEnd: '', deliveryPersonId: '' });
     setPaymentDue('');
     setInvoiceNote('');
+    setOpenField(null);
+    selectLine(null);
     setEditing(null);
     sessionStorage.removeItem(EDIT_KEY);
     sessionStorage.removeItem(ESTIMATE_KEY);
@@ -275,7 +297,11 @@ export function PosPage({ me }: { me: Me }) {
   // added only with the Settings permission (the server checks it too).
   const canPickDriver = me.permissions.includes('DELIVERY_MANAGE');
   const canAddCompany = me.permissions.includes('SETTINGS_MANAGE');
-  const people = useDeliveryPeople(hasDelivery && canPickDriver);
+  // "Delivery…" opens a pop-up; the cart changes only with "Save delivery".
+  const [deliveryDraft, setDeliveryDraft] = useState<DeliveryDraft | null>(null);
+  // "Payment due" / "Note on invoice": small buttons that open their field.
+  const [openField, setOpenField] = useState<'due' | 'note' | null>(null);
+  const people = useDeliveryPeople((hasDelivery || !!deliveryDraft) && canPickDriver);
   const [addingCompany, setAddingCompany] = useState(false);
   const chosenPerson = people.data?.find((x) => x.id === delivery.deliveryPersonId);
   const chooseFulfilment = (f: 'DELIVERY' | 'PICKUP') =>
@@ -285,6 +311,46 @@ export function PosPage({ me }: { me: Me }) {
       // A pickup has no delivery charge.
       deliveryCharge: f === 'PICKUP' ? '0' : c.deliveryCharge,
     }));
+  const openDelivery = () => setDeliveryDraft({ charge: cart.deliveryCharge || '0', ...delivery });
+  const saveDelivery = (d: DeliveryDraft) => {
+    setCart((c) => ({
+      ...c,
+      lines: c.lines.map((l) => ({ ...l, fulfilment: 'DELIVERY' })),
+      deliveryCharge: d.charge || '0',
+    }));
+    setDelivery({
+      date: d.date,
+      windowStart: d.windowStart,
+      windowEnd: d.windowEnd,
+      deliveryPersonId: d.deliveryPersonId,
+    });
+    setDeliveryDraft(null);
+  };
+  const deliverySummary = [
+    delivery.date ? shortDay(delivery.date) : 'No date yet',
+    delivery.date ? windowLabel(delivery.windowStart, delivery.windowEnd) : null,
+    chosenPerson?.name ?? null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const defaultDueDays = publicSettings?.paymentDueDays ?? 0;
+  const dueText = !paymentDue
+    ? dueLabel(defaultDueDays)
+    : (() => {
+        const n = [...DUE_DAYS, defaultDueDays].find((x) => addDays(today, x) === paymentDue);
+        return n === undefined ? shortDay(paymentDue) : dueLabel(n);
+      })();
+  const units = cart.lines.reduce((t, l) => t + l.quantity, 0);
+
+  // The selected line is scrolled into view (a line added at the bottom of a long cart too).
+  useEffect(() => {
+    if (selected === null) return;
+    document
+      .querySelector('.sale-cart__lines .cart-row--selected')
+      ?.scrollIntoView({ block: 'nearest' });
+    // Again once the line is priced: its stock or approval notes make it taller.
+    // And when the space under the lines changes (delivery bar, Payment due or Note opened).
+  }, [selected, cart.lines.length, p?.lines.length, hasDelivery, openField]);
 
   /** Client 2026-12-11: a sale or an estimate always has a customer (name + phone). */
   async function run(kind: 'sale' | 'estimate', estimateValidUntil?: string) {
@@ -456,16 +522,22 @@ export function PosPage({ me }: { me: Me }) {
         )}
       </section>
 
-      <aside className="card cart" aria-label="Current sale">
-        <div className="cart__head">
-          <div className="row" style={{ justifyContent: 'space-between' }}>
+      <aside className="card cart sale-cart" aria-label="Current sale">
+        <div className="sale-cart__head">
+          <div className="sale-cart__title">
             <h2 className="card__title" style={{ margin: 0 }}>
               Current sale
             </h2>
+            {units > 0 && (
+              <span className="sale-cart__count" data-testid="cart-count">
+                {units} {units === 1 ? 'item' : 'items'}
+              </span>
+            )}
             {seeCost && (
               <button
                 type="button"
                 className="btn btn--small"
+                style={{ marginLeft: 'auto' }}
                 onClick={() => setHideProfit(!hideProfit)}
               >
                 {hideProfit ? 'Show profit' : 'Hide profit'}
@@ -490,14 +562,14 @@ export function PosPage({ me }: { me: Me }) {
                 : ''}
             </p>
           )}
-          <div className="row" style={{ justifyContent: 'space-between' }}>
+          <div className="sale-cart__customer">
             <div>
               {customer ? (
                 <>
                   <span className="strong" data-testid="sale-customer">
                     {customer.name}
                   </span>
-                  <span className="muted small block">{customer.phone}</span>
+                  <span className="muted small"> · {customer.phone}</span>
                 </>
               ) : (
                 <span className="muted">No customer chosen</span>
@@ -513,7 +585,17 @@ export function PosPage({ me }: { me: Me }) {
           </div>
         </div>
 
-        <div className="cart__body" data-testid="cart-body">
+        {cart.lines.length > 0 && (
+          <div className="sale-cart__grid sale-cart__cols" aria-hidden="true">
+            <span />
+            <span>Item</span>
+            <span className="sale-cart__c">Qty</span>
+            <span className="sale-cart__r sale-cart__wide">Price</span>
+            <span className="sale-cart__r sale-cart__wide">Disc</span>
+            <span className="sale-cart__r">Amount</span>
+          </div>
+        )}
+        <div className="cart__body sale-cart__lines" data-testid="cart-body">
           {/* Problems first: on a small screen they are seen without scrolling the cart. */}
           {p?.problems.map((x) => (
             <p key={x} className="alert alert--danger small" role="alert">
@@ -532,7 +614,9 @@ export function PosPage({ me }: { me: Me }) {
               )}
             </p>
           )}
-          {cart.lines.length === 0 && <p className="muted">The sale is empty. Tap a product.</p>}
+          {cart.lines.length === 0 && (
+            <p className="muted sale-cart__empty">The sale is empty. Tap a product.</p>
+          )}
           {cart.lines.map((line, i) => {
             const pl = p?.lines[i];
             const tile =
@@ -547,6 +631,10 @@ export function PosPage({ me }: { me: Me }) {
                 line={line}
                 priced={pl}
                 setTile={tile}
+                selected={selected === i}
+                onSelect={() => selectLine(i)}
+                piecesOpen={selected === i && piecesOpen}
+                onTogglePieces={() => setPiecesOpen(!piecesOpen)}
                 canChangePieces={
                   !!tile?.allowPieceRemoval && me.permissions.includes('SET_PIECE_REMOVE')
                 }
@@ -561,183 +649,132 @@ export function PosPage({ me }: { me: Me }) {
                 }}
                 showProfit={showProfit}
                 approvedBy={token ? (approval?.by ?? null) : null}
-                onQty={(q) =>
-                  q < 1
-                    ? update({ lines: cart.lines.filter((_, k) => k !== i) })
-                    : setLine(i, { quantity: q })
-                }
+                onQty={(q) => (q < 1 ? removeLine(i) : setLine(i, { quantity: q }))}
                 onDiscount={() => setDiscountFor(i)}
                 onService={() => setServiceFor(i)}
-                onRemove={() => update({ lines: cart.lines.filter((_, k) => k !== i) })}
+                onRemove={() => removeLine(i)}
               />
             );
           })}
-
-          {cart.lines.length > 0 && (
-            <>
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="sale-fulfilment">Fulfilment</label>
-                  <select
-                    id="sale-fulfilment"
-                    className="input"
-                    value={saleFulfilment}
-                    onChange={(e) => chooseFulfilment(e.target.value as 'DELIVERY' | 'PICKUP')}
-                  >
-                    <option value="PICKUP">Customer pickup</option>
-                    <option value="DELIVERY">Delivery</option>
-                  </select>
-                </div>
-                <div className="field">
-                  <span className="label">Bill discount</span>
-                  <button type="button" className="btn" onClick={() => setDiscountFor('bill')}>
-                    {cart.billDiscount
-                      ? `Bill discount ${discountText(cart.billDiscount)}`
-                      : 'Add bill discount'}
-                  </button>
-                </div>
-                {hasDelivery && (
-                  <div className="field">
-                    <label htmlFor="delivery-charge">Delivery charge</label>
-                    <input
-                      id="delivery-charge"
-                      className="input"
-                      inputMode="decimal"
-                      aria-invalid={!!moneyProblem(cart.deliveryCharge)}
-                      value={cart.deliveryCharge === '0' ? '' : cart.deliveryCharge}
-                      placeholder="0.00"
-                      onChange={(e) =>
-                        update({
-                          deliveryCharge:
-                            amountText(e.target.value) === '' ? '0' : amountText(e.target.value),
-                        })
-                      }
-                    />
-                    {moneyProblem(cart.deliveryCharge) && (
-                      <span className="field__error">{moneyProblem(cart.deliveryCharge)}</span>
-                    )}
-                  </div>
-                )}
-                {hasDelivery && canPickDriver && (
-                  <div
-                    className="delivered-by form-grid__full"
-                    role="group"
-                    aria-label="Delivered by"
-                  >
-                    <div className="delivered-by__head">
-                      <strong>Delivered by</strong>
-                      <span className="muted small">optional</span>
-                    </div>
-                    <select
-                      aria-label="Delivery company"
-                      className="input"
-                      value={delivery.deliveryPersonId}
-                      onChange={(e) =>
-                        setDelivery({ ...delivery, deliveryPersonId: e.target.value })
-                      }
-                    >
-                      <option value="">Not chosen yet</option>
-                      <DeliveryPeopleOptions people={people.data ?? []} />
-                    </select>
-                    {chosenPerson && (chosenPerson.phone || chosenPerson.address) && (
-                      <div className="small" data-testid="delivered-by-details">
-                        {chosenPerson.phone && (
-                          <span className="block">☎ {chosenPerson.phone}</span>
-                        )}
-                        {chosenPerson.address && (
-                          <span className="block">{chosenPerson.address}</span>
-                        )}
-                      </div>
-                    )}
-                    {canAddCompany ? (
-                      <button
-                        type="button"
-                        className="btn btn--small delivered-by__add"
-                        onClick={() => setAddingCompany(true)}
-                      >
-                        + Add delivery company
-                      </button>
-                    ) : (
-                      <span className="muted small">
-                        To add a new company, ask a Manager or the Owner.
-                      </span>
-                    )}
-                  </div>
-                )}
-                {hasDelivery && (
-                  <DeliveryWhenFields
-                    idPrefix="delivery"
-                    dateLabel="Delivery date (optional)"
-                    date={delivery.date}
-                    onDate={(date) => setDelivery({ ...delivery, date })}
-                    from={delivery.windowStart}
-                    to={delivery.windowEnd}
-                    onTimes={(windowStart, windowEnd) =>
-                      setDelivery({ ...delivery, windowStart, windowEnd })
-                    }
-                  />
-                )}
-              </div>
-              {priced.isError && (
-                <p className="alert alert--danger" role="alert">
-                  {errorMessage(priced.error)}
-                </p>
-              )}
-            </>
+          {priced.isError && cart.lines.length > 0 && (
+            <p className="alert alert--danger" role="alert">
+              {errorMessage(priced.error)}
+            </p>
           )}
-          <p className="muted small">
-            Sets: tap a set, then remove a piece or take fewer of it (e.g. 3 of 4 chairs).
-          </p>
         </div>
 
-        <div className="cart__foot">
-          {cart.lines.length > 0 && (
-            <>{p && <Totals p={p} lines={cart.lines.length} showProfit={showProfit} />}</>
+        {cart.lines.length > 0 && (
+          <div className="sale-cart__options">
+            <div className="sale-cart__seg" role="group" aria-label="Fulfilment">
+              <button
+                type="button"
+                className={`btn${hasDelivery ? '' : ' btn--dark'}`}
+                aria-pressed={!hasDelivery}
+                onClick={() => chooseFulfilment('PICKUP')}
+              >
+                Pickup
+              </button>
+              <button
+                type="button"
+                className={`btn${hasDelivery ? ' btn--dark' : ''}`}
+                aria-pressed={hasDelivery}
+                onClick={openDelivery}
+              >
+                Delivery…
+              </button>
+              <button type="button" className="btn" onClick={() => setDiscountFor('bill')}>
+                {cart.billDiscount
+                  ? `Bill discount ${discountText(cart.billDiscount)}`
+                  : 'Bill discount'}
+              </button>
+            </div>
+            {hasDelivery && (
+              <button
+                type="button"
+                className="sale-cart__delivery"
+                data-testid="delivery-summary"
+                onClick={openDelivery}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M3 17h2l2-9h10l2 9h2" stroke="currentColor" strokeWidth="2" />
+                  <circle cx="8" cy="19" r="2" stroke="currentColor" strokeWidth="2" />
+                  <circle cx="16" cy="19" r="2" stroke="currentColor" strokeWidth="2" />
+                </svg>
+                <span className="sale-cart__delivery-text">{deliverySummary}</span>
+                <span className="sale-cart__edit">Edit</span>
+              </button>
+            )}
+            {!editing && (
+              <div className="sale-cart__chips">
+                <button
+                  type="button"
+                  className="sale-cart__chip"
+                  aria-expanded={openField === 'due'}
+                  data-testid="pos-payment-due-button"
+                  onClick={() => setOpenField(openField === 'due' ? null : 'due')}
+                >
+                  Payment due: <strong>{dueText}</strong>
+                </button>
+                <button
+                  type="button"
+                  className="sale-cart__chip"
+                  aria-expanded={openField === 'note'}
+                  data-testid="pos-invoice-note-button"
+                  onClick={() => setOpenField(openField === 'note' ? null : 'note')}
+                >
+                  {invoiceNote.trim() ? (
+                    <>
+                      Note: <strong>{invoiceNote.trim()}</strong>
+                    </>
+                  ) : (
+                    '+ Note on invoice'
+                  )}
+                </button>
+              </div>
+            )}
+            {!editing && openField === 'due' && (
+              <PaymentDueField
+                id="payment-due"
+                testId="pos-payment-due"
+                label="Payment due (printed on the invoice)"
+                today={today}
+                defaultDays={defaultDueDays}
+                value={paymentDue}
+                onChange={setPaymentDue}
+              />
+            )}
+            {!editing && openField === 'note' && (
+              <InvoiceNoteField
+                id="invoice-note"
+                testId="pos-invoice-note"
+                value={invoiceNote}
+                onChange={setInvoiceNote}
+              />
+            )}
+          </div>
+        )}
+
+        <div className="cart__foot sale-cart__foot">
+          {cart.lines.length > 0 && p && (
+            <Totals p={p} units={units} hasDelivery={hasDelivery} showProfit={showProfit} />
           )}
           {error && (
             <p className="alert alert--danger" role="alert">
               {error}
             </p>
           )}
-          {cart.lines.length > 0 && !editing && (
-            <PaymentDueField
-              id="payment-due"
-              testId="pos-payment-due"
-              label="Payment due (printed on the invoice)"
-              today={today}
-              defaultDays={publicSettings?.paymentDueDays ?? 0}
-              value={paymentDue}
-              onChange={setPaymentDue}
-            />
-          )}
-          {cart.lines.length > 0 && !editing && (
-            <InvoiceNoteField
-              id="invoice-note"
-              testId="pos-invoice-note"
-              value={invoiceNote}
-              onChange={setInvoiceNote}
-            />
-          )}
           {!customer && cart.lines.length > 0 && (
             <p className="muted small" style={{ margin: 0 }} data-testid="pos-needs-customer">
               Choose the customer first (name and phone number).
             </p>
           )}
-          {!editing && (
-            <button
-              type="button"
-              className="btn btn--primary btn--main"
-              data-testid="pos-confirm"
-              disabled={!p || !customer || busy || priced.isFetching}
-              onClick={() => void run('sale')}
-            >
-              Confirm sale &amp; take payment
+          <div className="sale-cart__buttons">
+            <button type="button" className="btn sale-cart__clear" onClick={clear}>
+              Clear
             </button>
-          )}
-          <div className="row">
             <button
               type="button"
-              className="btn"
+              className="btn sale-cart__estimate"
               data-testid="pos-estimate"
               disabled={!p || !customer || busy}
               onClick={() => {
@@ -750,9 +787,17 @@ export function PosPage({ me }: { me: Me }) {
             >
               {editing ? `Save estimate ${editing.label}` : 'Estimate'}
             </button>
-            <button type="button" className="btn btn--danger" onClick={clear}>
-              Clear
-            </button>
+            {!editing && (
+              <button
+                type="button"
+                className="btn btn--primary sale-cart__confirm"
+                data-testid="pos-confirm"
+                disabled={!p || !customer || busy || priced.isFetching}
+                onClick={() => void run('sale')}
+              >
+                Confirm &amp; take payment
+              </button>
+            )}
           </div>
         </div>
       </aside>
@@ -775,11 +820,26 @@ export function PosPage({ me }: { me: Me }) {
           </div>
         </Dialog>
       )}
+      {/* The delivery pop-up first: "+ Add delivery company" opens on top of it. */}
+      {deliveryDraft && (
+        <DeliveryDialog
+          initial={{ charge: cart.deliveryCharge, ...delivery }}
+          draft={deliveryDraft}
+          onDraft={setDeliveryDraft}
+          people={people.data ?? []}
+          canPickDriver={canPickDriver}
+          canAddCompany={canAddCompany}
+          onAddCompany={() => setAddingCompany(true)}
+          onClose={() => setDeliveryDraft(null)}
+          onSave={saveDelivery}
+        />
+      )}
       {addingCompany && (
         <AddDeliveryCompanyDialog
           onClose={() => setAddingCompany(false)}
           onAdded={(id) => {
-            setDelivery((d) => ({ ...d, deliveryPersonId: id }));
+            if (deliveryDraft) setDeliveryDraft({ ...deliveryDraft, deliveryPersonId: id });
+            else setDelivery((d) => ({ ...d, deliveryPersonId: id }));
             setAddingCompany(false);
           }}
         />
@@ -800,6 +860,7 @@ export function PosPage({ me }: { me: Me }) {
           canRemove={setTile.allowPieceRemoval && me.permissions.includes('SET_PIECE_REMOVE')}
           onClose={() => setSetTile(null)}
           onAdd={(line) => {
+            selectLine(cart.lines.length);
             update({ lines: [...cart.lines, { ...line, fulfilment: saleFulfilment }] });
             setSetTile(null);
           }}
@@ -812,6 +873,7 @@ export function PosPage({ me }: { me: Me }) {
           }
           onClose={() => setServiceFor(null)}
           onSave={(chosen) => {
+            if (serviceFor === 'new') selectLine(cart.lines.length);
             if (serviceFor === 'new')
               update({
                 lines: [
@@ -928,6 +990,10 @@ function CartRow({
   line,
   priced,
   setTile,
+  selected,
+  onSelect,
+  piecesOpen,
+  onTogglePieces,
   canChangePieces,
   onPieces,
   showProfit,
@@ -941,6 +1007,11 @@ function CartRow({
   priced: PricedLine | undefined;
   /** The set's tile (its pieces), for set lines. */
   setTile?: SetTile;
+  /** The selected line shows − / +, Discount and Pieces under it. */
+  selected: boolean;
+  onSelect: () => void;
+  piecesOpen: boolean;
+  onTogglePieces: () => void;
   /** The set allows it and the person has SET_PIECE_REMOVE. */
   canChangePieces: boolean;
   onPieces: (taken: Taken) => void;
@@ -953,91 +1024,133 @@ function CartRow({
   onRemove: () => void;
 }) {
   const label = priced?.description ?? '…';
+  const unit = priced ? formatMoney(priced.unitPrice) : '';
+  const disc =
+    priced && money(priced.discountAmount).greaterThan(0)
+      ? `−${formatMoney(priced.discountAmount)}`
+      : '—';
+  const note = priced ? lineCheckNote(priced.check, approvedBy) : null;
   return (
-    <div className="cart-line" aria-label={`Line ${label}`}>
-      <div className="cart-line__top">
-        <div>
-          <span className="strong">{label}</span>
-          <span className="muted small block">{priced?.detail}</span>
+    <div
+      role="group"
+      className={`cart-row${selected ? ' cart-row--selected' : ''}`}
+      aria-label={`Line ${label}`}
+    >
+      <div className="sale-cart__grid cart-row__main">
+        <button
+          type="button"
+          className="cart-row__remove"
+          aria-label={`Remove line ${label}`}
+          onClick={onRemove}
+        >
+          ✕
+        </button>
+        <div className="cart-row__item">
+          <button
+            type="button"
+            className="cart-row__name"
+            aria-pressed={selected}
+            onClick={onSelect}
+          >
+            {selected && <span aria-hidden="true">▶ </span>}
+            {label}
+          </button>
+          <span className="cart-row__sub">
+            {priced?.detail}
+            {/* Under 1500px wide: no Price and Disc columns, so they are said here. */}
+            <span className="sale-cart__narrow">
+              {priced?.detail ? ' · ' : ''}
+              {unit} each
+              {line.kind === 'SERVICE' || disc === '—' ? '' : ` · disc ${disc}`}
+            </span>
+          </span>
+          {priced && money(priced.billShare).greaterThan(0) && (
+            <span className="cart-row__sub">
+              Bill discount share: +{formatMoney(priced.billShare)}
+            </span>
+          )}
           {priced?.priceNote && (
-            <span className="small block" data-testid="price-note">
+            <span className="cart-row__sub" data-testid="price-note">
               {priced.priceNote}
             </span>
           )}
+          {priced && !priced.enoughStock && (
+            <span className="cart-row__warn">Only {priced.available} available.</span>
+          )}
+          {selected && showProfit && priced?.owner && (
+            <span className="cart-row__sub cart-row__owner">
+              Cost {formatMoney(priced.owner.cost)} · Profit {formatMoney(priced.owner.profit)}
+              {priced.owner.marginPct ? ` (${priced.owner.marginPct}%)` : ''}
+              {line.kind === 'SERVICE'
+                ? ''
+                : ` · Lowest allowed price ${formatMoney(priced.owner.lowestAllowedPrice)}`}
+            </span>
+          )}
+          {note && (
+            <span
+              className={note.approved ? 'cart-row__sub' : 'cart-row__warn'}
+              data-testid="line-check"
+            >
+              {note.text}
+            </span>
+          )}
         </div>
-        <span className="strong num">{priced ? formatMoney(priced.lineTotal) : ''}</span>
+        <span className="cart-row__qty" aria-label={`Quantity ${label}`}>
+          {line.quantity}
+        </span>
+        <span className="sale-cart__r sale-cart__wide">{unit}</span>
+        <span className="sale-cart__r sale-cart__wide">{line.kind === 'SERVICE' ? '' : disc}</span>
+        <span className="sale-cart__r cart-row__amount">
+          {priced ? formatMoney(priced.lineTotal) : ''}
+        </span>
       </div>
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <span className="qty">
+      {selected && (
+        <div className="cart-row__actions">
           <button
             type="button"
+            className="cart-row__step"
             aria-label={`One less ${label}`}
             onClick={() => onQty(line.quantity - 1)}
           >
             −
           </button>
-          <span aria-label={`Quantity ${label}`}>{line.quantity}</span>
           <button
             type="button"
+            className="cart-row__step"
             aria-label={`One more ${label}`}
             onClick={() => onQty(line.quantity + 1)}
           >
             +
           </button>
-        </span>
-        <span className="muted small">
-          × {priced ? formatMoney(priced.unitPrice) : ''}
-          {line.kind === 'SERVICE' ? '' : ` · Discount ${discountText(line.discount)}`}
-          {priced && money(priced.billShare).greaterThan(0)
-            ? ` (+${formatMoney(priced.billShare)} bill)`
-            : ''}
-        </span>
-      </div>
-      {setTile && (
-        <SetPieces
-          tile={setTile}
-          taken={takenOf(line)}
-          canChange={canChangePieces}
-          onChange={onPieces}
-        />
-      )}
-      <div className="row small">
-        {line.kind === 'SERVICE' ? (
-          <button type="button" className="link-button" onClick={onService}>
-            Edit price or note
-          </button>
-        ) : (
-          <button type="button" className="link-button" onClick={onDiscount}>
-            Edit discount
-          </button>
-        )}
-        <button type="button" className="link-button" onClick={onRemove}>
-          Remove
-        </button>
-      </div>
-      {priced && !priced.enoughStock && (
-        <span className="field__error small">Only {priced.available} available.</span>
-      )}
-      {priced &&
-        (() => {
-          const note = lineCheckNote(priced.check, approvedBy);
-          if (!note) return null;
-          return (
-            <span
-              className={note.approved ? 'muted small' : 'field__error small'}
-              data-testid="line-check"
+          {line.kind === 'SERVICE' ? (
+            <button type="button" className="cart-row__action" onClick={onService}>
+              Edit price or note
+            </button>
+          ) : (
+            <button type="button" className="cart-row__action" onClick={onDiscount}>
+              Discount
+            </button>
+          )}
+          {setTile && canChangePieces && (
+            <button
+              type="button"
+              className="cart-row__action"
+              aria-expanded={piecesOpen}
+              onClick={onTogglePieces}
             >
-              {note.text}
-            </span>
-          );
-        })()}
-      {showProfit && priced?.owner && (
-        <div className="owner-box">
-          Cost {formatMoney(priced.owner.cost)} · Profit {formatMoney(priced.owner.profit)}
-          {priced.owner.marginPct ? ` (${priced.owner.marginPct}%)` : ''}
-          {line.kind === 'SERVICE'
-            ? ''
-            : ` · Lowest allowed price ${formatMoney(priced.owner.lowestAllowedPrice)}`}
+              Pieces
+            </button>
+          )}
+        </div>
+      )}
+      {piecesOpen && setTile && (
+        <div className="cart-row__panel">
+          <SetPieces
+            tile={setTile}
+            taken={takenOf(line)}
+            canChange={canChangePieces}
+            onChange={onPieces}
+          />
         </div>
       )}
     </div>
@@ -1114,22 +1227,36 @@ function SetPieces({
   );
 }
 
-function Totals({ p, lines, showProfit }: { p: PricedCart; lines: number; showProfit: boolean }) {
+function Totals({
+  p,
+  units,
+  hasDelivery,
+  showProfit,
+}: {
+  p: PricedCart;
+  units: number;
+  hasDelivery: boolean;
+  showProfit: boolean;
+}) {
   const t = p.totals;
   return (
-    <div aria-label="Totals">
-      <div className="sum-row">
-        <span>Items ({lines})</span>
+    <div aria-label="Totals" className="sale-cart__totals">
+      <div className="sum-row sum-row--items">
+        <span>Items ({units})</span>
         <span>{formatMoney(t.itemsTotal)}</span>
       </div>
-      <div className="sum-row">
-        <span>Discount</span>
-        <span>−{formatMoney(t.discountTotal)}</span>
-      </div>
-      <div className="sum-row">
-        <span>Delivery charge</span>
-        <span>{formatMoney(t.deliveryCharge)}</span>
-      </div>
+      {money(t.discountTotal).greaterThan(0) && (
+        <div className="sum-row">
+          <span>Discount</span>
+          <span>−{formatMoney(t.discountTotal)}</span>
+        </div>
+      )}
+      {hasDelivery && (
+        <div className="sum-row">
+          <span>Delivery</span>
+          <span data-testid="sale-delivery">{formatMoney(t.deliveryCharge)}</span>
+        </div>
+      )}
       <div className="sum-row">
         <span>Subtotal</span>
         <span data-testid="sale-subtotal">{formatMoney(t.subtotal)}</span>
@@ -1137,23 +1264,23 @@ function Totals({ p, lines, showProfit }: { p: PricedCart; lines: number; showPr
       <div className="sum-row">
         <span>
           GST {money(t.taxRatePct).toString()}%{' '}
-          {money(t.taxableBase).equals(t.subtotal)
-            ? '(on subtotal)'
-            : `(on ${formatMoney(t.taxableBase)})`}
+          {money(t.taxableBase).equals(t.subtotal) ? '' : `(on ${formatMoney(t.taxableBase)})`}
         </span>
         <span data-testid="sale-gst">{formatMoney(t.taxTotal)}</span>
       </div>
-      <div className="sum-row sum-row--total">
+      <div className="sum-row sale-cart__total">
         <span>Total</span>
         <span data-testid="sale-total">{formatMoney(t.total)}</span>
       </div>
       {p.owner &&
         (showProfit ? (
-          <div className="owner-box" data-testid="sale-profit" style={{ marginTop: 8 }}>
+          <div className="owner-box sale-cart__profit" data-testid="sale-profit">
             Profit on this sale <strong>{formatMoney(p.owner.profit)}</strong>
             {p.owner.marginPct ? ` · Margin ${p.owner.marginPct}% on products` : ''} · Your minimum:{' '}
-            {p.owner.minProfitPct}%<br />
-            <span className="muted">Delivery charge and GST are not counted as profit.</span>
+            {p.owner.minProfitPct}%
+            <span className="muted block sale-cart__tall">
+              Delivery charge and GST are not counted as profit.
+            </span>
           </div>
         ) : (
           <p className="muted small">

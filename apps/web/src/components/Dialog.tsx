@@ -32,7 +32,11 @@ export function Dialog({
     );
     first?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close.current();
+      if (e.key !== 'Escape') return;
+      // Only the window on top closes (e.g. "Add delivery company" over the delivery pop-up).
+      const open = document.querySelectorAll('.dialog-backdrop');
+      if (box.current?.parentElement !== open[open.length - 1]) return;
+      close.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

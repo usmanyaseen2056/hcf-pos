@@ -96,7 +96,7 @@ test('a) 3 chairs from the Test Bistro Set sold alone; the set dialog takes 3 of
   await customers.getByRole('button', { name: 'Sarah Thompson — use existing' }).click();
   await expect(page.getByTestId('sale-customer')).toHaveText('Sarah Thompson');
 
-  await page.getByRole('button', { name: 'Confirm sale & take payment' }).click();
+  await page.getByRole('button', { name: 'Confirm & take payment' }).click();
   await expect(page.getByText(/Invoice #\d+ · Sarah Thompson/)).toBeVisible();
 
   // After the sale: Chair available 4 → 1; the full set 1 → 0.
