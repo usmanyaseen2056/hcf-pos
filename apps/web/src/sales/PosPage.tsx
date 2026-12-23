@@ -700,7 +700,11 @@ export function PosPage({ me }: { me: Me }) {
         {cart.lines.length > 0 && (
           <div className="sale-cart__options">
             {/* One row of compact buttons (owner 2026-12-23): fulfilment, bill discount, due, note. */}
-            <div className="sale-cart__row" role="group" aria-label="Fulfilment and invoice">
+            <div
+              className={`sale-cart__row${editing ? ' sale-cart__row--3' : ''}`}
+              role="group"
+              aria-label="Fulfilment and invoice"
+            >
               <button
                 type="button"
                 className={`sale-cart__opt${hasDelivery ? '' : ' btn--dark'}`}
@@ -720,21 +724,25 @@ export function PosPage({ me }: { me: Me }) {
               <button
                 type="button"
                 className="sale-cart__opt"
+                aria-label={
+                  cart.billDiscount
+                    ? `Bill discount ${discountText(cart.billDiscount)}`
+                    : 'Bill discount'
+                }
+                title="Discount on the whole bill"
                 onClick={() => setDiscountFor('bill')}
               >
-                Bill <span className="sale-cart__wide">discount</span>
-                <span className="sale-cart__narrow">disc.</span>
-                {cart.billDiscount ? ` ${discountText(cart.billDiscount)}` : ''}
+                Discount{cart.billDiscount ? ` ${discountText(cart.billDiscount)}` : ''}
               </button>
               {!editing && (
                 <>
                   <button
                     type="button"
                     className="sale-cart__opt sale-cart__chip"
-                    aria-expanded={openField === 'due'}
+                    aria-haspopup="dialog"
                     title={`Payment due: ${dueText}`}
                     data-testid="pos-payment-due-button"
-                    onClick={() => setOpenField(openField === 'due' ? null : 'due')}
+                    onClick={() => setOpenField('due')}
                   >
                     Due: {dueText}
                   </button>
@@ -742,11 +750,13 @@ export function PosPage({ me }: { me: Me }) {
                   <button
                     type="button"
                     className="sale-cart__opt sale-cart__chip"
-                    aria-expanded={openField === 'note'}
+                    aria-haspopup="dialog"
+                    aria-label={invoiceNote.trim() ? 'Note on invoice (set)' : 'Note on invoice'}
+                    title="Note on invoice"
                     data-testid="pos-invoice-note-button"
-                    onClick={() => setOpenField(openField === 'note' ? null : 'note')}
+                    onClick={() => setOpenField('note')}
                   >
-                    {invoiceNote.trim() ? 'Invoice note ✓' : '+ Invoice note'}
+                    {invoiceNote.trim() ? 'Note ✓' : 'Note'}
                   </button>
                 </>
               )}
@@ -782,25 +792,6 @@ export function PosPage({ me }: { me: Me }) {
                 <span className="sale-cart__delivery-text">{invoiceNote.trim()}</span>
                 <span className="sale-cart__edit">Edit</span>
               </button>
-            )}
-            {!editing && openField === 'due' && (
-              <PaymentDueField
-                id="payment-due"
-                testId="pos-payment-due"
-                label="Payment due (printed on the invoice)"
-                today={today}
-                defaultDays={defaultDueDays}
-                value={paymentDue}
-                onChange={setPaymentDue}
-              />
-            )}
-            {!editing && openField === 'note' && (
-              <InvoiceNoteField
-                id="invoice-note"
-                testId="pos-invoice-note"
-                value={invoiceNote}
-                onChange={setInvoiceNote}
-              />
             )}
           </div>
         )}
@@ -940,6 +931,29 @@ export function PosPage({ me }: { me: Me }) {
               });
             else setLine(serviceFor, chosen);
             setServiceFor(null);
+          }}
+        />
+      )}
+      {/* "Due" and "Note" open pop-ups: nothing opens inside the cart (owner 2026-12-23). */}
+      {!editing && openField === 'due' && (
+        <PaymentDueDialog
+          today={today}
+          defaultDays={defaultDueDays}
+          value={paymentDue}
+          onClose={() => setOpenField(null)}
+          onSave={(d) => {
+            setPaymentDue(d);
+            setOpenField(null);
+          }}
+        />
+      )}
+      {!editing && openField === 'note' && (
+        <InvoiceNoteDialog
+          value={invoiceNote}
+          onClose={() => setOpenField(null)}
+          onSave={(n) => {
+            setInvoiceNote(n);
+            setOpenField(null);
           }}
         />
       )}
@@ -1359,6 +1373,94 @@ function Totals({
         </div>
       )}
     </div>
+  );
+}
+
+/** "Payment due" in a pop-up: On receipt / 15 / 30 days / a date; saved with "Save". */
+function PaymentDueDialog({
+  today,
+  defaultDays,
+  value,
+  onClose,
+  onSave,
+}: {
+  today: string;
+  defaultDays: number;
+  value: string;
+  onClose: () => void;
+  onSave: (date: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <Dialog title="Payment due" onClose={onClose}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(draft);
+        }}
+      >
+        <PaymentDueField
+          id="payment-due"
+          testId="pos-payment-due"
+          label="Payment due (printed on the invoice)"
+          today={today}
+          defaultDays={defaultDays}
+          value={draft}
+          onChange={setDraft}
+          autoFocus
+        />
+        <div className="dialog__actions">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn--primary">
+            Save
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Note on invoice" in a pop-up: one line, a character counter; Enter or "Save note" saves. */
+function InvoiceNoteDialog({
+  value,
+  onClose,
+  onSave,
+}: {
+  value: string;
+  onClose: () => void;
+  onSave: (note: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <Dialog title="Note on invoice" onClose={onClose}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(draft.trim());
+        }}
+      >
+        <InvoiceNoteField
+          id="invoice-note"
+          testId="pos-invoice-note"
+          value={draft}
+          onChange={setDraft}
+          autoFocus
+          counter
+        />
+        <div className="dialog__actions">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn--primary">
+            Save note
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

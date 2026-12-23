@@ -283,10 +283,12 @@ test('payment due on the sale: On receipt (default) / 15 / 30 days / pick a date
   await page.getByRole('button', { name: 'Clear' }).click();
   await tile(page, 'Accent Cushion Set Gold').click();
   await chooseCustomer(page, 'Sarah Thompson');
-  // A small button that opens the field.
+  // A small button that opens a pop-up (owner 2026-12-23: nothing opens inside the cart).
   await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Due: On receipt');
   await page.getByTestId('pos-payment-due-button').click();
+  const dueDialog = page.getByRole('dialog', { name: 'Payment due' });
   const due = page.getByTestId('pos-payment-due');
+  await expect(due).toBeFocused();
   await expect(due.locator('option')).toHaveText([
     'On receipt',
     '15 days',
@@ -299,6 +301,13 @@ test('payment due on the sale: On receipt (default) / 15 / 30 days / pick a date
   await expect(due.locator('option:checked')).toHaveText('15 days');
   await due.selectOption({ label: 'Pick a date…' });
   await page.getByTestId('pos-payment-due-date').fill('2099-03-15');
+  await dueDialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dueDialog).toHaveCount(0);
+  await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Due: Mar 15');
+  // Cancel keeps what was saved.
+  await page.getByTestId('pos-payment-due-button').click();
+  await due.selectOption({ label: '30 days' });
+  await dueDialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Due: Mar 15');
   await page.getByTestId('pos-confirm').click();
   await expect(page.getByTestId('pay-balance')).toBeVisible();
@@ -314,15 +323,27 @@ test('a cashier types a "Note on invoice" for this bill: saved and shown on the 
   await page.getByRole('button', { name: 'Clear' }).click();
   await tile(page, 'Accent Cushion Set Gold').click();
   await chooseCustomer(page, 'Sarah Thompson');
-  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('+ Invoice note');
+  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('Note');
   await page.getByTestId('pos-invoice-note-button').click();
+  // A pop-up with the box focused; Esc closes it without saving.
+  const noteDialog = page.getByRole('dialog', { name: 'Note on invoice' });
   const note = page.getByTestId('pos-invoice-note');
+  await expect(note).toBeFocused();
   await expect(note).toHaveValue(''); // empty by default
   await expect(note).toHaveAttribute('placeholder', /Our delivery team will call you/);
   await expect(note).toHaveAttribute('maxlength', '150');
+  await note.fill('Not this one');
+  await page.keyboard.press('Escape');
+  await expect(noteDialog).toHaveCount(0);
+  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('Note');
+  await page.getByTestId('pos-invoice-note-button').click();
+  await expect(note).toHaveValue('');
   await note.fill('Please call before 5 pm.');
+  await expect(page.getByTestId('pos-invoice-note-count')).toHaveText('24 / 150');
+  await note.press('Enter'); // Enter saves
+  await expect(noteDialog).toHaveCount(0);
   // The button only says a note is there; the note itself is in the bar under the row.
-  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('Invoice note ✓');
+  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('Note ✓');
   await expect(page.getByTestId('invoice-note-summary')).toContainText('Please call before 5 pm.');
   await expect(page.getByTestId('invoice-note-summary')).toHaveAttribute(
     'title',
@@ -337,9 +358,10 @@ test('a cashier types a "Note on invoice" for this bill: saved and shown on the 
   // The next sale starts without a note.
   await openPos(page);
   await tile(page, 'Accent Cushion Set Gold').click();
-  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('+ Invoice note');
+  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('Note');
   await page.getByTestId('pos-invoice-note-button').click();
   await expect(page.getByTestId('pos-invoice-note')).toHaveValue('');
+  await page.keyboard.press('Escape');
 });
 
 test('a note on a product line (owner 2026-12-23): written on the selected line, kept on the invoice', async ({

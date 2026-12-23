@@ -19,6 +19,14 @@
   others; it ends in "…". "Invoice note" never shows the note's text ("+ Invoice note" / "Invoice
   note ✓"). The note shows in a one-line bar under the row, like the delivery bar (full text when you
   hover over it, "Edit" opens the field). "Due" shows "On receipt", "30 days" or a date like "Jan 5".
+- "Due" and "Note on invoice" open small pop-ups instead of opening inside the cart, so the buttons
+  are never pushed off the screen. The note pop-up has the box focused, a "42 / 150" counter, Enter
+  or "Save note" saves, Esc or Cancel closes. The Due pop-up offers On receipt / 15 days / 30 days /
+  a date and is kept with "Save".
+- Short labels that fit at 1366 wide: Pickup · Delivery… · Discount · Due: On receipt · Note (✓ when
+  set). Only the lines area shrinks and scrolls (down to 120 px on a very short window); the button
+  row, the delivery and note bars, the totals and Clear / Estimate / Confirm are always fully
+  visible (checked at 1366 × 720, 1366 × 600 and 1920 × 1080 with a 150-character note).
 - After a page reload the cart keeps the delivery date, time window and "Delivered by", like the
   delivery charge (they were lost: the summary said "No date yet").
 

@@ -75,10 +75,10 @@
 }
 .sale-cart .sale-cart__lines,
 .pos--fill .sale-cart .sale-cart__lines {
-  flex: 1 1 auto;
-  /* At least ~45% of the cart's height stays for the lines (owner 2026-12-23). */
-  /* (a floor of 42%, so a Discount row or a message never pushes the buttons out). */
-  min-height: max(96px, 42%);
+  /* Only the lines shrink: the options, totals and buttons below are always fully on screen
+     (owner 2026-12-23); on a very short window the lines go down to 120px. */
+  flex: 1 1 0;
+  min-height: 120px;
   overflow-y: auto;
   margin: 0;
   padding: 0;
@@ -224,8 +224,10 @@
 /* Equal fixed shares: a label never widens its button; long ones end in "…" (owner 2026-12-23). */
 .sale-cart__row {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  /* Pickup · Delivery… · Discount · Due: On receipt · Note: fixed shares, Due the widest. */
+  grid-template-columns:
+    minmax(0, 0.85fr) minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1.6fr)
+    minmax(0, 0.8fr);
   gap: 5px;
   min-width: 0;
 }
@@ -249,6 +251,9 @@
 .sale-cart__opt:focus-visible {
   outline: 3px solid var(--gold);
   outline-offset: 1px;
+}
+.sale-cart__row--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .sale-cart__chip {
   font-weight: 600;
