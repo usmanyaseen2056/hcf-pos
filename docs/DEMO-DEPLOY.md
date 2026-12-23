@@ -38,7 +38,8 @@ or `SHOP_LAN_CIDRS` values: the demo turns those off anyway.
 
 1. Start **Docker Desktop** and wait until it says it is running.
 2. In the project folder run `pnpm demo:share`. The first time it builds the image (5–10 minutes)
-   and loads the sample data into Neon (about a minute). Then it prints:
+   and loads the sample data into Neon: **5–10 minutes** from far away (it prints "Still loading
+   sample data…" every 30 s). If that stops half-way, the next start empties Neon and loads again. Then it prints:
    `Demo is online:  https://something.trycloudflare.com`. Send that link and the logins below.
 3. To stop: press **Ctrl+C** in that window (the tunnel and the demo stop). If the window was
    closed by accident, run `pnpm demo:share --stop`.

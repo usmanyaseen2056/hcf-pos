@@ -6,9 +6,17 @@
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadConfig, type AppConfig } from '../src/config.js';
-import { migrateDemo, prepareDemo, restoreDemoLogos, wipeDemo } from '../src/demo/demo-database.js';
+import pg from 'pg';
+import {
+  migrateDemo,
+  prepareDemo,
+  restoreDemoLogos,
+  SEED_TRANSACTION,
+  wipeDemo,
+  withSlowNetworkTransactions,
+} from '../src/demo/demo-database.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { createPrismaClient } from '../src/prisma/create-prisma-client.js';
 import { APP_HEADER, MINUTE, signIn, startTestApp, type TestApp } from './support/app.js';
@@ -42,6 +50,16 @@ beforeAll(async () => {
   await prepareDemo(prisma, config);
   t = await startTestApp({ config: { DEMO_MODE: 'true', DATA_DIR: dataDir, ...PASSWORDS } });
 }, 120_000);
+async function sql(query: string): Promise<{ n?: number }[]> {
+  const db = new pg.Client({ connectionString: url });
+  await db.connect();
+  try {
+    return (await db.query<{ n?: number }>(query)).rows;
+  } finally {
+    await db.end();
+  }
+}
+
 afterAll(async () => {
   await t?.close();
   await prisma?.$disconnect();
@@ -112,6 +130,39 @@ describe('the online demo', () => {
       access(join(dataDir, ...settings.logo!.storagePath.split(/[\\/]/))),
     ).resolves.toBeUndefined();
   });
+
+  it('far-away database: every seed transaction gets 10 minutes (the shop keeps its limits)', async () => {
+    const $transaction = vi.fn().mockResolvedValue('done');
+    const slow = withSlowNetworkTransactions({ $transaction } as unknown as PrismaClient);
+    await slow.$transaction(() => Promise.resolve('x'), { timeout: 60_000 });
+    expect($transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 600_000,
+      maxWait: 30_000,
+    });
+    expect(SEED_TRANSACTION).toEqual({ maxWait: 30_000, timeout: 600_000 });
+  });
+
+  it('half-loaded sample data (a seed that was stopped) is thrown away and loaded again', async () => {
+    await prisma.customer.create({ data: { firstName: 'Half', lastName: 'Loaded' } });
+    await sql('DROP TABLE demo.sample_data'); // as if the seed had stopped before its end
+    await prepareDemo(prisma, config);
+    expect(await prisma.customer.findFirst({ where: { lastName: 'Loaded' } })).toBeNull();
+    expect(await prisma.product.findFirst({ where: { name: 'Modern Sofa Set' } })).not.toBeNull();
+  }, 120_000);
+
+  it('a seed that fails leaves the database empty, and the next start loads it cleanly', async () => {
+    await wipeDemo(url);
+    await expect(
+      prepareDemo(prisma, { ...config, DEMO_OWNER_PASSWORD: undefined }),
+    ).rejects.toThrow(/DEMO_OWNER_PASSWORD/);
+    const left = await sql(
+      "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'",
+    );
+    expect(left[0]?.n).toBe(0);
+    await prepareDemo(prisma, config);
+    expect(await prisma.product.findFirst({ where: { name: 'Modern Sofa Set' } })).not.toBeNull();
+    expect((await signIn(t.browser(), 'maria', PASSWORDS.DEMO_MANAGER_PASSWORD)).status).toBe(200);
+  }, 120_000);
 
   it('"Reset demo data": the Owner only; everything back to the sample data, everyone signed out', async () => {
     t.clock.advance(2 * MINUTE); // past the sign-in limit (10 a minute) of the tests above

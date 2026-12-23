@@ -176,7 +176,7 @@ function containerRunning() {
   return r.stdout.trim() === 'true';
 }
 
-async function waitForHealth(port, seconds = 300) {
+async function waitForHealth(port, seconds = 30 * 60) {
   const until = Date.now() + seconds * 1000;
   while (Date.now() < until) {
     if (!containerRunning()) return false;
@@ -239,16 +239,29 @@ async function main() {
   console.log(
     `Starting the demo on http://localhost:${port} (the first start loads the sample data)…`,
   );
-  if (!(await waitForHealth(port))) {
+  // Keep the Mac awake while the demo runs (Windows: set it in the power settings yourself).
+  if (process.platform === 'darwin' && has('caffeinate'))
+    children.push(spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }));
+
+  // Show the demo's own progress lines ("[demo] Loading sample data…") while it starts.
+  const progress = spawn('docker', ['logs', '-f', CONTAINER], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  children.push(progress);
+  const showProgress = (chunk) => {
+    for (const line of String(chunk).split(/\r?\n/))
+      if (line.includes('[demo]')) console.log(`  ${line.slice(line.indexOf('[demo]') + 7)}`);
+  };
+  progress.stdout.on('data', showProgress);
+  progress.stderr.on('data', showProgress);
+  const healthy = await waitForHealth(port);
+  progress.kill();
+  if (!healthy) {
     const logs = run('docker', ['logs', '--tail', '30', CONTAINER]);
     console.error(logs.stdout + logs.stderr);
     stop(1);
     return;
   }
-
-  // Keep the Mac awake while the demo runs (Windows: set it in the power settings yourself).
-  if (process.platform === 'darwin' && has('caffeinate'))
-    children.push(spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' }));
 
   const tunnel = spawn(
     cloudflared,

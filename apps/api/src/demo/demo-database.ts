@@ -83,6 +83,7 @@ export async function wipeDemo(url: string): Promise<void> {
     await db.query('CREATE SCHEMA public');
     await db.query('CREATE SCHEMA IF NOT EXISTS demo');
     await db.query('DROP TABLE IF EXISTS demo.migrations');
+    await db.query('DROP TABLE IF EXISTS demo.sample_data');
     await db.query('COMMIT');
   } catch (error) {
     await db.query('ROLLBACK').catch(() => undefined);
@@ -92,19 +93,99 @@ export async function wipeDemo(url: string): Promise<void> {
   }
 }
 
-/** The sample data (as "pnpm db:seed"), then the demo passwords. Only on an empty database. */
-export async function seedDemoIfEmpty(prisma: PrismaClient, config: DemoConfig): Promise<boolean> {
-  if ((await prisma.user.count()) > 0) return false;
-  // The sample-data seed refuses NODE_ENV=production (the shop's server); the demo is test data.
-  await seedSample(
-    prisma,
-    { ...process.env, NODE_ENV: 'development', DATA_DIR: config.DATA_DIR },
-    {
-      dataDir: config.DATA_DIR,
+/**
+ * The demo database may be far away (Neon in another country from the demo's computer: ~400 ms a
+ * round trip). The sample-data seed sends thousands of small queries inside transactions with
+ * limits meant for the shop's own PC (60 s and less). For the seed only, every transaction gets
+ * 10 minutes (and may wait 30 s for a connection). The shop's install never uses this.
+ */
+export const SEED_TRANSACTION = { maxWait: 30_000, timeout: 600_000 } as const;
+
+export function withSlowNetworkTransactions(prisma: PrismaClient): PrismaClient {
+  return new Proxy(prisma, {
+    get(target, key) {
+      if (key === '$transaction') {
+        return (work: unknown, options?: Record<string, unknown>) =>
+          typeof work === 'function'
+            ? target.$transaction(work as Parameters<PrismaClient['$transaction']>[0], {
+                ...options,
+                ...SEED_TRANSACTION,
+              })
+            : target.$transaction(work as never, options);
+      }
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function'
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value;
     },
+  });
+}
+
+/** demo.sample_data has one row once the whole sample data is in (written last). */
+async function sampleDataLoaded(url: string): Promise<boolean> {
+  const db = new pg.Client({ connectionString: url });
+  await db.connect();
+  try {
+    const r = await db.query<{ t: string | null }>("SELECT to_regclass('demo.sample_data') AS t");
+    if (!r.rows[0]?.t) return false;
+    return ((await db.query('SELECT 1 FROM demo.sample_data')).rowCount ?? 0) > 0;
+  } finally {
+    await db.end();
+  }
+}
+
+async function markSampleDataLoaded(url: string): Promise<void> {
+  const db = new pg.Client({ connectionString: url });
+  await db.connect();
+  try {
+    await db.query(
+      'CREATE TABLE IF NOT EXISTS demo.sample_data (loaded_at timestamptz NOT NULL DEFAULT now())',
+    );
+    await db.query('INSERT INTO demo.sample_data DEFAULT VALUES');
+  } finally {
+    await db.end();
+  }
+}
+
+const log = (message: string) => console.log(`[demo] ${message}`);
+
+/**
+ * The sample data (as "pnpm db:seed"), then the demo passwords, unless it is all in already.
+ * Half-loaded data (a seed that failed or was stopped) is thrown away first, and a seed that fails
+ * empties the database again, so the next start begins from scratch.
+ */
+export async function seedDemoIfEmpty(prisma: PrismaClient, config: DemoConfig): Promise<boolean> {
+  const url = config.DATABASE_URL;
+  if (await sampleDataLoaded(url)) return false;
+  if ((await prisma.user.count()) > 0) {
+    log('Sample data was only half loaded: starting again from an empty database.');
+    await wipeDemo(url);
+    await migrateDemo(url);
+  }
+  log('Loading sample data… this can take a few minutes.');
+  const started = Date.now();
+  const timer = setInterval(
+    () => log(`Still loading sample data… ${Math.round((Date.now() - started) / 1000)} s`),
+    30_000,
   );
-  await setDemoPasswords(prisma, config);
-  await deactivateOtherSampleUsers(prisma);
+  try {
+    // The sample-data seed refuses NODE_ENV=production (the shop's server); the demo is test data.
+    await seedSample(
+      withSlowNetworkTransactions(prisma),
+      { ...process.env, NODE_ENV: 'development', DATA_DIR: config.DATA_DIR },
+      { dataDir: config.DATA_DIR },
+    );
+    await setDemoPasswords(prisma, config);
+    await deactivateOtherSampleUsers(prisma);
+    await markSampleDataLoaded(url);
+  } catch (error) {
+    log('Loading the sample data failed: emptying the database so the next start tries again.');
+    await wipeDemo(url).catch(() => undefined);
+    throw error;
+  } finally {
+    clearInterval(timer);
+  }
+  log(`Sample data loaded in ${Math.round((Date.now() - started) / 1000)} s.`);
   return true;
 }
 
