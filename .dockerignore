@@ -1,0 +1,19 @@
+# Docker build context for the online demo: never send local data, secrets or builds.
+.git
+.env
+.env.*
+**/node_modules
+**/dist
+**/coverage
+test-results
+playwright-report
+apps/api/data
+apps/api/backups
+apps/api/secrets
+apps/api/e2e-data
+apps/api/e2e-backups
+apps/api/test-data
+apps/api/test-backups
+apps/api/test-drive
+apps/api/src/generated
+HANDOFF.md

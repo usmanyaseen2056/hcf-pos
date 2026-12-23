@@ -1,0 +1,28 @@
+# Online demo for the client to review (branch "demo" only; never the shop's Windows install).
+# Render.com free Web Service (Docker, 512 MB) + a free Neon PostgreSQL. See docs/DEMO-DEPLOY.md.
+services:
+  - type: web
+    name: hcf-pos-demo
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: demo
+    autoDeploy: true
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: DEMO_MODE
+        value: 'true'
+      # Render puts one proxy in front of the app: the sign-in limit then counts each visitor apart.
+      - key: TRUST_PROXY_HOPS
+        value: '1'
+      # Paste these in the Render dashboard (never in git):
+      - key: DATABASE_URL # Neon "direct" connection string, ending in ?sslmode=require
+        sync: false
+      - key: DEMO_OWNER_PASSWORD # sign-in "owner" (10+ characters)
+        sync: false
+      - key: DEMO_MANAGER_PASSWORD # sign-in "maria" (10+ characters)
+        sync: false
+      - key: DEMO_CASHIER_PASSWORD # sign-in "ayesha" (10+ characters)
+        sync: false

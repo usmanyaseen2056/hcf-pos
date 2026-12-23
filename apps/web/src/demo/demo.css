@@ -1,0 +1,42 @@
+/* The online demo's banner (branch "demo"): a thin bar above every screen. */
+.demo-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 1000;
+  height: var(--demo-bar);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: #b3261e;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.demo-bar__reset {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid #fff;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+html.demo-mode {
+  --demo-bar: 28px;
+}
+html.demo-mode body {
+  padding-top: var(--demo-bar);
+}
+html.demo-mode .shell,
+html.demo-mode .auth-page {
+  min-height: calc(100vh - var(--demo-bar));
+}
+@media (min-width: 900px) {
+  html.demo-mode .shell {
+    height: calc(100vh - var(--demo-bar));
+  }
+}

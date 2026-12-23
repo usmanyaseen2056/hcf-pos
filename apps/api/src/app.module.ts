@@ -10,6 +10,7 @@ import { ZodValidationPipe } from './common/zod-validation.pipe.js';
 import { AppConfigModule } from './config.service.js';
 import { loadConfig } from './config.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
+import { DemoModule } from './demo/demo.module.js';
 import { ExpensesModule } from './expenses/expenses.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { HealthModule } from './health/health.module.js';
@@ -66,6 +67,8 @@ export const REDACTED_PATHS = [
     PurchasingModule,
     ExpensesModule,
     TasksModule,
+    // The online demo (branch "demo"): its banner and "Reset demo data".
+    DemoModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

@@ -12,6 +12,7 @@ import '@fontsource/libre-baskerville/700.css';
 import './styles/global.css';
 import { ApiError, SESSION_CODES } from './api/client';
 import { App } from './App';
+import { DemoBanner } from './demo/DemoBanner';
 import { installSelectOnFocus } from './numbers';
 
 /** When any request says "signed out", "locked" or "change password", re-read who is signed in. */
@@ -40,6 +41,8 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        {/* The online demo only (branch "demo"): "DEMO — test data only". */}
+        <DemoBanner />
         <App />
       </BrowserRouter>
     </QueryClientProvider>

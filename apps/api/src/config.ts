@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { DEMO_FIELDS, demoOverrides, demoProblems } from './demo/demo-config.js';
 
 /** apps/api/data — files such as the logo (git-ignored). Works from src/ and dist/. */
 export const DEFAULT_DATA_DIR = fileURLToPath(new URL('../data', import.meta.url));
@@ -78,6 +79,8 @@ const ConfigSchema = z
      * production. "off" is only for the browser tests, which sign in many times a minute.
      */
     SIGN_IN_LIMIT: z.enum(['on', 'off']).default('on'),
+    /** The online demo (branch "demo" only): see demo/demo-config.ts. */
+    ...DEMO_FIELDS,
   })
   .superRefine((c, ctx) => {
     if (c.NODE_ENV === 'production' && c.SIGN_IN_LIMIT === 'off') {
@@ -87,10 +90,14 @@ const ConfigSchema = z
         message: 'The sign-in limit is always on in production. Remove SIGN_IN_LIMIT from .env.',
       });
     }
+    for (const p of demoProblems(c))
+      ctx.addIssue({ code: 'custom', path: [p.path], message: p.message });
     const cidrs = c.SHOP_LAN_CIDRS.split(',').map((part) => part.trim());
     const validCidr =
       /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\/(?:[0-9]|[12]\d|3[0-2])$/;
-    if (c.NODE_ENV === 'production' && (!cidrs[0] || cidrs.some((part) => !validCidr.test(part)))) {
+    // The online demo is reached over the internet: no shop network.
+    const lanOnly = c.NODE_ENV === 'production' && c.DEMO_MODE !== 'true';
+    if (lanOnly && (!cidrs[0] || cidrs.some((part) => !validCidr.test(part)))) {
       ctx.addIssue({
         code: 'custom',
         path: ['SHOP_LAN_CIDRS'],
@@ -112,6 +119,7 @@ const ConfigSchema = z
     // Development only: the Docker database of docker-compose.yml has pg_dump inside it.
     PG_DOCKER_CONTAINER:
       c.PG_DOCKER_CONTAINER || (c.NODE_ENV === 'production' ? undefined : 'hcf-pos-db'),
+    ...demoOverrides(c),
   }));
 
 export type AppConfig = z.infer<typeof ConfigSchema>;

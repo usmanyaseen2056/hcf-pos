@@ -38,15 +38,21 @@ export function signInLimitOn(config: { NODE_ENV: string; SIGN_IN_LIMIT?: string
 export function configureApp(
   app: INestApplication,
   shopLanCidrs?: string[],
-  options: { signInLimit?: boolean } = {},
+  options: { signInLimit?: boolean; trustProxyHops?: number } = {},
 ): INestApplication {
   app.setGlobalPrefix('api');
+  // Behind a host's proxy (the online demo): the visitor's own address, for the sign-in limit.
+  if (options.trustProxyHops)
+    (app.getHttpAdapter().getInstance() as express.Express).set(
+      'trust proxy',
+      options.trustProxyHops,
+    );
   app.use(cookieParser());
   const limit = options.signInLimit ?? true;
   const signInLimiter = new FixedWindowRateLimiter(10, 60_000);
   const setupLimiter = new FixedWindowRateLimiter(5, 60 * 60_000);
   app.use('/api/auth/sign-in', (req: Request, res: Response, next: NextFunction) => {
-    if (limit && !signInLimiter.allow(req.socket.remoteAddress ?? 'unknown')) {
+    if (limit && !signInLimiter.allow(req.ip ?? req.socket.remoteAddress ?? 'unknown')) {
       res.setHeader('Retry-After', '60');
       res.status(429).json({
         code: 'RATE_LIMITED',
@@ -57,7 +63,7 @@ export function configureApp(
     next();
   });
   app.use('/api/setup/owner', (req: Request, res: Response, next: NextFunction) => {
-    if (limit && !setupLimiter.allow(req.socket.remoteAddress ?? 'unknown')) {
+    if (limit && !setupLimiter.allow(req.ip ?? req.socket.remoteAddress ?? 'unknown')) {
       res.setHeader('Retry-After', '3600');
       res
         .status(429)

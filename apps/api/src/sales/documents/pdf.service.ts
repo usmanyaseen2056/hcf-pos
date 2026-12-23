@@ -48,20 +48,55 @@ const PUSH_END_TO_PAGE_BOTTOM = `(([w, h, safety]) => {
   return { used, endHeight, space };
 })`;
 
+/**
+ * PDF_LOW_MEMORY=true (the online demo on a 512 MB host): a lean Chromium (no /dev/shm, no GPU,
+ * one renderer) and one PDF at a time. The shop's install never sets it. "--single-process" is
+ * left out on purpose: Chromium then cannot open a second document after the first one closes.
+ */
+const LOW_MEMORY = process.env.PDF_LOW_MEMORY === 'true';
+const LOW_MEMORY_ARGS = [
+  '--no-zygote',
+  '--no-sandbox',
+  '--renderer-process-limit=1',
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-extensions',
+  '--js-flags=--max-old-space-size=128',
+];
+
 @Injectable()
 export class PdfService implements OnModuleDestroy {
   private browser: Promise<Browser> | null = null;
+  /** Low-memory mode: the PDF being made now (the next one waits for it). */
+  private queue: Promise<unknown> = Promise.resolve();
 
   private launch(): Promise<Browser> {
-    this.browser ??= chromium.launch({ headless: true }).catch((error: unknown) => {
-      this.browser = null;
-      throw error;
-    });
+    const options = LOW_MEMORY ? { headless: true, args: LOW_MEMORY_ARGS } : { headless: true };
+    this.browser ??= chromium.launch(options).then(
+      (browser) => {
+        // A crashed browser (out of memory on a small host) is started again for the next PDF.
+        browser.on('disconnected', () => {
+          this.browser = null;
+        });
+        return browser;
+      },
+      (error: unknown) => {
+        this.browser = null;
+        throw error;
+      },
+    );
     return this.browser;
   }
 
   /** `footerFor` adds " for INVOICE #1128" after "Page 1 of 2". */
-  async render(html: string, paper: PaperSize = 'Letter', footerFor?: string): Promise<Buffer> {
+  render(html: string, paper: PaperSize = 'Letter', footerFor?: string): Promise<Buffer> {
+    if (!LOW_MEMORY) return this.renderNow(html, paper, footerFor);
+    const next = this.queue.then(() => this.renderNow(html, paper, footerFor));
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async renderNow(html: string, paper: PaperSize, footerFor?: string): Promise<Buffer> {
     const browser = await this.launch();
     const context = await browser.newContext({ javaScriptEnabled: false, offline: true });
     try {
