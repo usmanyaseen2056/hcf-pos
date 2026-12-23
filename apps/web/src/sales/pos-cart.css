@@ -221,14 +221,17 @@
   flex-direction: column;
   gap: 6px;
 }
+/* Equal fixed shares: a label never widens its button; long ones end in "…" (owner 2026-12-23). */
 .sale-cart__row {
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 5px;
   min-width: 0;
 }
 .sale-cart__opt {
-  flex: none;
   min-width: 0;
+  width: 100%;
   height: 36px;
   padding: 0 8px;
   border-radius: 8px;
@@ -248,12 +251,7 @@
   outline-offset: 1px;
 }
 .sale-cart__chip {
-  flex: 1 1 auto;
-  font-weight: 500;
-  text-align: left;
-}
-.sale-cart__chip strong {
-  font-weight: 700;
+  font-weight: 600;
 }
 .sale-cart__chip[aria-expanded='true'] {
   border-color: var(--accent);

@@ -15,6 +15,10 @@
   change), kept when an estimate is edited or made into an invoice, shown on the invoice screen and
   printed under the line on the invoice, receipt and estimate. It changes no price, GST or stock.
   The same product tapped again goes on a new line when the first one has a note.
+- The small button row: the five buttons have equal fixed widths, so a long label never squeezes the
+  others; it ends in "…". "Invoice note" never shows the note's text ("+ Invoice note" / "Invoice
+  note ✓"). The note shows in a one-line bar under the row, like the delivery bar (full text when you
+  hover over it, "Edit" opens the field). "Due" shows "On receipt", "30 days" or a date like "Jan 5".
 - After a page reload the cart keeps the delivery date, time window and "Delivered by", like the
   delivery charge (they were lost: the summary said "No date yet").
 

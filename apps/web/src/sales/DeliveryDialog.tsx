@@ -30,6 +30,10 @@ export interface DeliveryDraft {
 }
 
 /** "Wed, Dec 23" for a date column ("2026-12-23"). */
+/** "Jan 5" (for the small "Due" button). */
+export const monthDay = (date: string) =>
+  dayColumn(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
 export const shortDay = (date: string) =>
   dayColumn(date).toLocaleDateString('en-US', {
     weekday: 'short',

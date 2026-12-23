@@ -299,7 +299,7 @@ test('payment due on the sale: On receipt (default) / 15 / 30 days / pick a date
   await expect(due.locator('option:checked')).toHaveText('15 days');
   await due.selectOption({ label: 'Pick a date…' });
   await page.getByTestId('pos-payment-due-date').fill('2099-03-15');
-  await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Due: Sun, Mar 15');
+  await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Due: Mar 15');
   await page.getByTestId('pos-confirm').click();
   await expect(page.getByTestId('pay-balance')).toBeVisible();
   await page.goto(page.url().replace(/\/pay$/, ''));
@@ -321,8 +321,12 @@ test('a cashier types a "Note on invoice" for this bill: saved and shown on the 
   await expect(note).toHaveAttribute('placeholder', /Our delivery team will call you/);
   await expect(note).toHaveAttribute('maxlength', '150');
   await note.fill('Please call before 5 pm.');
-  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText(
-    'Invoice note: Please call before 5 pm.',
+  // The button only says a note is there; the note itself is in the bar under the row.
+  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('Invoice note ✓');
+  await expect(page.getByTestId('invoice-note-summary')).toContainText('Please call before 5 pm.');
+  await expect(page.getByTestId('invoice-note-summary')).toHaveAttribute(
+    'title',
+    'Please call before 5 pm.',
   );
   await page.getByTestId('pos-confirm').click();
   await expect(page.getByTestId('pay-balance')).toBeVisible();

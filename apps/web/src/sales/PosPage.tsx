@@ -28,7 +28,13 @@ import {
 import { AddDeliveryCompanyDialog } from './AddDeliveryCompanyDialog';
 import { CustomerDialog } from './CustomerDialog';
 import { timeWindowProblem } from './DeliveryWhenFields';
-import { DeliveryDialog, shortDay, windowLabel, type DeliveryDraft } from './DeliveryDialog';
+import {
+  DeliveryDialog,
+  monthDay,
+  shortDay,
+  windowLabel,
+  type DeliveryDraft,
+} from './DeliveryDialog';
 import { SetDialog, setChoice, type Taken } from './SetDialog';
 import { ServiceDialog, type ServiceLine } from './ServiceDialog';
 import { amountText, moneyProblem } from '../numbers';
@@ -364,7 +370,7 @@ export function PosPage({ me }: { me: Me }) {
     ? dueLabel(defaultDueDays)
     : (() => {
         const n = [...DUE_DAYS, defaultDueDays].find((x) => addDays(today, x) === paymentDue);
-        return n === undefined ? shortDay(paymentDue) : dueLabel(n);
+        return n === undefined ? monthDay(paymentDue) : dueLabel(n);
       })();
   const units = cart.lines.reduce((t, l) => t + l.quantity, 0);
 
@@ -730,25 +736,17 @@ export function PosPage({ me }: { me: Me }) {
                     data-testid="pos-payment-due-button"
                     onClick={() => setOpenField(openField === 'due' ? null : 'due')}
                   >
-                    Due: <strong>{dueText}</strong>
+                    Due: {dueText}
                   </button>
+                  {/* Never the note's text here: it is in the bar below (owner 2026-12-23). */}
                   <button
                     type="button"
                     className="sale-cart__opt sale-cart__chip"
                     aria-expanded={openField === 'note'}
-                    title={
-                      invoiceNote.trim() ? `Note on invoice: ${invoiceNote.trim()}` : undefined
-                    }
                     data-testid="pos-invoice-note-button"
                     onClick={() => setOpenField(openField === 'note' ? null : 'note')}
                   >
-                    {invoiceNote.trim() ? (
-                      <>
-                        Invoice note: <strong>{invoiceNote.trim()}</strong>
-                      </>
-                    ) : (
-                      '+ Invoice note'
-                    )}
+                    {invoiceNote.trim() ? 'Invoice note ✓' : '+ Invoice note'}
                   </button>
                 </>
               )}
@@ -766,6 +764,22 @@ export function PosPage({ me }: { me: Me }) {
                   <circle cx="16" cy="19" r="2" stroke="currentColor" strokeWidth="2" />
                 </svg>
                 <span className="sale-cart__delivery-text">{deliverySummary}</span>
+                <span className="sale-cart__edit">Edit</span>
+              </button>
+            )}
+            {!editing && invoiceNote.trim() && (
+              <button
+                type="button"
+                className="sale-cart__delivery"
+                data-testid="invoice-note-summary"
+                title={invoiceNote.trim()}
+                onClick={() => setOpenField('note')}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M5 4h10l4 4v12H5z" stroke="currentColor" strokeWidth="2" />
+                  <path d="M8 12h8M8 16h6" stroke="currentColor" strokeWidth="2" />
+                </svg>
+                <span className="sale-cart__delivery-text">{invoiceNote.trim()}</span>
                 <span className="sale-cart__edit">Edit</span>
               </button>
             )}
