@@ -6,7 +6,15 @@ import { api, errorMessage } from '../api/client';
 import { usePublicSettings, type Me } from '../api/session';
 import { useLocations } from '../inventory/api';
 import { LoadState } from '../settings/common';
-import { SALE_LISTS, openPdf, useCatalog, usePrice, type CartLine, type Fulfilment } from './api';
+import {
+  SALE_LISTS,
+  openPdf,
+  tileMatches,
+  useCatalog,
+  usePrice,
+  type CartLine,
+  type Fulfilment,
+} from './api';
 
 type Method = 'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT';
 type Condition = 'SELLABLE' | 'DAMAGED';
@@ -794,15 +802,7 @@ function ExchangePicker({
   const catalog = useCatalog();
   const [search, setSearch] = useState('');
   const q = search.trim().toLowerCase();
-  const found = q
-    ? (catalog.data ?? [])
-        .filter((t) =>
-          `${t.name} ${t.variant} ${t.kind === 'ITEM' ? t.code : t.pieces.map((x) => x.code).join(' ')}`
-            .toLowerCase()
-            .includes(q),
-        )
-        .slice(0, 8)
-    : [];
+  const found = q ? (catalog.data ?? []).filter((t) => tileMatches(t, q)).slice(0, 8) : [];
   const fulfilment = (i: number, f: Fulfilment) =>
     onChange(lines.map((l, k) => (k === i ? { ...l, fulfilment: f } : l)));
   return (

@@ -235,6 +235,12 @@ stopped database does.
   the shop already sells (same stock) or new ones made with the set; each colour of a set has its own
   set price; the whole set is saved in one go. On Edit set, a piece's name, price and cost are only
   shown ("Edit item" changes them). The Owner sees set cost, profit and "customer saves".
+- **Pieces of a set** (owner 2026-12-22): a set is one row with an arrow (▸) that opens its pieces
+  underneath, each with its own stock, status and Edit button. A product has **"Also sell on its
+  own"**: off for pieces made in Add set, on for everything else. With it off, the piece has no row
+  of its own in Inventory and no tile on the sale screen (the set's tile is there); typing its exact
+  SKU or name on the sale screen still finds it. Adjustments, counts and re-stock work per piece as
+  before.
 - **Stock changes** (permission "Stock adjustments, transfers and counts"): moves Warehouse ↔
   Showroom (no PIN; numbered TR-1, TR-2 …), adjustments with a reason **and a Manager/Owner PIN**,
   damaged stock with the Owner's decision (back to sellable, sell as clearance, return to supplier —

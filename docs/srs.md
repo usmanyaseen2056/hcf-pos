@@ -370,6 +370,15 @@ service and no live remote dashboard.
   location: no sales from it, transfers or adjustments until it is
   approved or cancelled (owner, 2026-12-22).
 
+- Pieces made in "Add set" are sold in their set (owner, 2026-12-22):
+  each product has "Also sell on its own" (off for pieces made in Add
+  set, on for every other product). While an active set uses a piece
+  with it off, the sale screen shows the set's tile and not the piece's
+  (its exact SKU, exact name or piece name still finds it, so it can be
+  sold alone), and the Inventory list shows the piece only under its
+  set (the set row opens with an arrow). Stock, cost, adjustments,
+  counts and re-stock stay per piece.
+
 # 4. Customers
 
 - Name, phone, email, one or more Canadian addresses (postal code

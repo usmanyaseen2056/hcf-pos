@@ -65,6 +65,8 @@ interface FormState {
   taxCategoryId: string;
   description: string;
   isActive: boolean;
+  /** "Also sell on its own": off = shown on the sale screen only inside its set. */
+  sellOnItsOwn: boolean;
   attributes: Record<string, string>;
   pieces: Piece[];
   variants: Variant[];
@@ -81,6 +83,7 @@ interface ProductDetail {
   sellAs: 'SINGLE' | 'SET';
   attributes: Record<string, string | number>;
   isActive: boolean;
+  sellOnItsOwn: boolean;
   hasPhoto: boolean;
   pieces: {
     id: string;
@@ -138,6 +141,7 @@ function blankForm(): FormState {
     taxCategoryId: '',
     description: '',
     isActive: true,
+    sellOnItsOwn: true,
     attributes: {},
     pieces: [{ key: MAIN, name: '', width: '', depth: '', height: '', size: '' }],
     variants: [{ key: v, name: '', isActive: true }],
@@ -169,6 +173,7 @@ function fromDetail(d: ProductDetail): FormState {
     taxCategoryId: d.taxCategoryId,
     description: d.description ?? '',
     isActive: d.isActive,
+    sellOnItsOwn: d.sellOnItsOwn,
     attributes: Object.fromEntries(Object.entries(d.attributes).map(([k, v]) => [k, String(v)])),
     pieces: d.pieces.map((p) => ({
       id: p.id,
@@ -425,6 +430,7 @@ function ProductForm({
         }),
       ),
       isActive: f.isActive,
+      sellOnItsOwn: f.sellOnItsOwn,
       pieces,
       variants: f.variants.map((v) => ({
         ...(v.id ? { id: v.id } : {}),
@@ -717,6 +723,17 @@ function ProductForm({
           onChange={(e) => update({ isActive: e.target.checked })}
         />
         Active (shown in POS)
+      </label>
+      <label
+        className="checkbox"
+        title="Off: the sale screen shows this item only inside its set. Its exact name or SKU still finds it."
+      >
+        <input
+          type="checkbox"
+          checked={f.sellOnItsOwn}
+          onChange={(e) => update({ sellOnItsOwn: e.target.checked })}
+        />
+        Also sell on its own
       </label>
       <span style={{ flex: 1 }} />
       {error && (

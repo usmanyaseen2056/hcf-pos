@@ -30,6 +30,9 @@ export const ProductInputSchema = z.object({
   sellAs: z.literal('SINGLE', { error: 'Sets are made with "Add set".' }).default('SINGLE'),
   attributes: z.record(z.string().max(80), z.union([z.string().max(200), z.number(), z.null()])),
   isActive: z.boolean(),
+  /** "Also sell on its own": off = shown on the sale screen only inside its set. Left out = kept
+   * (a new product: on). */
+  sellOnItsOwn: z.boolean().optional(),
   pieces: z
     .array(
       z.object({

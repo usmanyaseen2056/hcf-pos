@@ -916,6 +916,25 @@ input[type='radio'] {
   cursor: pointer;
   color: var(--ink);
 }
+/* Inventory: the arrow that opens a set on its pieces, and the pieces nested under it. */
+.expand-toggle {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--ink);
+  vertical-align: middle;
+}
+.set-piece-name {
+  padding-left: 36px !important;
+}
 .sku-input {
   min-width: 150px;
 }

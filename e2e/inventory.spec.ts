@@ -640,3 +640,49 @@ test('13. owner review 2026-12-22: a set uses a product the shop sells; one pric
   await expect(page.getByRole('link', { name: 'Edit item' })).toHaveCount(2);
   await snapFull(page, 'edit-set-existing-pieces');
 });
+
+test('14. owner 2026-12-22: a piece made in Add set is shown under its set, not on its own', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  // The Sofa made with the Duo Living Set in test 13.
+  const found = (await (
+    await page.request.get('/api/inventory?search=Duo%20Living&filter=all')
+  ).json()) as {
+    rows: { product: string; variant: string; pieces: { name: string; code: string }[] }[];
+  };
+  expect(found.rows.map((r) => r.product)).toEqual(['Duo Living Set', 'Duo Living Set']);
+  const sofaCode = found.rows
+    .find((r) => r.variant === 'Walnut')!
+    .pieces.find((p) => p.name === 'Duo Living Set — Sofa')!.code;
+
+  // Inventory: one row per set colour; the arrow opens its pieces with their own stock.
+  await openInventory(page);
+  await page.getByLabel('Search product, SKU or color').fill('Duo Living');
+  await expect(rowOf(page, 'Duo Living Set', 'Walnut')).toHaveCount(1);
+  await expect(page.getByTestId(`set-piece-${sofaCode}`)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show pieces of Duo Living Set · Walnut' }).click();
+  await expect(page.getByTestId(`set-piece-${sofaCode}`)).toBeVisible();
+  await expect(page.getByTestId(`inventory-warehouse-${sofaCode}`)).toHaveText('2');
+  await expect(
+    page
+      .getByTestId(`set-piece-${sofaCode}`)
+      .getByRole('link', { name: 'Edit Duo Living Set — Sofa' }),
+  ).toBeVisible();
+  // A search that finds only the piece shows its set, already open.
+  await page.getByLabel('Search product, SKU or color').fill('Set — Sofa');
+  await expect(page.getByTestId(`set-piece-${sofaCode}`).first()).toBeVisible();
+
+  // Sale screen: the set has a tile, the Sofa has none unless its exact SKU or name is typed.
+  await page.goto('/pos');
+  const tiles = page.getByLabel('Products', { exact: true });
+  const search = page.getByLabel('Search product by name, SKU or color');
+  await search.fill('Duo Living');
+  await expect(tiles.getByRole('button', { name: 'Duo Living Set Walnut' })).toBeVisible();
+  await expect(tiles.getByRole('button', { name: /Duo Living Set — Sofa/ })).toHaveCount(0);
+  await search.fill(sofaCode);
+  await expect(tiles.getByRole('button', { name: /Duo Living Set — Sofa/ })).toHaveCount(1);
+  // The piece's own name finds it too: the Walnut and the Oak sofa.
+  await search.fill('Sofa');
+  await expect(tiles.getByRole('button', { name: /Duo Living Set — Sofa/ })).toHaveCount(2);
+});

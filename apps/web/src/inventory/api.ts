@@ -41,6 +41,8 @@ export interface InventoryRow {
   sellAs: 'SINGLE' | 'SET';
   contents: string | null;
   active: boolean;
+  /** Sets: listed because a piece matched the search or filter: shown opened on its pieces. */
+  openPieces?: boolean;
   skus: SkuStock[];
   showroom: number;
   warehouse: number;
@@ -74,10 +76,17 @@ export interface SetPieceStock {
   cost?: string;
   lowStockLevel: number;
   isActive: boolean;
+  /** The item is sold only in its sets: it has no row of its own, only this one. */
+  onlyInSet: boolean;
+  /** Units for sale there; damaged ones apart. */
   showroom: number;
   warehouse: number;
+  showroomDamaged: number;
+  warehouseDamaged: number;
+  damaged: number;
   reserved: number;
   available: number;
+  state: StockState;
 }
 
 export interface InventoryList {

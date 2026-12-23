@@ -1,5 +1,20 @@
 # Changelog
 
+## Pieces made in a set are not shown as separate products (owner 2026-12-22)
+
+- New **"Also sell on its own"** box on each product (database: `Product.sellOnItsOwn`). It is off
+  for pieces made in Add set, and on for every other product. The migration switches it off for
+  pieces Add set already made (a single item of a set named "<set> — <piece>"), e.g. "Dinning
+  Table — chairs".
+- **Sale screen:** a piece with the box off that an active set uses has no tile; the set's tile is
+  there. Its exact SKU, exact name or piece name ("chairs") still shows it, so it can be sold alone.
+  Prices, stock rules, invoices and returns are unchanged.
+- **Inventory list:** a set is one row with an arrow that opens its pieces underneath, each with its
+  own Showroom / Warehouse (damaged units included), Available, status and Edit button. A piece with
+  the box off has no row of its own; when a search or filter (e.g. Damaged) matches it, its set is
+  shown already open. The cards count the rows the list shows. Stock adjustment still finds every
+  piece by name or SKU.
+
 ## Inventory review fixes (owner 2026-12-22)
 
 - **Add set:** each piece is a product the shop already sells (same stock, chosen by search) or a

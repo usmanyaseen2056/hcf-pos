@@ -108,12 +108,17 @@ export function StockAdjustPage() {
       search.trim().length < 2
         ? []
         : (found.data?.rows ?? [])
-            .flatMap((r) =>
-              r.skus.map((s) => ({
+            .flatMap((r) => [
+              ...r.skus.map((s) => ({
                 id: s.skuId,
                 label: `${r.product}${r.sellAs === 'SET' ? ` · ${s.piece}` : ''} · ${r.variant} (${s.code})`,
               })),
-            )
+              // A piece sold only in its set is listed under the set: adjusted all the same.
+              ...r.pieces
+                .filter((p) => p.onlyInSet)
+                .map((p) => ({ id: p.skuId, label: `${p.name} · ${p.variant} (${p.code})` })),
+            ])
+            .filter((c, i, all) => all.findIndex((x) => x.id === c.id) === i)
             .slice(0, 12),
     [found.data, search],
   );

@@ -104,6 +104,7 @@ export class ProductsService {
       sellAs: 'SINGLE' as const,
       attributes: p.attributes as Record<string, string | number>,
       isActive: p.isActive,
+      sellOnItsOwn: p.sellOnItsOwn,
       hasPhoto: !!p.mainImageId,
       pieces: p.pieces.map((x) => ({
         id: x.id,
@@ -315,6 +316,7 @@ export class ProductsService {
       description: input.description,
       attributes: attributes.values,
       isActive: input.isActive,
+      ...(input.sellOnItsOwn === undefined ? {} : { sellOnItsOwn: input.sellOnItsOwn }),
     };
     const product = existing
       ? await tx.product.update({ where: { id: existing.id }, data: productData })
@@ -416,6 +418,7 @@ export class ProductsService {
       details: {
         name: product.name,
         sellAs: product.sellAs,
+        sellOnItsOwn: product.sellOnItsOwn,
         colours: input.variants.length,
         skus: input.skus.length,
         newSkus: created,

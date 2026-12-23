@@ -11,6 +11,7 @@ import {
   SALE_LISTS,
   cartFromEstimate,
   useApprovers,
+  tileMatches,
   useCatalog,
   useCustomer,
   useDeliveryPeople,
@@ -217,15 +218,9 @@ export function PosPage({ me }: { me: Me }) {
     () => ['All', ...new Set((catalog.data ?? []).map((t) => t.category))],
     [catalog.data],
   );
-  const tiles = (catalog.data ?? []).filter((t) => {
-    if (category !== 'All' && t.category !== category) return false;
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    return [t.name, t.variant, t.kind === 'ITEM' ? t.code : t.pieces.map((x) => x.code).join(' ')]
-      .join(' ')
-      .toLowerCase()
-      .includes(q);
-  });
+  const tiles = (catalog.data ?? []).filter(
+    (t) => (category === 'All' || t.category === category) && tileMatches(t, search),
+  );
 
   const update = (patch: Partial<Cart>) => setCart((c) => ({ ...c, ...patch }));
   const setLine = (i: number, patch: Partial<CartLine>) =>

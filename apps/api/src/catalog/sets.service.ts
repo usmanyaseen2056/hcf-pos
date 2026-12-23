@@ -345,8 +345,10 @@ export class SetsService {
         description: pieceName,
         sellAs: 'SINGLE',
         attributes: input.attributes,
-        // Every piece is a normal product, sold alone too (calculations §18).
         isActive: true,
+        // A piece made here is sold in its set: the sale screen shows the set, not the piece,
+        // until "Also sell on its own" is ticked on the item (owner 2026-12-22).
+        sellOnItsOwn: false,
         pieces: [{ key: 'piece', name: pieceName, dimensions: item.newItem!.dimensions }],
         variants: input.versions.map((_, vi) => ({
           key: `v${vi}`,

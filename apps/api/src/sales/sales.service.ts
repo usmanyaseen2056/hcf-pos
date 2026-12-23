@@ -368,7 +368,9 @@ export class SalesService {
   /**
    * What the sale screen can sell: every active single item (one tile per colour) and every set
    * (one tile per colour version), with availability; purchase cost only for SEE_COST_PROFIT.
-   * A set's pieces are single items, so each piece is also a tile of its own.
+   * A set's pieces are single items, so each piece is also a tile of its own, except a piece with
+   * "Also sell on its own" off that an active set uses (`onlyInSet`): the screen shows that one only
+   * when its exact name or SKU is searched (owner 2026-12-22). Selling it stays allowed.
    */
   async catalog(by: AuthContext) {
     const seeCost = by.permissions.has('SEE_COST_PROFIT');
@@ -391,6 +393,7 @@ export class SalesService {
           hasPhoto: r.hasPhoto,
           price: s.price,
           available: s.available,
+          onlyInSet: r.onlyInSet,
           ...(seeCost ? { cost: s.avgCost } : {}),
         });
         continue;

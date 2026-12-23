@@ -44,6 +44,28 @@ const notFound = (what: string) =>
   new AppError('NOT_FOUND', `${what} not found.`, HttpStatus.NOT_FOUND);
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
 
+/**
+ * The rows the Inventory list shows for a filter (owner 2026-12-22): a piece sold only in its set
+ * ("Also sell on its own" off) is never a row of its own; when it matches, the set colour versions
+ * that use it are shown instead, opened on their pieces. Keeps the input's order.
+ */
+export function visibleRows(rows: InventoryRow[], passes: (row: InventoryRow) => boolean) {
+  const viaPiece = new Set(
+    rows
+      .filter((r) => r.onlyInSet && passes(r))
+      .flatMap((r) => r.skus.flatMap((s) => s.inSets.map((x) => `${x.setId}|${x.variantId}`))),
+  );
+  const out: { row: InventoryRow; openPieces: boolean }[] = [];
+  for (const row of rows) {
+    if (row.onlyInSet) continue;
+    const own = passes(row);
+    const piece = row.sellAs === 'SET' && viaPiece.has(`${row.productId}|${row.variantId}`);
+    // Opened only when the set is listed because of a piece, not for its own name.
+    if (own || piece) out.push({ row, openPieces: piece && !own });
+  }
+  return out;
+}
+
 /** Inventory (Products & Stock mock-ups). All stock changes go through StockService. */
 @Injectable()
 export class InventoryService {
@@ -86,7 +108,7 @@ export class InventoryService {
     ]);
     // More products than one screen holds: the first LIST_LIMIT (A–Z) and a note to search.
     const limited = total > LIST_LIMIT;
-    const wanted = all.filter((row) => {
+    const passes = (row: InventoryRow) => {
       const variantMatches =
         !search ||
         row.product.toLowerCase().includes(search.toLowerCase()) ||
@@ -100,10 +122,34 @@ export class InventoryService {
       if (filter === 'out') return row.state === 'out';
       if (filter === 'damaged') return row.damaged > 0;
       return true;
-    });
+    };
+    // A piece sold only in its set is listed under the set: a set it matched is added (opened).
+    const missing = [
+      ...new Set(
+        all
+          .filter((r) => r.onlyInSet && passes(r))
+          .flatMap((r) => r.skus.flatMap((s) => s.inSets.map((x) => x.setId)))
+          .filter((setId) => !all.some((r) => r.productId === setId)),
+      ),
+    ];
+    const sets = missing.length
+      ? await loadInventory(this.prisma, { id: { in: missing } }, missing.length)
+      : [];
+    // Sets found only through a piece go in their A–Z place.
+    const loaded = sets.length
+      ? [...all, ...sets].sort((x, y) =>
+          x.product === y.product
+            ? x.variant.localeCompare(y.variant)
+            : x.product.localeCompare(y.product),
+        )
+      : all;
+    const wanted = visibleRows(loaded, passes);
     // The cards above the list (whole-shop counts and stock value) come from GET /inventory/summary,
     // once per screen: recounting all 10,000 products on every search was too slow (SRS §15).
-    return { rows: wanted.map((r) => this.forViewer(r, viewer)), limited };
+    return {
+      rows: wanted.map(({ row, openPieces }) => ({ ...this.forViewer(row, viewer), openPieces })),
+      limited,
+    };
   }
 
   private forViewer(row: InventoryRow, viewer: AuthContext) {
@@ -131,12 +177,14 @@ export class InventoryService {
       }),
     ]);
     const value = round2(sum(skus.map((s) => money(s.avgCost).times(s.showroom + s.warehouse))));
+    // The rows the list shows: pieces sold only in their set are under the set, not counted alone.
+    const listed = active.filter((r) => !r.onlyInSet);
     return {
-      products: new Set(active.map((r) => r.productId)).size,
-      variants: active.length,
+      products: new Set(listed.map((r) => r.productId)).size,
+      variants: listed.length,
       // The same rows as the "Low stock" and "Out of stock" buttons show (sets included).
-      lowStock: active.filter((r) => r.state === 'low').length,
-      outOfStock: active.filter((r) => r.state === 'out').length,
+      lowStock: visibleRows(active, (r) => r.state === 'low').length,
+      outOfStock: visibleRows(active, (r) => r.state === 'out').length,
       damaged: damaged._sum.quantity ?? 0,
       damagedUndecided: undecided._sum.quantity ?? 0,
       ...(viewer.permissions.has('SEE_COST_PROFIT') ? { stockValue: value.toFixed(2) } : {}),
