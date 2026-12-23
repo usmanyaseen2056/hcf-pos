@@ -73,6 +73,26 @@ describe('the online demo', () => {
     expect(r.body).toEqual({ demo: true });
   });
 
+  it('sign-in cookie: Secure through the tunnel (HTTPS), plain on http://localhost (this Mac only)', async () => {
+    // As main.ts does in the demo: trust the one proxy in front (cloudflared / Render).
+    (t.app.getHttpAdapter().getInstance() as { set: (k: string, v: number) => void }).set(
+      'trust proxy',
+      1,
+    );
+    const viaTunnel = await t
+      .browser()
+      .post('/api/auth/sign-in')
+      .set(APP_HEADER)
+      .set('X-Forwarded-Proto', 'https')
+      .send({ username: 'ayesha', password: PASSWORDS.DEMO_CASHIER_PASSWORD, workstationId: null });
+    expect(String(viaTunnel.headers['set-cookie'])).toMatch(/; Secure/);
+    const local = t.browser();
+    const r = await signIn(local, 'ayesha', PASSWORDS.DEMO_CASHIER_PASSWORD);
+    expect(String(r.headers['set-cookie'])).not.toMatch(/; Secure/);
+    expect((await local.get('/api/me')).status).toBe(200); // the browser keeps it: still signed in
+    t.clock.advance(2 * MINUTE); // a fresh sign-in limit window for the next tests
+  });
+
   it('starts with the sample data', async () => {
     expect(await prisma.product.findFirst({ where: { name: 'Modern Sofa Set' } })).not.toBeNull();
     expect(

@@ -60,8 +60,9 @@ edit `apps/demo.env`, stop the demo and start it again. Nothing else changes.
 - **Reset demo data** (in the red bar, the Owner only): throws away everything made in the demo and
   loads the sample data again. Everyone is signed out.
 - Turned off: Google Drive, backups (screens only), email, nightly jobs, keep-the-PC-awake, and the
-  shop-LAN-only rule. Sign-in is still required and limited to 10 tries a minute; cookies are
-  HTTPS-only.
+  shop-LAN-only rule. Sign-in is still required and limited to 10 tries a minute; the sign-in
+  cookie is HTTPS-only through the tunnel (on http://localhost, this Mac only, it is a plain cookie,
+  so signing in works there too).
 - PDFs are made one at a time (the container gets 512 MB of memory).
 - The demo port is opened for this Mac only (`127.0.0.1`): other PCs reach it only through the
   tunnel address.
@@ -103,7 +104,8 @@ and keeps no uploaded photos.
 ## For the developer: what the demo code does
 
 - `DEMO_MODE=true` (set in the `Dockerfile`): `apps/api/src/demo/demo-config.ts` checks the three
-  passwords and turns off jobs, email, Google Drive and the LAN rule; cookies become `Secure`.
+  passwords and turns off jobs, email, Google Drive and the LAN rule; the cookie is `Secure` whenever the visit
+  came over HTTPS (`X-Forwarded-Proto` from the one trusted proxy, `TRUST_PROXY_HOPS`).
 - On start (`main.ts` → `demo-boot.ts`): migrations are applied (tracked in `demo.migrations`), the
   sample data is loaded once when there are no users (other sample users are deactivated), the three
   passwords are set on every start, and the sample logo files are written back.

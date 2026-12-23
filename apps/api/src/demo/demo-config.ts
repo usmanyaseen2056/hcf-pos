@@ -63,7 +63,9 @@ export function demoOverrides<
   if (c.DEMO_MODE !== 'true') return {};
   return {
     API_PORT: c.PORT ?? c.API_PORT,
-    COOKIE_SECURE: 'always' as const,
+    // Secure when the visit came over HTTPS (the tunnel / Render: X-Forwarded-Proto, trusted through
+    // TRUST_PROXY_HOPS). "always" would make browsers drop the cookie on http://localhost.
+    COOKIE_SECURE: 'https-only' as const,
     JOBS_ENABLED: false,
     SMTP_HOST: undefined,
     SMTP_USER: undefined,

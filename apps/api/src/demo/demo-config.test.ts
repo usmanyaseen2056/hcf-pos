@@ -25,7 +25,7 @@ describe('the online demo settings (DEMO_MODE)', () => {
     );
   });
 
-  it('on: the host port, HTTPS-only cookies, no jobs, email, Google Drive or shop-LAN guard', () => {
+  it('on: the host port, Secure cookies over HTTPS, no jobs, email, Google Drive or shop-LAN guard', () => {
     const c = loadConfig({
       ...demo,
       PORT: '10000',
@@ -35,9 +35,10 @@ describe('the online demo settings (DEMO_MODE)', () => {
       GOOGLE_CLIENT_SECRET: 'secret',
       JOBS_ENABLED: 'true',
       SHOP_LAN_CIDRS: '192.168.1.0/24',
+      COOKIE_SECURE: 'always',
     });
     expect(c.API_PORT).toBe(10000);
-    expect(c.COOKIE_SECURE).toBe('always');
+    expect(c.COOKIE_SECURE).toBe('https-only');
     expect(c.JOBS_ENABLED).toBe(false);
     expect(c.SMTP_HOST).toBeUndefined();
     expect(c.SMTP_PASS).toBeUndefined();
