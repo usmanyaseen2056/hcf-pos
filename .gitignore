@@ -5,6 +5,8 @@ coverage/
 .env
 .env.*
 !.env.example
+# Online demo secrets (pnpm demo:share)
+apps/demo.env
 apps/api/src/generated/
 test-results/
 playwright-report/

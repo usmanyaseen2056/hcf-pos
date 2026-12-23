@@ -1,43 +1,52 @@
-# Online demo (Render + Neon)
+# Online demo (your Mac + Cloudflare tunnel + Neon)
 
 An online copy of the POS with **sample data only**, so the client can try it from anywhere.
 It lives on the branch **`demo`** and never changes the shop's Windows install.
 
-- Free hosting: **Render.com** Web Service (Docker, 512 MB) + **Neon** PostgreSQL (free).
-- The GitHub repository stays private.
-- Every push to `demo` deploys again automatically.
+- The demo runs in Docker **on your Mac**. A free **Cloudflare quick tunnel** gives it a public
+  `https://….trycloudflare.com` address. No account and no card needed.
+- The data is in a free **Neon** PostgreSQL database, never in your development database (your
+  `owner123` sample data stays on localhost only).
+- The demo is online only while your Mac is on and the `pnpm demo:share` window is open. Each start
+  gives a **new address**: send the client the new link each time.
 
-## 1. Create the database (Neon), about 3 minutes
+## Once: create the database (Neon), about 3 minutes
 
 1. Go to <https://neon.tech> and sign in (GitHub sign-in is fine).
-2. **New project** → name `hcf-pos-demo`, PostgreSQL **16**, region **AWS US West (Oregon)**.
+2. **New project** → name `hcf-pos-demo`, PostgreSQL **16**, a region in **US East** or **US West**.
 3. On the project page click **Connect**. Turn **Connection pooling OFF** (the "direct" string).
 4. Copy the connection string. It looks like
-   `postgresql://user:password@ep-xxxx.us-west-2.aws.neon.tech/neondb?sslmode=require`.
+   `postgresql://user:password@ep-xxxx.us-east-2.aws.neon.tech/neondb?sslmode=require`.
    Keep it private: it is the database password.
 
-## 2. Create the web service (Render), about 5 minutes
+## Once: fill in `apps/demo.env`
 
-1. Go to <https://render.com> and sign in **with GitHub**. Allow Render to see the private repository
-   `hcf-pos` (only that one is enough).
-2. **New** → **Blueprint** → pick the `hcf-pos` repository, branch **`demo`**. Render reads
-   `render.yaml` and shows one service: `hcf-pos-demo` (free).
-3. It asks for 4 values. Paste:
+Open `apps/demo.env` (it is git-ignored, never committed) and fill in the four empty values. No
+quotes, no spaces around `=`:
 
-   | Name | What to paste |
-   |---|---|
-   | `DATABASE_URL` | the Neon string from step 1.4 |
-   | `DEMO_OWNER_PASSWORD` | a password you make up for **owner** (10+ characters) |
-   | `DEMO_MANAGER_PASSWORD` | a password for **maria** (Manager) |
-   | `DEMO_CASHIER_PASSWORD` | a password for **ayesha** (Cashier) |
+| Name | What to paste |
+|---|---|
+| `DATABASE_URL` | the Neon string from above |
+| `DEMO_OWNER_PASSWORD` | a password you make up for **owner** (10+ characters) |
+| `DEMO_MANAGER_PASSWORD` | a password for **maria** (Manager) |
+| `DEMO_CASHIER_PASSWORD` | a password for **ayesha** (Cashier) |
 
-   `DEMO_MODE=true` and `TRUST_PROXY_HOPS=1` are filled in already. Do **not** add Google, email
-   (SMTP) or `SHOP_LAN_CIDRS` values: the demo turns those off anyway.
-4. Click **Apply**. The first build takes about 8–10 minutes. When the log says `Live`, open the
-   address Render shows (`https://hcf-pos-demo….onrender.com`).
-5. The first start creates the tables and loads the sample data (about 30 seconds).
+Leave `DEMO_MODE=true` and `TRUST_PROXY_HOPS=1` as they are. Do **not** add Google, email (SMTP)
+or `SHOP_LAN_CIDRS` values: the demo turns those off anyway.
 
-## 3. Give the client the address and the logins
+## Start and stop the demo (3 steps)
+
+1. Start **Docker Desktop** and wait until it says it is running.
+2. In the project folder run `pnpm demo:share`. The first time it builds the image (5–10 minutes)
+   and loads the sample data into Neon (about a minute). Then it prints:
+   `Demo is online:  https://something.trycloudflare.com`. Send that link and the logins below.
+3. To stop: press **Ctrl+C** in that window (the tunnel and the demo stop). If the window was
+   closed by accident, run `pnpm demo:share --stop`.
+
+While it runs the Mac stays awake by itself (`caffeinate`). Keep the lid open and the charger in.
+After updating the demo branch, start it with `pnpm demo:share --build` once.
+
+## Give the client the address and the logins
 
 | Sign-in | Role | Password | Approval PIN |
 |---|---|---|---|
@@ -46,8 +55,7 @@ It lives on the branch **`demo`** and never changes the shop's Windows install.
 | `ayesha` | Cashier | your `DEMO_CASHIER_PASSWORD` | — |
 
 The test passwords from the README (`owner123` …) never work in the demo. To change a password:
-Render → the service → **Environment** → edit the value → **Save**. The demo restarts and the new
-password works (nothing else changes).
+edit `apps/demo.env`, stop the demo and start it again. Nothing else changes.
 
 ## What is different in the demo
 
@@ -57,15 +65,17 @@ password works (nothing else changes).
 - Turned off: Google Drive, backups (screens only), email, nightly jobs, keep-the-PC-awake, and the
   shop-LAN-only rule. Sign-in is still required and limited to 10 tries a minute; cookies are
   HTTPS-only.
-- PDFs are made one at a time (512 MB of memory).
+- PDFs are made one at a time (the container gets 512 MB of memory).
+- The demo port is opened for this Mac only (`127.0.0.1`): other PCs reach it only through the
+  tunnel address.
 
-## Limits of the free plan
+## Limits
 
-- After about 15 minutes with no visitor, Render puts the demo to sleep: the next visit takes about
-  a minute to open. That is normal.
-- Uploaded photos and logos are lost when Render restarts the demo (no disk on the free plan). The
-  sample logo comes back by itself; the data in the database stays.
+- Online only while the Mac and the `pnpm demo:share` window are on. A new address on each start.
+- Uploaded photos are lost when the demo is stopped (the container keeps no disk). The sample logo
+  comes back by itself; the data in Neon stays.
 - The Owner dashboard may show a "backup missed" alert: backups are off in the demo.
+- Cloudflare's quick tunnels are meant for testing (no uptime promise).
 - Never type real customer data into the demo.
 
 ## Updating the demo
@@ -76,11 +86,17 @@ After a change is merged into `main`:
 git checkout demo
 git merge main
 git push
+pnpm demo:share --build
 ```
 
-Render deploys again by itself (about 8 minutes). The demo-only code is in its own files
-(`apps/api/src/demo/`, `apps/web/src/demo/`, `Dockerfile`, `render.yaml`, this file), so these merges
-do not conflict.
+The demo-only code is in its own files (`apps/api/src/demo/`, `apps/web/src/demo/`, `Dockerfile`,
+`scripts/demo-share.mjs`, `render.yaml`, this file), so these merges do not conflict.
+
+## Other option: Render.com (needs a card)
+
+`render.yaml` is still here: Render → **New → Blueprint** → repo `hcf-pos`, branch `demo`, paste
+the same four values. It deploys on every push to `demo`, sleeps after 15 minutes without visitors,
+and keeps no uploaded photos.
 
 ## For the developer: what the demo code does
 
