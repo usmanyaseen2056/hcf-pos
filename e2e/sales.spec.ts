@@ -266,11 +266,12 @@ test('05-7/8. Reserved shows in Inventory; the Owner sees profit and can hide it
   await expect(page.getByTestId('sale-profit')).toContainText('Profit on this sale $703.10');
   // Cost, profit and the lowest price show on the selected line.
   await select(page, 'Milano Sofa 3-Seater');
-  await expect(line(page, 'Milano Sofa 3-Seater')).toContainText('Lowest allowed price $847.06');
+  await expect(line(page, 'Milano Sofa 3-Seater')).toContainText('Lowest $847.06');
   await snap(page, 'pos-owner');
   await page.getByRole('button', { name: 'Hide profit' }).click();
+  // Hidden means gone: no profit box at all (owner 2026-12-23).
   await expect(page.getByTestId('sale-profit')).toHaveCount(0);
-  await expect(page.getByText(/Profit hidden/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show profit' })).toBeVisible();
   await page.getByRole('button', { name: 'Clear' }).click();
 });
 
@@ -283,7 +284,7 @@ test('payment due on the sale: On receipt (default) / 15 / 30 days / pick a date
   await tile(page, 'Accent Cushion Set Gold').click();
   await chooseCustomer(page, 'Sarah Thompson');
   // A small button that opens the field.
-  await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Payment due: On receipt');
+  await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Due: On receipt');
   await page.getByTestId('pos-payment-due-button').click();
   const due = page.getByTestId('pos-payment-due');
   await expect(due.locator('option')).toHaveText([
@@ -298,7 +299,7 @@ test('payment due on the sale: On receipt (default) / 15 / 30 days / pick a date
   await expect(due.locator('option:checked')).toHaveText('15 days');
   await due.selectOption({ label: 'Pick a date…' });
   await page.getByTestId('pos-payment-due-date').fill('2099-03-15');
-  await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Payment due: Sun, Mar 15');
+  await expect(page.getByTestId('pos-payment-due-button')).toHaveText('Due: Sun, Mar 15');
   await page.getByTestId('pos-confirm').click();
   await expect(page.getByTestId('pay-balance')).toBeVisible();
   await page.goto(page.url().replace(/\/pay$/, ''));
@@ -313,7 +314,7 @@ test('a cashier types a "Note on invoice" for this bill: saved and shown on the 
   await page.getByRole('button', { name: 'Clear' }).click();
   await tile(page, 'Accent Cushion Set Gold').click();
   await chooseCustomer(page, 'Sarah Thompson');
-  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('+ Note on invoice');
+  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('+ Invoice note');
   await page.getByTestId('pos-invoice-note-button').click();
   const note = page.getByTestId('pos-invoice-note');
   await expect(note).toHaveValue(''); // empty by default
@@ -321,7 +322,7 @@ test('a cashier types a "Note on invoice" for this bill: saved and shown on the 
   await expect(note).toHaveAttribute('maxlength', '150');
   await note.fill('Please call before 5 pm.');
   await expect(page.getByTestId('pos-invoice-note-button')).toHaveText(
-    'Note: Please call before 5 pm.',
+    'Invoice note: Please call before 5 pm.',
   );
   await page.getByTestId('pos-confirm').click();
   await expect(page.getByTestId('pay-balance')).toBeVisible();
@@ -332,9 +333,58 @@ test('a cashier types a "Note on invoice" for this bill: saved and shown on the 
   // The next sale starts without a note.
   await openPos(page);
   await tile(page, 'Accent Cushion Set Gold').click();
-  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('+ Note on invoice');
+  await expect(page.getByTestId('pos-invoice-note-button')).toHaveText('+ Invoice note');
   await page.getByTestId('pos-invoice-note-button').click();
   await expect(page.getByTestId('pos-invoice-note')).toHaveValue('');
+});
+
+test('a note on a product line (owner 2026-12-23): written on the selected line, kept on the invoice', async ({
+  page,
+}) => {
+  await signIn(page, AYESHA);
+  await openPos(page);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await chooseCustomer(page, 'Sarah Thompson');
+  await line(page, 'Accent Cushion Set').getByRole('button', { name: 'Note', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: /^Note — / });
+  await dialog.getByLabel(/Note for this line/).fill('Gift wrap, please');
+  await dialog.getByRole('button', { name: 'Save note' }).click();
+  await expect(line(page, 'Accent Cushion Set').getByTestId('line-note')).toHaveText(
+    'Note: Gift wrap, please',
+  );
+  // The same product tapped again is a new line, so the note stays with the first one.
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await expect(page.getByRole('group', { name: 'Line Accent Cushion Set' })).toHaveCount(2);
+  await page.getByRole('button', { name: 'Remove line Accent Cushion Set' }).last().click();
+  await page.getByTestId('pos-confirm').click();
+  await expect(page.getByTestId('pay-balance')).toBeVisible();
+  await page.goto(page.url().replace(/\/pay$/, ''));
+  await expect(page.getByRole('main')).toContainText('Note: Gift wrap, please');
+});
+
+test('the delivery date, time window and charge stay with the cart after a reload (owner 2026-12-23)', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  await openPos(page);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await page.getByRole('button', { name: 'Delivery…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delivery details' });
+  await dialog.getByLabel('Delivery charge').fill('200');
+  await dialog.getByLabel('Delivery date').fill('2099-03-15');
+  await dialog.getByRole('button', { name: 'Morning 9–12' }).click();
+  await dialog.getByRole('button', { name: 'Save delivery' }).click();
+  await expect(page.getByTestId('delivery-summary')).toContainText('Sun, Mar 15 · Morning 9–12');
+  await page.reload();
+  await expect(page.getByTestId('delivery-summary')).toContainText('Sun, Mar 15 · Morning 9–12');
+  await expect(page.getByTestId('sale-delivery')).toHaveText('$200.00');
+  // Clear forgets it.
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await tile(page, 'Accent Cushion Set Gold').click();
+  await expect(page.getByTestId('delivery-summary')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear' }).click();
 });
 
 test('06-1. estimate, the Wave steps: create → approve → send → edit (back to Draft) → approve → send → accept → convert, same total', async ({

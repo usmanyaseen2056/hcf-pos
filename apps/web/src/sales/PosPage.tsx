@@ -58,15 +58,43 @@ function loadEditing(): Editing | null {
   }
 }
 
-/** The sale in progress survives moving to another screen (this browser tab only). */
-function loadCart(): { cart: Cart; customer: CustomerSummary | null } {
+/** The sale's delivery date, time window and "Delivered by" (the charge is in the cart). */
+interface DeliveryWhen {
+  date: string;
+  windowStart: string;
+  windowEnd: string;
+  deliveryPersonId: string;
+}
+const NO_DELIVERY: DeliveryWhen = {
+  date: '',
+  windowStart: '',
+  windowEnd: '',
+  deliveryPersonId: '',
+};
+
+/**
+ * The sale in progress survives moving to another screen or a reload (this browser tab only),
+ * with its delivery date, time window and "Delivered by" (owner 2026-12-23).
+ */
+function loadCart(): {
+  cart: Cart;
+  customer: CustomerSummary | null;
+  delivery: DeliveryWhen;
+} {
   try {
     const raw = sessionStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw) as { cart: Cart; customer: CustomerSummary | null };
+    if (raw) {
+      const saved = JSON.parse(raw) as {
+        cart: Cart;
+        customer: CustomerSummary | null;
+        delivery?: Partial<DeliveryWhen>;
+      };
+      return { ...saved, delivery: { ...NO_DELIVERY, ...saved.delivery } };
+    }
   } catch {
     // a damaged saved cart is simply ignored
   }
-  return { cart: EMPTY, customer: null };
+  return { cart: EMPTY, customer: null, delivery: NO_DELIVERY };
 }
 
 const discountText = (d: Discount) =>
@@ -133,6 +161,8 @@ export function PosPage({ me }: { me: Me }) {
   const [discountFor, setDiscountFor] = useState<number | 'bill' | null>(null);
   /** "+ Add service": adding ('new') or changing the service on that cart line. */
   const [serviceFor, setServiceFor] = useState<number | 'new' | null>(null);
+  /** The line whose note is being written (owner 2026-12-23: printed under the line). */
+  const [noteFor, setNoteFor] = useState<number | null>(null);
   const [choosingCustomer, setChoosingCustomer] = useState(false);
   const [approval, setApproval] = useState<{ priceKey: string; token: string; by: string } | null>(
     null,
@@ -148,12 +178,7 @@ export function PosPage({ me }: { me: Me }) {
   const [invoiceNote, setInvoiceNote] = useState('');
   const today = shopDate(new Date(), timeZone);
   const [hideProfit, setHideProfit] = useState(false);
-  const [delivery, setDelivery] = useState({
-    date: '',
-    windowStart: '',
-    windowEnd: '',
-    deliveryPersonId: '',
-  });
+  const [delivery, setDelivery] = useState<DeliveryWhen>(saved.delivery);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [params] = useSearchParams();
@@ -212,8 +237,8 @@ export function PosPage({ me }: { me: Me }) {
   const showProfit = seeCost && !hideProfit;
 
   useEffect(() => {
-    sessionStorage.setItem(KEY, JSON.stringify({ cart, customer: chosen }));
-  }, [cart, chosen]);
+    sessionStorage.setItem(KEY, JSON.stringify({ cart, customer: chosen, delivery }));
+  }, [cart, chosen, delivery]);
 
   const categories = useMemo(
     () => ['All', ...new Set((catalog.data ?? []).map((t) => t.category))],
@@ -246,10 +271,11 @@ export function PosPage({ me }: { me: Me }) {
     else if (selected > i) setSelectedLine(selected - 1);
   };
   const addItem = (skuId: string) => {
-    const same = cart.lines.findIndex((l) => l.kind === 'ITEM' && l.skuId === skuId && !l.discount);
+    const plain = (l: CartLine) => l.kind === 'ITEM' && l.skuId === skuId && !l.discount && !l.note;
+    const same = cart.lines.findIndex(plain);
     selectLine(same >= 0 ? same : cart.lines.length);
     setCart((c) => {
-      const same = c.lines.findIndex((l) => l.kind === 'ITEM' && l.skuId === skuId && !l.discount);
+      const same = c.lines.findIndex(plain);
       if (same >= 0)
         return {
           ...c,
@@ -274,7 +300,7 @@ export function PosPage({ me }: { me: Me }) {
     setCart(EMPTY);
     setCustomer(null);
     setApproval(null);
-    setDelivery({ date: '', windowStart: '', windowEnd: '', deliveryPersonId: '' });
+    setDelivery(NO_DELIVERY);
     setPaymentDue('');
     setInvoiceNote('');
     setOpenField(null);
@@ -350,7 +376,8 @@ export function PosPage({ me }: { me: Me }) {
       ?.scrollIntoView({ block: 'nearest' });
     // Again once the line is priced: its stock or approval notes make it taller.
     // And when the space under the lines changes (delivery bar, Payment due or Note opened).
-  }, [selected, cart.lines.length, p?.lines.length, hasDelivery, openField]);
+    // `cart.lines` and `p` change with every edit (a note, a discount): the line may grow.
+  }, [selected, cart.lines, p, hasDelivery, openField, piecesOpen]);
 
   /** Client 2026-12-11: a sale or an estimate always has a customer (name + phone). */
   async function run(kind: 'sale' | 'estimate', estimateValidUntil?: string) {
@@ -652,6 +679,7 @@ export function PosPage({ me }: { me: Me }) {
                 onQty={(q) => (q < 1 ? removeLine(i) : setLine(i, { quantity: q }))}
                 onDiscount={() => setDiscountFor(i)}
                 onService={() => setServiceFor(i)}
+                onNote={() => setNoteFor(i)}
                 onRemove={() => removeLine(i)}
               />
             );
@@ -665,10 +693,11 @@ export function PosPage({ me }: { me: Me }) {
 
         {cart.lines.length > 0 && (
           <div className="sale-cart__options">
-            <div className="sale-cart__seg" role="group" aria-label="Fulfilment">
+            {/* One row of compact buttons (owner 2026-12-23): fulfilment, bill discount, due, note. */}
+            <div className="sale-cart__row" role="group" aria-label="Fulfilment and invoice">
               <button
                 type="button"
-                className={`btn${hasDelivery ? '' : ' btn--dark'}`}
+                className={`sale-cart__opt${hasDelivery ? '' : ' btn--dark'}`}
                 aria-pressed={!hasDelivery}
                 onClick={() => chooseFulfilment('PICKUP')}
               >
@@ -676,17 +705,53 @@ export function PosPage({ me }: { me: Me }) {
               </button>
               <button
                 type="button"
-                className={`btn${hasDelivery ? ' btn--dark' : ''}`}
+                className={`sale-cart__opt${hasDelivery ? ' btn--dark' : ''}`}
                 aria-pressed={hasDelivery}
                 onClick={openDelivery}
               >
                 Delivery…
               </button>
-              <button type="button" className="btn" onClick={() => setDiscountFor('bill')}>
-                {cart.billDiscount
-                  ? `Bill discount ${discountText(cart.billDiscount)}`
-                  : 'Bill discount'}
+              <button
+                type="button"
+                className="sale-cart__opt"
+                onClick={() => setDiscountFor('bill')}
+              >
+                Bill <span className="sale-cart__wide">discount</span>
+                <span className="sale-cart__narrow">disc.</span>
+                {cart.billDiscount ? ` ${discountText(cart.billDiscount)}` : ''}
               </button>
+              {!editing && (
+                <>
+                  <button
+                    type="button"
+                    className="sale-cart__opt sale-cart__chip"
+                    aria-expanded={openField === 'due'}
+                    title={`Payment due: ${dueText}`}
+                    data-testid="pos-payment-due-button"
+                    onClick={() => setOpenField(openField === 'due' ? null : 'due')}
+                  >
+                    Due: <strong>{dueText}</strong>
+                  </button>
+                  <button
+                    type="button"
+                    className="sale-cart__opt sale-cart__chip"
+                    aria-expanded={openField === 'note'}
+                    title={
+                      invoiceNote.trim() ? `Note on invoice: ${invoiceNote.trim()}` : undefined
+                    }
+                    data-testid="pos-invoice-note-button"
+                    onClick={() => setOpenField(openField === 'note' ? null : 'note')}
+                  >
+                    {invoiceNote.trim() ? (
+                      <>
+                        Invoice note: <strong>{invoiceNote.trim()}</strong>
+                      </>
+                    ) : (
+                      '+ Invoice note'
+                    )}
+                  </button>
+                </>
+              )}
             </div>
             {hasDelivery && (
               <button
@@ -695,7 +760,7 @@ export function PosPage({ me }: { me: Me }) {
                 data-testid="delivery-summary"
                 onClick={openDelivery}
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M3 17h2l2-9h10l2 9h2" stroke="currentColor" strokeWidth="2" />
                   <circle cx="8" cy="19" r="2" stroke="currentColor" strokeWidth="2" />
                   <circle cx="16" cy="19" r="2" stroke="currentColor" strokeWidth="2" />
@@ -703,34 +768,6 @@ export function PosPage({ me }: { me: Me }) {
                 <span className="sale-cart__delivery-text">{deliverySummary}</span>
                 <span className="sale-cart__edit">Edit</span>
               </button>
-            )}
-            {!editing && (
-              <div className="sale-cart__chips">
-                <button
-                  type="button"
-                  className="sale-cart__chip"
-                  aria-expanded={openField === 'due'}
-                  data-testid="pos-payment-due-button"
-                  onClick={() => setOpenField(openField === 'due' ? null : 'due')}
-                >
-                  Payment due: <strong>{dueText}</strong>
-                </button>
-                <button
-                  type="button"
-                  className="sale-cart__chip"
-                  aria-expanded={openField === 'note'}
-                  data-testid="pos-invoice-note-button"
-                  onClick={() => setOpenField(openField === 'note' ? null : 'note')}
-                >
-                  {invoiceNote.trim() ? (
-                    <>
-                      Note: <strong>{invoiceNote.trim()}</strong>
-                    </>
-                  ) : (
-                    '+ Note on invoice'
-                  )}
-                </button>
-              </div>
             )}
             {!editing && openField === 'due' && (
               <PaymentDueField
@@ -892,6 +929,17 @@ export function PosPage({ me }: { me: Me }) {
           }}
         />
       )}
+      {noteFor !== null && cart.lines[noteFor] && (
+        <LineNoteDialog
+          name={p?.lines[noteFor]?.description ?? ''}
+          value={cart.lines[noteFor]?.note ?? ''}
+          onClose={() => setNoteFor(null)}
+          onSave={(note) => {
+            setLine(noteFor, { note });
+            setNoteFor(null);
+          }}
+        />
+      )}
       {discountFor !== null && (
         <DiscountDialog
           title={
@@ -1001,6 +1049,7 @@ function CartRow({
   onQty,
   onDiscount,
   onService,
+  onNote,
   onRemove,
 }: {
   line: CartLine;
@@ -1021,6 +1070,8 @@ function CartRow({
   onDiscount: () => void;
   /** Change a service's price or note. */
   onService: () => void;
+  /** Write the line's note (products and sets). */
+  onNote: () => void;
   onRemove: () => void;
 }) {
   const label = priced?.description ?? '…';
@@ -1064,6 +1115,11 @@ function CartRow({
               {line.kind === 'SERVICE' || disc === '—' ? '' : ` · disc ${disc}`}
             </span>
           </span>
+          {line.kind !== 'SERVICE' && line.note && (
+            <span className="cart-row__sub cart-row__note" data-testid="line-note">
+              Note: {line.note}
+            </span>
+          )}
           {priced && money(priced.billShare).greaterThan(0) && (
             <span className="cart-row__sub">
               Bill discount share: +{formatMoney(priced.billShare)}
@@ -1083,7 +1139,7 @@ function CartRow({
               {priced.owner.marginPct ? ` (${priced.owner.marginPct}%)` : ''}
               {line.kind === 'SERVICE'
                 ? ''
-                : ` · Lowest allowed price ${formatMoney(priced.owner.lowestAllowedPrice)}`}
+                : ` · Lowest ${formatMoney(priced.owner.lowestAllowedPrice)}`}
             </span>
           )}
           {note && (
@@ -1127,9 +1183,14 @@ function CartRow({
               Edit price or note
             </button>
           ) : (
-            <button type="button" className="cart-row__action" onClick={onDiscount}>
-              Discount
-            </button>
+            <>
+              <button type="button" className="cart-row__action" onClick={onDiscount}>
+                Discount
+              </button>
+              <button type="button" className="cart-row__action" onClick={onNote}>
+                Note
+              </button>
+            </>
           )}
           {setTile && canChangePieces && (
             <button
@@ -1272,22 +1333,70 @@ function Totals({
         <span>Total</span>
         <span data-testid="sale-total">{formatMoney(t.total)}</span>
       </div>
-      {p.owner &&
-        (showProfit ? (
-          <div className="owner-box sale-cart__profit" data-testid="sale-profit">
-            Profit on this sale <strong>{formatMoney(p.owner.profit)}</strong>
-            {p.owner.marginPct ? ` · Margin ${p.owner.marginPct}% on products` : ''} · Your minimum:{' '}
-            {p.owner.minProfitPct}%
-            <span className="muted block sale-cart__tall">
-              Delivery charge and GST are not counted as profit.
-            </span>
-          </div>
-        ) : (
-          <p className="muted small">
-            Profit hidden — tap “Show profit” when the customer is not looking.
-          </p>
-        ))}
+      {/* One short line; not shown at all while "Hide profit" is on (owner 2026-12-23). */}
+      {p.owner && showProfit && (
+        <div
+          className="owner-box sale-cart__profit"
+          data-testid="sale-profit"
+          title="Delivery charge and GST are not counted as profit."
+        >
+          Profit on this sale <strong>{formatMoney(p.owner.profit)}</strong>
+          {p.owner.marginPct ? ` · ${p.owner.marginPct}%` : ''} · min {p.owner.minProfitPct}%
+        </div>
+      )}
     </div>
+  );
+}
+
+/** The line's note: printed under it on the invoice and the estimate (owner 2026-12-23). */
+function LineNoteDialog({
+  name,
+  value,
+  onClose,
+  onSave,
+}: {
+  name: string;
+  value: string;
+  onClose: () => void;
+  onSave: (note: string | null) => void;
+}) {
+  const [text, setText] = useState(value);
+  return (
+    <Dialog title={`Note — ${name}`} onClose={onClose}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(text.trim() || null);
+        }}
+      >
+        <div className="field">
+          <label htmlFor="line-note">Note for this line (printed on the invoice)</label>
+          <input
+            id="line-note"
+            className="input"
+            maxLength={200}
+            autoFocus
+            placeholder="e.g. Legs in black"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+        </div>
+        <div className="dialog__actions">
+          {value && (
+            <button type="button" className="btn" onClick={() => onSave(null)}>
+              Remove note
+            </button>
+          )}
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn--primary">
+            Save note
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

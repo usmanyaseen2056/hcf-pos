@@ -1,5 +1,21 @@
 # Changelog
 
+## Sale screen: owner test of the new cart (owner 2026-12-23)
+
+- The sale screen uses the whole window width (the page was capped at 1400 px); the cart is
+  440–620 px wide (31% of the window), the product tiles get the rest. Other pages keep their width.
+- More room for the lines: Pickup · Delivery… · Bill discount · Due · Invoice note in **one row** of
+  small buttons; tighter totals; the profit is one short line, and gone completely with "Hide
+  profit". Under 820 px tall the profit line and the "Items" row are hidden and the Total is 30 px.
+  The lines keep at least ~45% of the cart's height (a floor of 42%, so a Discount row or a message
+  never pushes the buttons out). The selected line always scrolls fully into view, also after a
+  note or a price check makes it taller.
+- **Note on a product or set line** (as in the approved design): **Note** on the selected line, up
+  to 200 characters. Saved in the invoice / estimate line's existing note column (no database
+  change), kept when an estimate is edited or made into an invoice, shown on the invoice screen and
+  printed under the line on the invoice, receipt and estimate. It changes no price, GST or stock.
+  The same product tapped again goes on a new line when the first one has a note.
+
 ## Sale screen: new "Current sale" panel (owner 2026-12-22, approved design "Full screen")
 
 - Lines as a table with a black header: Item · Qty · Price · Disc · Amount, a red ✕ on each line.

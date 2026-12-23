@@ -76,8 +76,9 @@
 .sale-cart .sale-cart__lines,
 .pos--fill .sale-cart .sale-cart__lines {
   flex: 1 1 auto;
-  /* Never so small that the buttons below are pushed out of the panel. */
-  min-height: 96px;
+  /* At least ~45% of the cart's height stays for the lines (owner 2026-12-23). */
+  /* (a floor of 42%, so a Discount row or a message never pushes the buttons out). */
+  min-height: max(96px, 42%);
   overflow-y: auto;
   margin: 0;
   padding: 0;
@@ -211,24 +212,51 @@
   margin: 0;
 }
 
-/* Pickup / Delivery… / Bill discount, the delivery summary, Payment due and Note. */
+/* One row: Pickup · Delivery… · Bill disc. · Due · Invoice note; then the delivery summary. */
 .sale-cart__options {
   flex: none;
   border-top: 1px solid var(--line);
-  padding: 10px 18px;
+  padding: 8px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
-.sale-cart__seg {
+.sale-cart__row {
   display: flex;
-  gap: 8px;
+  gap: 5px;
+  min-width: 0;
 }
-.sale-cart__seg .btn {
-  flex: 1;
+.sale-cart__opt {
+  flex: none;
+  min-width: 0;
+  height: 36px;
   padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sale-cart__opt:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 1px;
+}
+.sale-cart__chip {
+  flex: 1 1 auto;
+  font-weight: 500;
+  text-align: left;
+}
+.sale-cart__chip strong {
+  font-weight: 700;
+}
+.sale-cart__chip[aria-expanded='true'] {
+  border-color: var(--accent);
 }
 .btn--dark,
 .btn--dark:hover {
@@ -239,14 +267,14 @@
 .sale-cart__delivery {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
   border: 1px solid var(--gold);
   background: #fff8e8;
   color: var(--ink);
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   text-align: left;
   cursor: pointer;
 }
@@ -257,51 +285,32 @@
 .sale-cart__delivery-text {
   font-weight: 600;
   min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sale-cart__edit {
   margin-left: auto;
   color: var(--accent);
   font-weight: 600;
 }
-.sale-cart__chips {
-  display: flex;
-  gap: 8px;
-}
-.sale-cart__chip {
-  flex: 1;
-  min-width: 0;
-  height: 38px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: #fff;
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  padding: 0 10px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.sale-cart__chip[aria-expanded='true'] {
-  border-color: var(--accent);
-}
 
 /* Totals and the three buttons. */
 .sale-cart .sale-cart__foot,
 .pos--fill .sale-cart .sale-cart__foot {
   flex: none;
-  padding: 10px 18px 14px;
+  padding: 8px 14px 12px;
   background: var(--table-head);
   border-top: 1px solid var(--line);
-  gap: 8px;
+  gap: 6px;
 }
 .sale-cart__totals {
-  font-size: 15px;
+  font-size: 14px;
+  line-height: 1.35;
 }
 .sale-cart__totals .sum-row {
-  padding: 1px 0;
+  padding: 0;
+  white-space: nowrap;
 }
 .sale-cart__totals .sum-row > span:first-child {
   color: var(--muted);
@@ -327,16 +336,19 @@
   line-height: 1.1;
 }
 .sale-cart__profit {
-  margin-top: 6px;
-  padding: 6px 10px;
-  font-size: 13px;
+  margin-top: 4px;
+  padding: 3px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sale-cart__buttons {
   display: flex;
   gap: 8px;
 }
 .sale-cart__buttons .btn {
-  height: 56px;
+  height: 52px;
   font-weight: 600;
 }
 .sale-cart__clear {
@@ -389,11 +401,13 @@
   .sale-cart__head {
     padding: 12px 14px;
   }
-  .sale-cart__options,
-  .sale-cart .sale-cart__foot,
-  .pos--fill .sale-cart .sale-cart__foot {
-    padding-left: 14px;
-    padding-right: 14px;
+  .sale-cart__options {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .sale-cart__opt {
+    padding: 0 6px;
+    font-size: 12px;
   }
   .sale-cart__clear {
     flex-basis: 70px;
@@ -407,63 +421,86 @@
     white-space: nowrap;
   }
 }
-/* 768 tall: no "Items" row, a smaller total and tighter spacing leave room for the lines. */
+/* 720–768 tall: no "Items" row, no profit box, a 30px total and tighter spacing keep at least
+   ~45% of the cart for the lines (owner 2026-12-23). */
 @media (max-height: 820px) {
-  .sale-cart__totals .sum-row--items {
+  .main--full {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+  .sale-cart__totals .sum-row--items,
+  .sale-cart__profit {
     display: none;
+  }
+  .sale-cart__totals .sale-cart__total > span:first-child {
+    font-size: 15px;
   }
   .sale-cart__totals .sale-cart__total > span:last-child {
     font-size: 30px;
+    line-height: 1.05;
   }
   .pos--fill .sale-cart {
     padding: 0;
     gap: 0;
   }
   .sale-cart__head {
-    padding-top: 10px;
-    padding-bottom: 10px;
-    gap: 8px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    gap: 5px;
+  }
+  .sale-cart__head .btn--small {
+    height: 30px;
+    padding: 0 10px;
+  }
+  .sale-cart__title .card__title {
+    font-size: 19px;
+  }
+  .sale-cart__cols {
+    padding-top: 6px;
+    padding-bottom: 6px;
   }
   .sale-cart__options {
-    padding-top: 8px;
-    padding-bottom: 8px;
-    gap: 6px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    gap: 5px;
+  }
+  .sale-cart__opt {
+    height: 32px;
+  }
+  .sale-cart__delivery {
+    padding: 2px 10px;
+    font-size: 12px;
+  }
+  .sale-cart__delivery svg {
+    width: 16px;
+    height: 16px;
+  }
+  .sale-cart__totals {
+    font-size: 13px;
+    line-height: 1.25;
   }
   .sale-cart .sale-cart__foot,
   .pos--fill .sale-cart .sale-cart__foot {
-    padding-top: 8px;
-    padding-bottom: 10px;
-    gap: 6px;
+    padding-top: 6px;
+    padding-bottom: 8px;
+    gap: 5px;
   }
   .sale-cart__buttons .btn {
-    height: 48px;
+    height: 44px;
   }
   .sale-cart__tall {
     display: none;
   }
   .sale-cart__customer {
-    min-height: 40px;
-    padding-top: 2px;
-    padding-bottom: 2px;
-  }
-  .sale-cart__seg .btn {
-    height: 40px;
-  }
-  .sale-cart__chip {
-    height: 34px;
-  }
-  .sale-cart__delivery {
-    padding: 5px 12px;
-  }
-  .sale-cart__totals {
-    font-size: 14px;
+    min-height: 34px;
+    padding-top: 1px;
+    padding-bottom: 1px;
   }
   .sale-cart__totals .sale-cart__total {
     padding-top: 2px;
   }
-  .sale-cart__profit {
-    margin-top: 4px;
-    padding: 4px 8px;
-    font-size: 12px;
+  .cart-row__main {
+    padding-top: 7px;
+    padding-bottom: 7px;
   }
 }

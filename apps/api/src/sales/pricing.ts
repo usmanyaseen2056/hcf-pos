@@ -52,6 +52,14 @@ const DiscountSchema = z
 const qty = z.number().int().min(1).max(1000);
 const fulfilment = z.enum(['DELIVERY', 'PICKUP']).default('PICKUP');
 
+/** A line's note (printed under it), at most 200 characters. */
+const lineNote = z
+  .string()
+  .trim()
+  .max(200)
+  .nullish()
+  .transform((v) => v || null);
+
 export const CartLineSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('ITEM'),
@@ -59,6 +67,7 @@ export const CartLineSchema = z.discriminatedUnion('kind', [
     quantity: qty,
     discount: DiscountSchema,
     fulfilment,
+    note: lineNote,
   }),
   z.object({
     kind: z.literal('SET'),
@@ -77,18 +86,14 @@ export const CartLineSchema = z.discriminatedUnion('kind', [
     quantity: qty,
     discount: DiscountSchema,
     fulfilment,
+    note: lineNote,
   }),
   /** A service (client 2026-12-13): no stock, no cost, its own price and an optional note. */
   z.object({
     kind: z.literal('SERVICE'),
     serviceId: z.uuid(),
     price: signedMoney,
-    note: z
-      .string()
-      .trim()
-      .max(200)
-      .nullish()
-      .transform((v) => v || null),
+    note: lineNote,
     quantity: qty.default(1),
     discount: z
       .null()
@@ -140,6 +145,8 @@ export interface PricedLine {
    * "Pieces left out: the set discount ($35.40) no longer applies; each piece keeps its own discount."
    */
   priceNote: string | null;
+  /** The line's own note ("Legs in black"), printed under it; null when none. */
+  note: string | null;
   quantity: number;
   unitPrice: string;
   lineGross: string;
@@ -690,6 +697,7 @@ export async function priceCart(
       removedSetItemIds: d.line.kind === 'SET' ? d.line.removedSetItemIds : [],
       priceRule: d.priceRule,
       priceNote: d.priceNote,
+      note: d.line.note ?? null,
       quantity: d.line.quantity,
       unitPrice: money(d.unitPrice).toFixed(2),
       lineGross: a.lineGross.toFixed(2),

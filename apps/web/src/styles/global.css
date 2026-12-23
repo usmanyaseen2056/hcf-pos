@@ -160,6 +160,9 @@ img.sidebar__logo {
   width: 100%;
   max-width: 1400px;
 }
+.main--full {
+  max-width: none;
+}
 
 /* ── Components ────────────────────────────────────────── */
 .card {
@@ -1126,8 +1129,8 @@ input[type='radio'] {
 /* ── Sale screen (docs/screens/NewSale.dc.html) ─────────── */
 .pos {
   display: grid;
-  /* The cart: 420px on a 15-inch screen, up to 600px on a 22-inch one (cart design 2026-12-22). */
-  grid-template-columns: minmax(0, 1fr) clamp(420px, 31vw, 600px);
+  /* The cart: 440px on a 15-inch screen, up to 620px on a 22-inch one (owner 2026-12-23). */
+  grid-template-columns: minmax(0, 1fr) clamp(440px, 31vw, 620px);
   gap: 20px;
   align-items: start;
 }

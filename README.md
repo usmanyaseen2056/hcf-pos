@@ -284,13 +284,17 @@ stopped database does.
   with the tested money rules, so the screen and the invoice always agree.
 - **Current sale panel** (design 2026-12-22): the lines are a table (Item · Qty · Price · Disc ·
   Amount, red ✕ to remove). Tap a line's name to select it (a line just added is selected): only the
-  selected line shows big − / +, **Discount** and, for a set, **Pieces**. A set stays one line with its
-  pieces in small text. **Delivery…** opens a pop-up (charge, date, delivered by, time window) and
-  shows a summary bar in the cart; **Payment due** and **Note on invoice** are small buttons that open
-  their field. Buttons: Clear · Estimate · Confirm & take payment. The lines scroll; the totals and
-  buttons always stay in view at 1366 × 768 and 1920 × 1080.
-- **Owner view**: cost, profit and the lowest allowed price on the selected line, profit on the sale,
-  and a **Hide profit** button for when the customer is looking.
+  selected line shows big − / +, **Discount**, **Note** and, for a set, **Pieces**. A set stays one
+  line with its pieces in small text. A line's **Note** ("Legs in black", up to 200 characters) is
+  saved with the line and printed under it on the invoice, receipt and estimate; it changes no price.
+  One row of small buttons: Pickup · **Delivery…** (a pop-up: charge, date, delivered by, time window;
+  then a summary bar in the cart) · Bill discount · **Due** · **Invoice note**. Buttons: Clear ·
+  Estimate · Confirm & take payment. The sale screen uses the whole window width; the lines keep at
+  least ~45% of the cart's height and scroll, and the totals and buttons always stay in view
+  (checked at 1366 × 720 and 1920 × 1080).
+- **Owner view**: cost, profit and the lowest allowed price on the selected line, profit on the sale
+  in one short line, and a **Hide profit** button that hides it completely while the customer is
+  looking. Under 820 px tall the profit line and the "Items" row are left out.
 - **Confirm sale** is one step: the next invoice number, the prices/tax/costs/set shares are saved
   on the invoice, the stock is reserved (Available goes down), the Activity log is written. Not
   enough stock → nothing is saved and no number is used.

@@ -413,7 +413,10 @@ export class DocumentsService {
                   : l.description.split(' — ');
               return {
                 description: name ?? l.description,
-                sub: sub ?? '',
+                sub:
+                  l.lineType === 'SERVICE'
+                    ? (sub ?? '')
+                    : [sub, l.note].filter(Boolean).join(' · '),
                 quantity: l.quantity,
                 unitPrice: l.unitPrice.toFixed(2),
                 discount: l.discountAmount.greaterThan(0) ? l.discountAmount.toFixed(2) : null,
@@ -716,13 +719,16 @@ export class DocumentsService {
     return {
       category: first?.sku.product.category.name ?? (l.lineType === 'SET' ? 'Set' : 'Item'),
       name: `${l.description}${colour ? ` — ${colour}` : ''}${size ? ` · ${size}` : ''}${code ? ` (${code})` : ''}${l.lineType === 'SET' && l.priceRule ? ' · pieces removed' : ''}`,
-      pieces:
-        l.lineType === 'SET'
+      pieces: [
+        ...(l.lineType === 'SET'
           ? l.components.map(
               (c) =>
                 `${c.quantity / l.quantity} × ${c.pieceName} (${c.sku.code})${sizeOf(c.sku) ? ` · ${sizeOf(c.sku)}` : ''}`,
             )
-          : [],
+          : []),
+        // The line's note is printed under it (owner 2026-12-23).
+        ...(l.note ? [`Note: ${l.note}`] : []),
+      ],
       quantity: l.quantity,
       unitPrice: l.unitPrice.toFixed(2),
       discount: l.discountAmount.greaterThan(0) ? l.discountAmount.toFixed(2) : null,
@@ -742,13 +748,16 @@ export class DocumentsService {
           : [colour, first ? sizeOf(first.sku) : null, `SKU ${first?.sku.code ?? ''}`]
               .filter(Boolean)
               .join(' · '),
-      pieces:
-        l.lineType === 'SET'
+      pieces: [
+        ...(l.lineType === 'SET'
           ? l.components.map(
               (c) =>
                 `${c.quantity / l.quantity} × ${c.pieceName} (${c.sku.code})${sizeOf(c.sku) ? ` · ${sizeOf(c.sku)}` : ''}`,
             )
-          : [],
+          : []),
+        // The line's note is printed under it (owner 2026-12-23).
+        ...(l.note ? [`Note: ${l.note}`] : []),
+      ],
       quantity: l.quantity,
       unitPrice: l.unitPrice.toFixed(2),
       discount: l.discountAmount.greaterThan(0) ? l.discountAmount.toFixed(2) : null,

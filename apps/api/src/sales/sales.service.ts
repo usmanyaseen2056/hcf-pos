@@ -275,7 +275,7 @@ export class SalesService {
           fulfilment: l.service ? null : l.fulfilment,
           serviceId: l.service?.id ?? null,
           isTaxable: l.service?.taxable ?? true,
-          note: l.service?.note ?? null,
+          note: l.note,
           approvedById: l.check.result === 'needsPin' ? approvedBy : null,
         },
       });
@@ -667,7 +667,7 @@ export class SalesService {
         description: l.service ? l.description : `${l.description} — ${l.detail}`,
         serviceId: l.service?.id ?? null,
         isTaxable: l.service?.taxable ?? true,
-        note: l.service?.note ?? null,
+        note: l.note,
         skuId: line.kind === 'ITEM' ? line.skuId : null,
         variantId: line.kind === 'SET' ? line.variantId : null,
         removedItemIds: line.kind === 'SET' ? line.removedSetItemIds : [],
@@ -880,6 +880,7 @@ export class SalesService {
               quantity: l.quantity,
               discount,
               fulfilment: 'PICKUP' as const,
+              note: l.note,
             }
           : {
               kind: 'ITEM' as const,
@@ -887,6 +888,7 @@ export class SalesService {
               quantity: l.quantity,
               discount,
               fulfilment: 'PICKUP' as const,
+              note: l.note,
             };
       }),
       billDiscount: null,
@@ -1055,8 +1057,16 @@ export class SalesService {
             quantity: l.quantity,
             discount,
             fulfilment,
+            note: l.note,
           }
-        : { kind: 'ITEM' as const, skuId: l.skuId!, quantity: l.quantity, discount, fulfilment };
+        : {
+            kind: 'ITEM' as const,
+            skuId: l.skuId!,
+            quantity: l.quantity,
+            discount,
+            fulfilment,
+            note: l.note,
+          };
     });
     return { q, today, fixed, billDiscountAmount: round2(billShares).toFixed(2), lines };
   }
@@ -1218,11 +1228,12 @@ function cartFulfilment(cart: Prisma.JsonValue | null): ('DELIVERY' | 'PICKUP')[
   return lines.map((l) => (l.fulfilment === 'DELIVERY' ? 'DELIVERY' : 'PICKUP'));
 }
 
-/** "Sofa price difference · No GST" under a service's name ('' for other lines). */
+/**
+ * What is printed under a line: its note, and "No GST" for a service without GST
+ * ("Sofa price difference · No GST", "Legs in black"); '' when there is nothing.
+ */
 export const serviceDetail = (l: { lineType: string; note: string | null; isTaxable: boolean }) =>
-  l.lineType === 'SERVICE'
-    ? [l.note, l.isTaxable ? null : 'No GST'].filter(Boolean).join(' · ')
-    : '';
+  [l.note, l.lineType === 'SERVICE' && !l.isTaxable ? 'No GST' : null].filter(Boolean).join(' · ');
 
 /** An estimate's service line as a cart line. */
 function serviceCartLine(

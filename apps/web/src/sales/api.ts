@@ -5,7 +5,15 @@ export type Discount = { type: 'PERCENT' | 'AMOUNT'; value: string } | null;
 export type Fulfilment = 'DELIVERY' | 'PICKUP';
 
 export type CartLine =
-  | { kind: 'ITEM'; skuId: string; quantity: number; discount: Discount; fulfilment: Fulfilment }
+  | {
+      kind: 'ITEM';
+      skuId: string;
+      quantity: number;
+      discount: Discount;
+      fulfilment: Fulfilment;
+      /** The line's note, printed under it (owner 2026-12-23). */
+      note?: string | null;
+    }
   | {
       kind: 'SET';
       /** The set's colour version. */
@@ -17,6 +25,7 @@ export type CartLine =
       quantity: number;
       discount: Discount;
       fulfilment: Fulfilment;
+      note?: string | null;
     }
   /** A service: no stock, no discount; the price may be negative for "Price adjustment". */
   | {
@@ -51,6 +60,8 @@ export interface PricedLine {
   fulfilment: Fulfilment;
   /** Sets with pieces left out: how the price was worked out (calculations §18). */
   priceNote?: string | null;
+  /** The line's own note. */
+  note?: string | null;
   components: {
     skuId: string;
     code: string;
@@ -208,7 +219,7 @@ export interface InvoiceDetail {
     lineNo: number;
     kind: 'ITEM' | 'SET' | 'SERVICE';
     description: string;
-    /** SERVICE: its note and "No GST". */
+    /** The line's note (and "No GST" for a service without GST). */
     note?: string | null;
     quantity: number;
     unitPrice: string;
