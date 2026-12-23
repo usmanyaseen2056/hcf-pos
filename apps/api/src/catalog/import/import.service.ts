@@ -109,7 +109,7 @@ export class ImportService {
         }
         // Sets last: their pieces may be the items just created above.
         for (const set of sets) {
-          await this.sets.saveInTx(tx, null, await this.newSet(tx, set, taxable.id));
+          await this.sets.saveInTx(tx, null, await this.newSet(tx, set, taxable.id), by);
         }
         const imported = {
           products: report.newProducts,
@@ -246,6 +246,7 @@ export class ImportService {
       name: set.name,
       categoryId: set.categoryId,
       taxCategoryId,
+      newSupplierName: null,
       description: set.description,
       attributes: set.attributes,
       isActive: true,

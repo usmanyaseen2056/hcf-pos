@@ -160,6 +160,9 @@ img.sidebar__logo {
   width: 100%;
   max-width: 1400px;
 }
+.main--full {
+  max-width: none;
+}
 
 /* ── Components ────────────────────────────────────────── */
 .card {
@@ -916,6 +919,25 @@ input[type='radio'] {
   cursor: pointer;
   color: var(--ink);
 }
+/* Inventory: the arrow that opens a set on its pieces, and the pieces nested under it. */
+.expand-toggle {
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  margin-right: 8px;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--ink);
+  vertical-align: middle;
+}
+.set-piece-name {
+  padding-left: 36px !important;
+}
 .sku-input {
   min-width: 150px;
 }
@@ -1107,7 +1129,8 @@ input[type='radio'] {
 /* ── Sale screen (docs/screens/NewSale.dc.html) ─────────── */
 .pos {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 420px;
+  /* The cart: 440px on a 15-inch screen, up to 620px on a 22-inch one (owner 2026-12-23). */
+  grid-template-columns: minmax(0, 1fr) clamp(440px, 31vw, 620px);
   gap: 20px;
   align-items: start;
 }

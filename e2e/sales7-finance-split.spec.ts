@@ -111,7 +111,7 @@ test('3. no customer → Confirm stays off; the server refuses a sale without on
   await page.goto('/pos');
   await page.getByRole('button', { name: 'Clear' }).click();
   await page.getByRole('button', { name: 'Accent Cushion Set Gold', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Confirm sale & take payment' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Confirm & take payment' })).toBeDisabled();
   await expect(id(page, 'pos-estimate')).toBeDisabled();
   await expect(id(page, 'pos-needs-customer')).toBeVisible();
   const r = await api.post('/api/sales', {

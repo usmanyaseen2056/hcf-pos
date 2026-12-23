@@ -575,6 +575,9 @@ model Product {
   /// Sets: the overall set discount on the pieces' total (calculations.md §18).
   setDiscountType   DiscountType?
   setDiscountValue  Decimal?         @db.Decimal(12, 2)
+  /// Single items: "Also sell on its own". Off = a piece made in Add set: the sale screen shows it
+  /// only inside its set (found by exact name or SKU), and Inventory lists it under the set.
+  sellOnItsOwn      Boolean          @default(true)
   isActive          Boolean          @default(true)
   createdAt         DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime         @updatedAt @db.Timestamptz(3)

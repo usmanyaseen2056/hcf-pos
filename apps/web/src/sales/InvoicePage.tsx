@@ -206,6 +206,7 @@ export function InvoicePage({ me }: { me: Me }) {
                                   )
                                   .join(' · ')
                               : `${l.components[0]?.colour ?? ''} · ${l.components[0]?.code ?? ''}`}
+                          {l.kind !== 'SERVICE' && l.note ? ` · Note: ${l.note}` : ''}
                           {l.discountLabel ? ` · ${l.discountLabel}` : ''}
                           {l.fulfilment
                             ? ` · ${l.fulfilment === 'DELIVERY' ? 'Delivery' : 'Pickup'}`

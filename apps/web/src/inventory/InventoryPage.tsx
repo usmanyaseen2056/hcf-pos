@@ -70,7 +70,8 @@ const dash = (n: number) => (n === 0 ? '—' : String(n));
 export function InventoryPage({ me }: { me: Me }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const [open, setOpen] = useState<string | null>(null);
+  // Sets opened or closed by hand; a set listed because of a piece starts open (openPieces).
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const list = useInventory(search.trim(), filter);
   const can = (p: Me['permissions'][number]) => me.permissions.includes(p);
   const seeCost = can('SEE_COST_PROFIT');
@@ -135,17 +136,28 @@ export function InventoryPage({ me }: { me: Me }) {
         <div className="card">
           <p className="stat__label muted">Low stock</p>
           <p className="stat__value">{summary?.lowStock ?? '…'}</p>
-          <p className="stat__note muted small">Below minimum level</p>
+          <p className="stat__note muted small">
+            At or below the alert level
+            {summary ? ` · ${summary.outOfStock} out of stock` : ''}
+          </p>
         </div>
         <div className="card">
           <p className="stat__label muted">Damaged (not for sale)</p>
           <p className="stat__value">{summary?.damaged ?? '…'}</p>
-          {can('STOCK_MANAGE') ? (
+          {summary && summary.damagedUndecided === 0 ? (
+            <p className="stat__note muted small">No decision needed</p>
+          ) : can('STOCK_MANAGE') ? (
             <Link className="stat__note small" to="/inventory/damaged">
-              Owner decision needed
+              {summary
+                ? `${summary.damagedUndecided} need an Owner decision`
+                : 'Owner decision needed'}
             </Link>
           ) : (
-            <p className="stat__note muted small">Owner decision needed</p>
+            <p className="stat__note muted small">
+              {summary
+                ? `${summary.damagedUndecided} need an Owner decision`
+                : 'Owner decision needed'}
+            </p>
           )}
         </div>
       </div>
@@ -208,18 +220,31 @@ export function InventoryPage({ me }: { me: Me }) {
                   row={row}
                   seeCost={seeCost}
                   canEdit={canEdit}
-                  open={open === key}
-                  onToggle={() => setOpen((o) => (o === key ? null : key))}
+                  open={!!row.openPieces !== toggled.has(key)}
+                  onToggle={() =>
+                    setToggled((t) => {
+                      const next = new Set(t);
+                      if (!next.delete(key)) next.add(key);
+                      return next;
+                    })
+                  }
                 />
               );
             })}
           </ListTable>
         )}
+        {list.data?.limited && (
+          <p className="small" role="status" data-testid="inventory-limited">
+            Only the first 1,000 products (A–Z) are listed. Search by name, SKU or colour to find
+            the others.
+          </p>
+        )}
         <p className="muted small">
           Showroom and Warehouse count every unit there, damaged ones too. Available = Showroom +
           Warehouse − Damaged − Reserved: damaged units are never for sale. A set is counted from
-          its items wherever they are (open “pieces” to see each location); the items are sold on
-          their own too, from the same stock.
+          its pieces wherever they are: open it with the arrow to see each piece, its locations and
+          what is reserved. Pieces made in “Add set” are listed only under their set; a product with
+          “Also sell on its own” ticked has its own row too, from the same stock.
           {seeCost ? ' Purchase cost is visible to the Owner only.' : ''}
         </p>
       </section>
@@ -227,7 +252,7 @@ export function InventoryPage({ me }: { me: Me }) {
   );
 }
 
-function ProductRows({
+export function ProductRows({
   row,
   seeCost,
   canEdit,
@@ -253,6 +278,17 @@ function ProductRows({
           <Thumb productId={row.productId} hasPhoto={row.hasPhoto} />
         </td>
         <td className="col-product" title={`${row.product} · ${row.variant}`}>
+          {isSet && (
+            <button
+              type="button"
+              className="expand-toggle"
+              aria-expanded={open}
+              aria-label={`${open ? 'Hide' : 'Show'} pieces of ${row.product} · ${row.variant}`}
+              onClick={onToggle}
+            >
+              {open ? '▾' : '▸'}
+            </button>
+          )}
           <span className="strong">{row.product}</span>
           <span className="cell-sub">
             {row.variant}
@@ -318,24 +354,57 @@ function ProductRows({
         )}
       </tr>
       {open &&
-        row.pieces.map((s) => (
-          <tr key={s.setItemId} className="small">
-            <td className="col-thumb" />
-            <td className="col-product" style={{ paddingLeft: 24 }}>
-              {s.quantity > 1 ? `${s.quantity} × ` : ''}
-              {s.name} · {s.variant}
-            </td>
-            <td>{s.code}</td>
-            {seeCost && <td className="num">{s.cost ? formatMoney(s.cost) : ''}</td>}
-            <td className="num">{formatMoney(s.priceInSet)}</td>
-            <td className="num">{s.showroom}</td>
-            <td className="num">{s.warehouse}</td>
-            <td className="num col-narrow">{dash(s.reserved)}</td>
-            <td className="num">{s.available}</td>
-            <td className="col-narrow" />
-            {canEdit && <td className="col-narrow" />}
-          </tr>
-        ))}
+        row.pieces.map((s) => {
+          // A piece sold only in this set has no row of its own: its numbers are found here.
+          const id = (what: string) => (s.onlyInSet ? `inventory-${what}-${s.code}` : undefined);
+          return (
+            <tr
+              key={s.setItemId}
+              className={`small set-piece-row${s.isActive ? '' : ' muted'}`}
+              data-testid={`set-piece-${s.code}`}
+            >
+              <td className="col-thumb" />
+              <td className="col-product set-piece-name">
+                <span aria-hidden="true">↳ </span>
+                {s.quantity > 1 ? `${s.quantity} × ` : ''}
+                {s.name} · {s.variant}
+                {s.onlyInSet ? '' : <span className="cell-sub">Also sold on its own</span>}
+              </td>
+              <td>{s.code}</td>
+              {seeCost && (
+                <td className="num" data-testid={id('cost')}>
+                  {s.cost ? formatMoney(s.cost) : ''}
+                </td>
+              )}
+              <td className="num">{formatMoney(s.priceInSet)}</td>
+              <td className="num" data-testid={id('showroom')}>
+                {s.showroom + s.showroomDamaged}
+              </td>
+              <td className="num" data-testid={id('warehouse')}>
+                {s.warehouse + s.warehouseDamaged}
+              </td>
+              <td className="num col-narrow">{dash(s.reserved)}</td>
+              <td className="num">{s.available}</td>
+              <td className="col-narrow">
+                <span className="pills">
+                  <StatePill state={s.state} />
+                  {s.damaged > 0 && <span className="pill pill--muted">{s.damaged} damaged</span>}
+                </span>
+              </td>
+              {canEdit && (
+                <td className="col-narrow">
+                  <Link
+                    className="btn btn--small"
+                    to={`/inventory/products/${s.itemId}`}
+                    aria-label={`Edit ${s.name}`}
+                  >
+                    Edit
+                  </Link>
+                </td>
+              )}
+            </tr>
+          );
+        })}
     </Fragment>
   );
 }

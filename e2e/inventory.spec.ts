@@ -433,6 +433,15 @@ test('11. add set: quantity per piece, one row per colour × piece, piece-remova
   // Bug 6: short placeholder.
   await page.getByRole('button', { name: 'Add colour' }).click();
   await expect(page.getByLabel('SKU Colour 3 Table')).toHaveAttribute('placeholder', 'Auto');
+  // Owner 2026-12-22: a colour added by mistake can be removed again (only while not saved).
+  await page.getByRole('button', { name: 'Remove Colour 3' }).click();
+  await expect(page.getByLabel('Colour 3', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Colour 2', { exact: true })).toHaveValue('Oak');
+  await page.getByRole('button', { name: 'Remove Oak' }).click();
+  await expect(page.getByRole('table', { name: 'Stock Oak' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Remove (Walnut|Colour)/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add colour' }).click();
+  await page.getByLabel('Colour 2', { exact: true }).fill('Oak');
 
   // Bug 7: the price choices appear only after "Yes", with an example from the numbers typed:
   // without the Bench, 1,695 × 1,999 / 2,044 = 1,657.68 (§5), or 899 + 4 × 199 = 1,695.00.
@@ -556,4 +565,124 @@ test('12. owner testing: menu order, category first, Beds sizes, set contents, e
   expect(new Set(boxes.map((b) => Math.round(b!.height))).size).toBe(1);
   expect(new Set(boxes.map((b) => Math.round(b!.width))).size).toBe(1);
   await snapFull(page, 'add-single');
+});
+
+test('13. owner review 2026-12-22: a set uses a product the shop sells; one price per colour; edit shows real stock', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  await page.goto('/inventory/new/set');
+  await page.getByLabel('Category').selectOption({ label: 'Sofas' });
+  await page.getByLabel('Product name').fill('Duo Living Set');
+  // Piece 1: a new Sofa. Piece 2: the Oslo Coffee Table the shop already sells (same stock).
+  await page.getByLabel('Piece 1 name').fill('Sofa');
+  await page.getByLabel('Piece 1 purchase cost').fill('900.00');
+  await page.getByLabel('Piece 1 price if sold alone').fill('1500.00');
+  await page
+    .getByRole('radiogroup', { name: 'Piece 2 is' })
+    .getByRole('radio', { name: 'A product I already sell' })
+    .check();
+  await page.getByLabel('Search products for piece 2').fill('Oslo');
+  await page.getByRole('button', { name: 'Oslo Coffee Table' }).click();
+  await expect(page.getByTestId('piece-item-2')).toHaveText('Oslo Coffee Table');
+  await expect(page.getByLabel('Piece 2 price if sold alone')).toHaveCount(0);
+  await expect(page.getByText('$349.00 – $379.00')).toBeVisible();
+
+  // Two colours: the table's Walnut and Oak are chosen by name; each colour its own set price.
+  await page.getByLabel('Colour 1', { exact: true }).fill('Walnut');
+  await page.getByRole('button', { name: 'Add colour' }).click();
+  await page.getByLabel('Colour 2', { exact: true }).fill('Oak');
+  await expect(page.getByLabel('Colour of Walnut Oslo Coffee Table')).toContainText('Walnut');
+  await expect(
+    page.getByLabel('Colour of Oak Oslo Coffee Table').locator('option:checked'),
+  ).toHaveText(/^Oak · OSL-CT-OAK/);
+  await page.getByLabel('Set price — Walnut (before GST)').fill('1749.00');
+  await page.getByLabel('Set price — Oak (before GST)').fill('1779.00');
+  // Walnut 1,500 + 349 = 1,849; Oak 1,500 + 379 = 1,879: both save 100.
+  await expect(page.getByTestId('set-saving')).toHaveText(
+    'Bought one by one: $1,849.00. Customer saves $100.00.',
+  );
+  await expect(page.getByTestId('set-saving-1')).toHaveText(
+    'Bought one by one: $1,879.00. Customer saves $100.00.',
+  );
+  await page.getByLabel('Opening stock Warehouse Walnut Sofa').fill('2');
+  await page.getByLabel('Opening stock Warehouse Oak Sofa').fill('1');
+  // The table's real stock: Walnut 1 + 1, Oak 1 + 2.
+  await expect(page.getByTestId('stock-warehouse-Oak Oslo Coffee Table')).toHaveText('2');
+  await expect(page.getByTestId('full-sets-0')).toHaveText('You can sell 2 full sets in Walnut.');
+  await expect(page.getByTestId('full-sets-1')).toHaveText('You can sell 1 full sets in Oak.');
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await expect(page).toHaveURL(/\/inventory$/);
+
+  await page.getByLabel('Search product, SKU or color').fill('Duo Living');
+  expect((await cells(page, 'Duo Living Set', 'Walnut')).slice(4, 9)).toEqual([
+    '$1,749.00',
+    '—',
+    '—',
+    '—',
+    '2 sets',
+  ]);
+  expect((await cells(page, 'Duo Living Set', 'Oak'))[4]).toBe('$1,779.00');
+  // No second coffee table was made.
+  const oslo = (await (
+    await page.request.get('/api/inventory?search=Oslo%20Coffee&filter=all')
+  ).json()) as { rows: { product: string }[] };
+  expect(new Set(oslo.rows.map((r) => r.product))).toEqual(new Set(['Oslo Coffee Table']));
+
+  // Edit: prices as saved, the real stock, pieces changed on their own page.
+  await rowOf(page, 'Duo Living Set', 'Walnut').first().getByRole('link', { name: 'Edit' }).click();
+  await expect(page.getByRole('heading', { name: 'Edit Duo Living Set' })).toBeVisible();
+  await expect(page.getByLabel('Set price — Walnut (before GST)')).toHaveValue('1749.00');
+  await expect(page.getByLabel('Set price — Oak (before GST)')).toHaveValue('1779.00');
+  await expect(page.getByTestId('stock-warehouse-Walnut Sofa')).toHaveText('2');
+  await expect(page.getByTestId('stock-showroom-Oak Oslo Coffee Table')).toHaveText('1');
+  await expect(page.getByLabel('Piece 1 name')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Edit item' })).toHaveCount(2);
+  await snapFull(page, 'edit-set-existing-pieces');
+});
+
+test('14. owner 2026-12-22: a piece made in Add set is shown under its set, not on its own', async ({
+  page,
+}) => {
+  await signIn(page, OWNER);
+  // The Sofa made with the Duo Living Set in test 13.
+  const found = (await (
+    await page.request.get('/api/inventory?search=Duo%20Living&filter=all')
+  ).json()) as {
+    rows: { product: string; variant: string; pieces: { name: string; code: string }[] }[];
+  };
+  expect(found.rows.map((r) => r.product)).toEqual(['Duo Living Set', 'Duo Living Set']);
+  const sofaCode = found.rows
+    .find((r) => r.variant === 'Walnut')!
+    .pieces.find((p) => p.name === 'Duo Living Set — Sofa')!.code;
+
+  // Inventory: one row per set colour; the arrow opens its pieces with their own stock.
+  await openInventory(page);
+  await page.getByLabel('Search product, SKU or color').fill('Duo Living');
+  await expect(rowOf(page, 'Duo Living Set', 'Walnut')).toHaveCount(1);
+  await expect(page.getByTestId(`set-piece-${sofaCode}`)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show pieces of Duo Living Set · Walnut' }).click();
+  await expect(page.getByTestId(`set-piece-${sofaCode}`)).toBeVisible();
+  await expect(page.getByTestId(`inventory-warehouse-${sofaCode}`)).toHaveText('2');
+  await expect(
+    page
+      .getByTestId(`set-piece-${sofaCode}`)
+      .getByRole('link', { name: 'Edit Duo Living Set — Sofa' }),
+  ).toBeVisible();
+  // A search that finds only the piece shows its set, already open.
+  await page.getByLabel('Search product, SKU or color').fill('Set — Sofa');
+  await expect(page.getByTestId(`set-piece-${sofaCode}`).first()).toBeVisible();
+
+  // Sale screen: the set has a tile, the Sofa has none unless its exact SKU or name is typed.
+  await page.goto('/pos');
+  const tiles = page.getByLabel('Products', { exact: true });
+  const search = page.getByLabel('Search product by name, SKU or color');
+  await search.fill('Duo Living');
+  await expect(tiles.getByRole('button', { name: 'Duo Living Set Walnut' })).toBeVisible();
+  await expect(tiles.getByRole('button', { name: /Duo Living Set — Sofa/ })).toHaveCount(0);
+  await search.fill(sofaCode);
+  await expect(tiles.getByRole('button', { name: /Duo Living Set — Sofa/ })).toHaveCount(1);
+  // The piece's own name finds it too: the Walnut and the Oak sofa.
+  await search.fill('Sofa');
+  await expect(tiles.getByRole('button', { name: /Duo Living Set — Sofa/ })).toHaveCount(2);
 });

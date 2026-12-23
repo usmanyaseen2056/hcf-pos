@@ -89,7 +89,8 @@ export function StockCountPage() {
         <h2 className="card__title no-print">Stock count</h2>
         <p className="muted no-print">
           Count what is in the {locationName.toLowerCase() || 'location'}. Differences are saved
-          after approval.
+          after approval. While a count is open, the items in it cannot be sold, moved or adjusted
+          there: approve or cancel it when you are done.
         </p>
         <div className="row no-print" role="group" aria-label="Location">
           {locations.data?.map((l) => (
@@ -154,6 +155,10 @@ export function StockCountPage() {
           <>
             <p className="muted small">
               Started {formatLongDate(new Date(open.createdAt), timeZone)} by {open.createdBy}.
+            </p>
+            <p className="alert alert--warn no-print" role="status" data-testid="count-locked">
+              The {locationName || 'location'} is locked for these items until this count is
+              approved or cancelled: no sales from it, no moves, no adjustments.
             </p>
             <div className="row no-print">
               <button type="button" className="btn" onClick={() => window.print()}>

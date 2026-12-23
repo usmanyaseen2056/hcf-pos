@@ -18,6 +18,7 @@ export function PaymentDueField({
   value,
   onChange,
   disabled = false,
+  autoFocus = false,
 }: {
   id: string;
   testId: string;
@@ -27,6 +28,7 @@ export function PaymentDueField({
   value: string;
   onChange: (date: string) => void;
   disabled?: boolean;
+  autoFocus?: boolean;
 }) {
   const [picking, setPicking] = useState(false);
   const options = [...new Set([...DUE_DAYS, defaultDays])].sort((a, b) => a - b);
@@ -43,6 +45,7 @@ export function PaymentDueField({
           className="input"
           data-testid={testId}
           disabled={disabled}
+          autoFocus={autoFocus}
           value={showDate ? 'DATE' : String(days)}
           onChange={(e) => {
             if (e.target.value === 'DATE') {

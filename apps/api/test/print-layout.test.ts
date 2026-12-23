@@ -1,7 +1,8 @@
 /**
- * Invoice and estimate print layout (client 2026-12-20): "Delivery date" in the header, and the Terms & Conditions + customer signature at the bottom of the LAST
- * page, never split, then the bill's "Note on invoice" (bold, centred, just above the page footer),
- * on short and long documents (US Letter at 100%).
+ * Invoice and estimate print layout (client 2026-12-20, owner 2026-12-23): "Delivery date" in the
+ * header; at the bottom of the LAST page, never split: the customer signature + date lines, then
+ * the Terms & Conditions, the thank-you line and the bill's "Note on invoice" (bold, centred, just
+ * above the page footer), on short and long documents (US Letter at 100%).
  */
 import { DEFAULT_TERMS_TEXT, INVOICE_NOTE_EXAMPLE } from '@hcf/core';
 import { getDocumentProxy } from 'unpdf';
@@ -99,6 +100,16 @@ async function render(html: string): Promise<PageText[]> {
 
 /** The page footer sits in the 0.6 in bottom margin (43 pt); the signature line just above it. */
 const BOTTOM_MARGIN_PT = 0.6 * 72;
+const END_WITH_NOTE =
+  /Customer signature: Date: TERMS & CONDITIONS.*Calgary business! Thank you for shopping at Home Comfort Furniture\. Our delivery team will call you before delivery\. Page (\d+) of \1/;
+
+/** The signature line, then (18 pt or more below) the terms, then the thank-you line. */
+function expectEndOrder(p: PageText) {
+  const sign = p.yOf('Customer signature')!;
+  const terms = p.yOf('TERMS & CONDITIONS')!;
+  expect(sign - terms).toBeGreaterThanOrEqual(18);
+  expect(terms).toBeGreaterThan(p.yOf('Thank you for shopping')!);
+}
 
 describe('invoice print layout', () => {
   it('shows the delivery date in the header, no "Amount Due" there, no "Notes / Terms"', async () => {
@@ -107,10 +118,8 @@ describe('invoice print layout', () => {
     expect(p!.text).not.toContain('Notes / Terms');
     // "Amount Due" stays only in the totals at the bottom.
     expect(p!.text.match(/Amount Due \(CAD\)/g)).toHaveLength(1);
-    // The note: after the signature line, just above the footer ("Page 1 of 1 for INVOICE").
-    expect(p!.text).toMatch(
-      /Customer signature: Date: Our delivery team will call you before delivery\. Page 1 of 1/,
-    );
+    // Signature first, then the terms, the thank-you line, the note, the footer.
+    expect(p!.text).toMatch(END_WITH_NOTE);
     const note = p!.yOf(NOTE)!;
     expect(note).toBeLessThan(p!.yOf('Customer signature')!);
     expect(note).toBeGreaterThan(p!.yOf('Page 1 of 1')!);
@@ -124,7 +133,9 @@ describe('invoice print layout', () => {
   it('no note on the bill: nothing printed there', async () => {
     const [p] = await render(invoiceHtml(business, invoice(1, 'Pickup', null)));
     expect(p!.text).not.toContain(NOTE);
-    expect(p!.text).toMatch(/Customer signature: Date: Page 1 of 1/);
+    expect(p!.text).toMatch(
+      /Customer signature: Date: TERMS & CONDITIONS.* Thank you for shopping at Home Comfort Furniture\. Page 1 of 1/,
+    );
   });
 
   // 1 line = one page; the others cross a page end at different places (the block fits after the
@@ -142,14 +153,13 @@ describe('invoice print layout', () => {
       }
       expect(last.text).toContain('TERMS & CONDITIONS – HOME COMFORT FURNITURE INC.');
       expect(last.text).toContain('Calgary business!');
-      expect(last.text).toMatch(/Customer signature: .*Date:/);
-      // Bottom of the page: the signature line, then the note just above the bottom margin.
-      const y = last.yOf('Customer signature')!;
+      expect(last.text).toMatch(END_WITH_NOTE);
+      // Bottom of the page: signature, then the terms, the thank-you line and the note just above
+      // the bottom margin.
+      expectEndOrder(last);
       const note = last.yOf(NOTE)!;
       expect(note).toBeGreaterThan(BOTTOM_MARGIN_PT);
       expect(note).toBeLessThan(BOTTOM_MARGIN_PT + 25);
-      expect(y).toBeGreaterThan(note);
-      expect(y).toBeLessThan(BOTTOM_MARGIN_PT + 60);
       // Every item is printed, and no page is left without its items or the end block.
       expect(pages.map((p) => p.text).join(' ')).toContain(`Milano Sofa ${lines} —`);
       if (lines === 1) expect(pages).toHaveLength(1);
@@ -189,8 +199,12 @@ describe('estimate print layout', () => {
     const p = pages[0]!;
     expect(p.text).not.toContain('Notes / Terms');
     expect(p.text).toContain('TERMS & CONDITIONS – HOME COMFORT FURNITURE INC.');
-    expect(p.text).toMatch(/Customer signature: .*Date:/);
+    // The same end as the invoice: signature, terms, thank-you line (no note on an estimate).
+    expect(p.text).toMatch(
+      /Customer signature: Date: TERMS & CONDITIONS.* Thank you for shopping at Home Comfort Furniture\. Page 1 of 1/,
+    );
     expect(p.text).not.toContain(NOTE); // the note is for invoices only
-    expect(p.yOf('Customer signature')!).toBeLessThan(BOTTOM_MARGIN_PT + 30);
+    expectEndOrder(p);
+    expect(p.yOf('Thank you for shopping')!).toBeLessThan(BOTTOM_MARGIN_PT + 25);
   });
 });

@@ -4,6 +4,7 @@ import {
   normalizeSkuCode,
   pieceDetail,
   pieceDetailProblem,
+  restockLevelProblem,
   SKU_CODE_PATTERN,
   suggestSkuCode,
   titleCase,
@@ -103,6 +104,7 @@ export class ProductsService {
       sellAs: 'SINGLE' as const,
       attributes: p.attributes as Record<string, string | number>,
       isActive: p.isActive,
+      sellOnItsOwn: p.sellOnItsOwn,
       hasPhoto: !!p.mainImageId,
       pieces: p.pieces.map((x) => ({
         id: x.id,
@@ -314,6 +316,7 @@ export class ProductsService {
       description: input.description,
       attributes: attributes.values,
       isActive: input.isActive,
+      ...(input.sellOnItsOwn === undefined ? {} : { sellOnItsOwn: input.sellOnItsOwn }),
     };
     const product = existing
       ? await tx.product.update({ where: { id: existing.id }, data: productData })
@@ -415,12 +418,104 @@ export class ProductsService {
       details: {
         name: product.name,
         sellAs: product.sellAs,
+        sellOnItsOwn: product.sellOnItsOwn,
         colours: input.variants.length,
         skus: input.skus.length,
         newSkus: created,
         openingStock: opening.reduce((t, c) => t + c.qty, 0),
       },
     };
+  }
+
+  /**
+   * Add one colour to a single item that exists (Add / Edit set: "a new colour of this piece"),
+   * inside the caller's transaction. Nothing else of the item changes; its cost is only set when
+   * the person may see costs. Returns the new SKU's id.
+   */
+  async addColourInTx(
+    tx: Tx,
+    productId: string,
+    colour: {
+      name: string;
+      code: string;
+      price: string;
+      cost?: string | undefined;
+      lowStockLevel: number;
+      restockLevel: number;
+      openingShowroom: number;
+      openingWarehouse: number;
+    },
+    by: Pick<AuthContext, 'userId' | 'permissions'>,
+    options: { openingNote?: string } = {},
+  ): Promise<string> {
+    const name = titleCase(colour.name);
+    const product = await tx.product.findUnique({
+      where: { id: productId },
+      include: { pieces: true, variants: true, skus: true },
+    });
+    if (!product || product.sellAs !== 'SINGLE')
+      throw invalid('One of the products does not exist.');
+    const piece = product.pieces[0];
+    if (!piece) throw invalid(`${product.name} has no piece.`);
+    const twin = product.variants.find((v) => v.name.toLowerCase() === name.toLowerCase());
+    if (twin && product.skus.some((s) => s.variantId === twin.id)) {
+      throw invalid(`${product.name} already comes in ${name}: choose that colour.`);
+    }
+    const problem = restockLevelProblem(colour.lowStockLevel, colour.restockLevel);
+    if (problem) throw invalid(problem);
+    const taken = new Set((await tx.sku.findMany({ select: { code: true } })).map((s) => s.code));
+    let code: string;
+    if (colour.code !== '') {
+      code = normalizeSkuCode(colour.code);
+      if (!SKU_CODE_PATTERN.test(code))
+        throw invalid(`SKU "${code}": use 2–40 letters, digits and dashes.`, 'skus');
+      if (taken.has(code)) throw invalid(`SKU ${code} is already used by another product.`, 'skus');
+    } else {
+      code = suggestSkuCode({ product: product.name, piece: null, variant: name }, taken);
+    }
+    const variant =
+      twin ?? (await tx.variant.create({ data: { productId: product.id, name, isActive: true } }));
+    if (twin && !twin.isActive) {
+      await tx.variant.update({ where: { id: twin.id }, data: { isActive: true } });
+    }
+    const sku = await tx.sku.create({
+      data: {
+        productId: product.id,
+        variantId: variant.id,
+        pieceId: piece.id,
+        code,
+        price: colour.price,
+        lowStockLevel: colour.lowStockLevel,
+        restockLevel: colour.restockLevel,
+        isActive: true,
+        ...(by.permissions.has('SEE_COST_PROFIT') && colour.cost !== undefined
+          ? { avgCost: colour.cost }
+          : {}),
+      },
+    });
+    const locations = await this.stock.locations(tx);
+    for (const [locationId, qty] of [
+      [locations.showroom, colour.openingShowroom],
+      [locations.warehouse, colour.openingWarehouse],
+    ] as const) {
+      if (qty > 0) {
+        await this.stock.apply(
+          tx,
+          [
+            {
+              skuId: sku.id,
+              locationId,
+              status: 'SELLABLE',
+              qty,
+              reason: 'OPENING',
+              note: options.openingNote ?? 'Opening stock',
+            },
+          ],
+          { userId: by.userId, sourceType: 'OPENING', sourceId: sku.id },
+        );
+      }
+    }
+    return sku.id;
   }
 
   async uploadPhoto(id: string, bytes: Buffer, by: AuthContext) {

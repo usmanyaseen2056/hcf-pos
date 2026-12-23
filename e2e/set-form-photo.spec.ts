@@ -129,8 +129,8 @@ test('add a 3-piece set with a 6 MB JPG photo: saved once, one product, with its
   // Accepted: the server takes at most 5 MB, so the browser sent the smaller photo, not 6 MB.
   expect(uploaded.status()).toBe(201);
   await expect(page).toHaveURL(/\/inventory$/);
-  // Sets are built from single products (calculations §18): 3 pieces, then ONE set.
-  expect(created).toEqual(['/api/products', '/api/products', '/api/products', '/api/sets']);
+  // ONE save: the server makes the 3 pieces and the set in one transaction (owner 2026-12-22).
+  expect(created).toEqual(['/api/sets']);
 
   // Exactly one product with that name, and it has its photo.
   const list = (await (
@@ -151,9 +151,11 @@ test('add a 3-piece set with a 6 MB JPG photo: saved once, one product, with its
   await page.goto(`/inventory/sets/${id}`); // a set opens in the set form (Inventory links here)
   await expect(page.getByRole('heading', { name: `Edit ${NAME}` })).toBeVisible();
   await expect(page.getByRole('img', { name: 'Product' })).toBeVisible();
-  await expect(page.getByLabel('Piece 3 price if sold alone')).toHaveValue('799.99');
+  // Its pieces are products now: shown here, changed on their own page (owner 2026-12-22).
+  await expect(page.getByTestId('piece-item-3')).toHaveText(`${NAME} — Chair`);
+  await expect(page.getByLabel('Piece 3 price if sold alone')).toHaveCount(0);
   await page.getByLabel('Description').fill('Sofa, loveseat and chair. Grey fabric.');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page).toHaveURL(/\/inventory$/);
-  expect(created).toHaveLength(4); // nothing new on edit
+  expect(created).toHaveLength(1); // nothing new on edit
 });

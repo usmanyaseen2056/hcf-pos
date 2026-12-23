@@ -18,6 +18,8 @@ import type { Tx } from '../db/transaction.js';
 /** A set (colour version) that uses a SKU, and how many units of it one set needs. */
 export interface SkuInSet {
   setId: string;
+  /** The set's colour version (its Inventory row). */
+  variantId: string;
   set: string;
   variant: string;
   quantity: number;
@@ -71,10 +73,16 @@ export interface SetPieceStock {
   avgCost: string;
   lowStockLevel: number;
   isActive: boolean;
+  /** The item is sold only in its sets ("Also sell on its own" off): listed here, not on its own. */
+  onlyInSet: boolean;
   showroom: number;
   warehouse: number;
+  showroomDamaged: number;
+  warehouseDamaged: number;
+  damaged: number;
   reserved: number;
   available: number;
+  state: StockState;
 }
 
 export interface InventoryRow {
@@ -91,6 +99,11 @@ export interface InventoryRow {
   contents: string | null;
   productActive: boolean;
   active: boolean;
+  /**
+   * Single items with "Also sell on its own" off that an active set uses (owner 2026-12-22): the
+   * sale screen shows them only by exact name or SKU, and Inventory lists them under the set.
+   */
+  onlyInSet: boolean;
   /** Single items: the item's SKU. Sets: none (their pieces are in `pieces`). */
   skus: SkuStock[];
   /** Sets only: the pieces of this colour version. */
@@ -140,6 +153,7 @@ const productSelect = {
   mainImageId: true,
   isActive: true,
   sellAs: true,
+  sellOnItsOwn: true,
   allowPieceRemoval: true,
   pieceRemovalRule: true,
   category: { select: { name: true } },
@@ -153,7 +167,7 @@ const productSelect = {
   setItems: {
     orderBy: { sortOrder: 'asc' },
     include: {
-      item: { select: { name: true } },
+      item: { select: { name: true, sellOnItsOwn: true } },
       // A set's piece is another product's SKU: its colour and product are needed too.
       skus: {
         include: {
@@ -251,6 +265,7 @@ export async function loadInventory(
   const inSetsOf = (skuId: string): SkuInSet[] =>
     (usesBySku.get(skuId) ?? []).map((u) => ({
       setId: u.setItem.setId,
+      variantId: u.variantId,
       set: u.setItem.set.name,
       variant: u.variant.name,
       quantity: u.setItem.quantity,
@@ -301,6 +316,7 @@ export async function loadInventory(
           sellAs: 'SINGLE',
           contents: null,
           active: p.isActive && v.isActive && s.isActive,
+          onlyInSet: !p.sellOnItsOwn && inSets.length > 0,
           skus: [sku],
           pieces: [],
           showroom: sku.showroom,
@@ -325,6 +341,7 @@ export async function loadInventory(
         const s = link.sku;
         const at = locations(s, locationName);
         const reserved = reservedBy.get(s.id) ?? 0;
+        const available = availableQuantity([at.showroom, at.warehouse], reserved);
         return [
           {
             setItemId: item.id,
@@ -339,10 +356,11 @@ export async function loadInventory(
             avgCost: s.avgCost.toFixed(2),
             lowStockLevel: s.lowStockLevel,
             isActive: s.isActive && s.product.isActive && s.variant.isActive,
-            showroom: at.showroom,
-            warehouse: at.warehouse,
+            onlyInSet: !item.item.sellOnItsOwn && inSetsOf(s.id).length > 0,
+            ...at,
             reserved,
-            available: availableQuantity([at.showroom, at.warehouse], reserved),
+            available,
+            state: stockState(available, s.lowStockLevel),
           },
         ];
       });
@@ -363,7 +381,7 @@ export async function loadInventory(
           ),
         ),
       );
-      const short = pieces.some((x) => stockState(x.available, x.lowStockLevel) !== 'ok');
+      const short = pieces.some((x) => x.state !== 'ok');
       rows.push({
         ...base,
         variantId: v.id,
@@ -371,11 +389,14 @@ export async function loadInventory(
         sellAs: 'SET',
         contents: `Set: ${pieces.map((x) => (x.quantity > 1 ? `${x.quantity} × ${x.name}` : x.name)).join(' + ')}`,
         active: p.isActive && v.isActive && pieces.every((x) => x.isActive),
+        onlyInSet: false,
         skus: [],
         pieces,
         showroom: count((x) => x.showroom),
         warehouse: count((x) => x.warehouse),
-        reserved: pieces.reduce((t, x) => t + x.reserved, 0),
+        // Reservations belong to pieces (and may be for other sales), never to a set: each piece
+        // shows its own under "pieces".
+        reserved: 0,
         available,
         damaged: 0,
         state: available <= 0 ? 'out' : short ? 'low' : 'ok',

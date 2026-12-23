@@ -41,6 +41,8 @@ export interface InventoryRow {
   sellAs: 'SINGLE' | 'SET';
   contents: string | null;
   active: boolean;
+  /** Sets: listed because a piece matched the search or filter: shown opened on its pieces. */
+  openPieces?: boolean;
   skus: SkuStock[];
   showroom: number;
   warehouse: number;
@@ -74,21 +76,35 @@ export interface SetPieceStock {
   cost?: string;
   lowStockLevel: number;
   isActive: boolean;
+  /** The item is sold only in its sets: it has no row of its own, only this one. */
+  onlyInSet: boolean;
+  /** Units for sale there; damaged ones apart. */
   showroom: number;
   warehouse: number;
+  showroomDamaged: number;
+  warehouseDamaged: number;
+  damaged: number;
   reserved: number;
   available: number;
+  state: StockState;
 }
 
 export interface InventoryList {
   rows: InventoryRow[];
+  /** More than 1,000 products: only the first 1,000 (A–Z) are listed; search finds the others. */
+  limited?: boolean;
 }
 
 export interface InventorySummary {
   products: number;
   variants: number;
+  /** Rows the "Low stock" button shows (sets included). */
   lowStock: number;
+  /** Rows the "Out of stock" button shows. */
+  outOfStock: number;
   damaged: number;
+  /** Damaged units the Owner has not decided on yet ("return to supplier" is decided). */
+  damagedUndecided: number;
   stockValue?: string;
 }
 

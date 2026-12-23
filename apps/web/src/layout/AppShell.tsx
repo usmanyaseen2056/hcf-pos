@@ -20,7 +20,8 @@ export function AppShell({ me }: { me: Me }) {
       <Sidebar me={me} />
       <div className="content">
         <TopBar title={title} me={me} />
-        <main className="main">
+        {/* The sale screen uses the whole window width (owner 2026-12-23); other pages keep theirs. */}
+        <main className={`main${pathname === '/pos' ? ' main--full' : ''}`}>
           <Outlet />
         </main>
       </div>

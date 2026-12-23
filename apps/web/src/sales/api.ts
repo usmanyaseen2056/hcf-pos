@@ -5,7 +5,15 @@ export type Discount = { type: 'PERCENT' | 'AMOUNT'; value: string } | null;
 export type Fulfilment = 'DELIVERY' | 'PICKUP';
 
 export type CartLine =
-  | { kind: 'ITEM'; skuId: string; quantity: number; discount: Discount; fulfilment: Fulfilment }
+  | {
+      kind: 'ITEM';
+      skuId: string;
+      quantity: number;
+      discount: Discount;
+      fulfilment: Fulfilment;
+      /** The line's note, printed under it (owner 2026-12-23). */
+      note?: string | null;
+    }
   | {
       kind: 'SET';
       /** The set's colour version. */
@@ -17,6 +25,7 @@ export type CartLine =
       quantity: number;
       discount: Discount;
       fulfilment: Fulfilment;
+      note?: string | null;
     }
   /** A service: no stock, no discount; the price may be negative for "Price adjustment". */
   | {
@@ -51,6 +60,8 @@ export interface PricedLine {
   fulfilment: Fulfilment;
   /** Sets with pieces left out: how the price was worked out (calculations §18). */
   priceNote?: string | null;
+  /** The line's own note. */
+  note?: string | null;
   components: {
     skuId: string;
     code: string;
@@ -117,6 +128,8 @@ export type CatalogTile =
       hasPhoto: boolean;
       price: string;
       available: number;
+      /** A piece sold only in its set: no tile unless its exact name or SKU is searched. */
+      onlyInSet?: boolean;
       cost?: string;
     }
   | {
@@ -206,7 +219,7 @@ export interface InvoiceDetail {
     lineNo: number;
     kind: 'ITEM' | 'SET' | 'SERVICE';
     description: string;
-    /** SERVICE: its note and "No GST". */
+    /** The line's note (and "No GST" for a service without GST). */
     note?: string | null;
     quantity: number;
     unitPrice: string;
@@ -348,6 +361,28 @@ export const SALE_LISTS: QueryKey[] = [
   ['estimate'],
   ['email'],
 ];
+
+const plain = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * Whether a sale-screen tile matches the search (product, colour or SKU). A piece sold only in its
+ * set (owner 2026-12-22) shows only for its exact SKU, its exact name, or its exact piece name ("Ria
+ * Dining Set — Chair" for "chair"), so the set dialog's "search for it by name or SKU" works.
+ */
+export function tileMatches(t: CatalogTile, search: string) {
+  const q = plain(search);
+  if (t.kind === 'ITEM' && t.onlyInSet) {
+    if (!q) return false;
+    const pieceName = t.name.includes(' — ') ? t.name.slice(t.name.indexOf(' — ') + 3) : t.name;
+    return [t.code, t.name, pieceName].some((x) => plain(x) === q);
+  }
+  if (!q) return true;
+  return plain(
+    [t.name, t.variant, t.kind === 'ITEM' ? t.code : t.pieces.map((x) => x.code).join(' ')].join(
+      ' ',
+    ),
+  ).includes(q);
+}
 
 export const useCatalog = () =>
   useQuery({ queryKey: ['sales', 'catalog'], queryFn: () => api<CatalogTile[]>('/sales/catalog') });

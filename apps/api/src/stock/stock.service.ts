@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { checkCoversReservations, stockAfterChange } from '@hcf/core';
 import { Prisma } from '../generated/prisma/client.js';
 import type { StockReason, StockStatus } from '../generated/prisma/enums.js';
+import { AppError } from '../common/app-error.js';
 import type { Tx } from '../db/transaction.js';
 
 /** One change to one SKU in one location. qty is + for stock coming in, − for going out. */
@@ -39,6 +40,29 @@ export class StockService {
     if (real.length === 0) return;
     const keyOf = (c: { skuId: string; locationId: string }) => `${c.skuId}|${c.locationId}`;
     const keys = [...new Set(real.map(keyOf))].sort();
+
+    // 0. A room being counted is locked (owner, 2026-12-22): its counted items may not change until
+    //    the count is approved (which is this same service, sourceType COUNT) or cancelled.
+    //    Otherwise a chair sold after it was counted would be added back by the approval.
+    if (source.sourceType !== 'COUNT') {
+      const counted = await tx.stockCountLine.findFirst({
+        where: {
+          count: {
+            status: 'DRAFT',
+            locationId: { in: [...new Set(real.map((c) => c.locationId))] },
+          },
+          OR: real.map((c) => ({ skuId: c.skuId, count: { locationId: c.locationId } })),
+        },
+        include: { sku: { select: { code: true } }, count: { include: { location: true } } },
+      });
+      if (counted) {
+        throw new AppError(
+          'COUNT_IN_PROGRESS',
+          `The ${counted.count.location.name} is being counted: ${counted.sku.code} cannot change there until the count is approved or cancelled.`,
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
 
     // 1. Make sure every row exists, then lock them in a fixed order.
     for (const key of keys) {

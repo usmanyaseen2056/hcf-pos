@@ -229,14 +229,24 @@ stopped database does.
   everyone else.
 - **Add / edit products** (permission "Add and edit products, and import them from Excel": Owner;
   a Manager if granted): single item or set, supplier (or a new one), photo (PNG/JPG ≤ 5 MB, kept in
-  the data folder), tax, the category's own details, colours, pieces, set sizes with prices, "allow
-  piece removal" and its price rule, low-stock alert, SKU codes (made up automatically when left
-  empty, e.g. `MDR-SOF-GRY`; you may type your own; they must be unique), opening stock per location.
-  The Owner sees set cost, profit and "customer saves".
+  the data folder), tax, the category's own details, colours, "allow piece removal" and its price
+  rule, low-stock alert, SKU codes (made up automatically when left empty, e.g. `MDR-SOF-GRY`; you
+  may type your own; they must be unique), opening stock per location. A set's pieces are products
+  the shop already sells (same stock) or new ones made with the set; each colour of a set has its own
+  set price; the whole set is saved in one go. On Edit set, a piece's name, price and cost are only
+  shown ("Edit item" changes them). The Owner sees set cost, profit and "customer saves".
+- **Pieces of a set** (owner 2026-12-22): a set is one row with an arrow (▸) that opens its pieces
+  underneath, each with its own stock, status and Edit button. A product has **"Also sell on its
+  own"**: off for pieces made in Add set, on for everything else. With it off, the piece has no row
+  of its own in Inventory and no tile on the sale screen (the set's tile is there); typing its exact
+  SKU or name on the sale screen still finds it. Adjustments, counts and re-stock work per piece as
+  before.
 - **Stock changes** (permission "Stock adjustments, transfers and counts"): moves Warehouse ↔
   Showroom (no PIN; numbered TR-1, TR-2 …), adjustments with a reason **and a Manager/Owner PIN**,
   damaged stock with the Owner's decision (back to sellable, sell as clearance, return to supplier —
   waits for the supplier return — or write off), and stock counts per location approved with a PIN.
+  While a count is open, its items are locked in that location (no sales from it, moves or
+  adjustments), so the approval only corrects what was really miscounted.
   Every change goes through one stock service that writes the movement and the new level together;
   stock can never go below zero, and stock reserved for customers cannot be taken away. Each SKU has a
   history page.
@@ -272,8 +282,19 @@ stopped database does.
   profit, a Manager/Owner enters their PIN on this computer. Delivery charge, one Fulfilment
   choice (Delivery or Pickup) for the whole sale. Totals: Items → Discount → Delivery → Subtotal → GST → Total — all worked out on the server
   with the tested money rules, so the screen and the invoice always agree.
-- **Owner view**: cost, profit and the lowest allowed price on every line, profit on the sale, and a
-  **Hide profit** button for when the customer is looking.
+- **Current sale panel** (design 2026-12-22): the lines are a table (Item · Qty · Price · Disc ·
+  Amount, red ✕ to remove). Tap a line's name to select it (a line just added is selected): only the
+  selected line shows big − / +, **Discount**, **Note** and, for a set, **Pieces**. A set stays one
+  line with its pieces in small text. A line's **Note** ("Legs in black", up to 200 characters) is
+  saved with the line and printed under it on the invoice, receipt and estimate; it changes no price.
+  One row of small buttons: Pickup · **Delivery…** (a pop-up: charge, date, delivered by, time window;
+  then a summary bar in the cart) · Bill discount · **Due** · **Invoice note**. Buttons: Clear ·
+  Estimate · Confirm & take payment. The sale screen uses the whole window width; the lines keep at
+  least ~45% of the cart's height and scroll, and the totals and buttons always stay in view
+  (checked at 1366 × 720 and 1920 × 1080).
+- **Owner view**: cost, profit and the lowest allowed price on the selected line, profit on the sale
+  in one short line, and a **Hide profit** button that hides it completely while the customer is
+  looking. Under 820 px tall the profit line and the "Items" row are left out.
 - **Confirm sale** is one step: the next invoice number, the prices/tax/costs/set shares are saved
   on the invoice, the stock is reserved (Available goes down), the Activity log is written. Not
   enough stock → nothing is saved and no number is used.

@@ -1,5 +1,107 @@
 # Changelog
 
+## Invoice and estimate PDF: signature above the Terms & Conditions (owner 2026-12-23)
+
+- The end of the last page is now: totals → **Customer signature ____ Date ____** (one full-width
+  row, signature line about 60%, date about 30%, 10 pt labels, dark grey lines, room above and
+  below to sign by hand) → a thin divider → TERMS & CONDITIONS → the thank-you line → the invoice's
+  note → "Page X of Y".
+- The estimate ends the same way (it now also prints the thank-you line). The credit note is
+  unchanged.
+- The signature and the terms stay together at the bottom of the last page: never split, and never
+  the signature alone at the bottom of an earlier page. A short invoice stays on one page.
+
+## Sale screen: owner test of the new cart (owner 2026-12-23)
+
+- The sale screen uses the whole window width (the page was capped at 1400 px); the cart is
+  440–620 px wide (31% of the window), the product tiles get the rest. Other pages keep their width.
+- More room for the lines: Pickup · Delivery… · Bill discount · Due · Invoice note in **one row** of
+  small buttons; tighter totals; the profit is one short line, and gone completely with "Hide
+  profit". Under 820 px tall the profit line and the "Items" row are hidden and the Total is 30 px.
+  The lines keep at least ~45% of the cart's height (a floor of 42%, so a Discount row or a message
+  never pushes the buttons out). The selected line always scrolls fully into view, also after a
+  note or a price check makes it taller.
+- **Note on a product or set line** (as in the approved design): **Note** on the selected line, up
+  to 200 characters. Saved in the invoice / estimate line's existing note column (no database
+  change), kept when an estimate is edited or made into an invoice, shown on the invoice screen and
+  printed under the line on the invoice, receipt and estimate. It changes no price, GST or stock.
+  The same product tapped again goes on a new line when the first one has a note.
+- The small button row: the five buttons have equal fixed widths, so a long label never squeezes the
+  others; it ends in "…". "Invoice note" never shows the note's text ("+ Invoice note" / "Invoice
+  note ✓"). The note shows in a one-line bar under the row, like the delivery bar (full text when you
+  hover over it, "Edit" opens the field). "Due" shows "On receipt", "30 days" or a date like "Jan 5".
+- "Due" and "Note on invoice" open small pop-ups instead of opening inside the cart, so the buttons
+  are never pushed off the screen. The note pop-up has the box focused, a "42 / 150" counter, Enter
+  or "Save note" saves, Esc or Cancel closes. The Due pop-up offers On receipt / 15 days / 30 days /
+  a date and is kept with "Save".
+- Short labels that fit at 1366 wide: Pickup · Delivery… · Discount · Due: On receipt · Note (✓ when
+  set). Only the lines area shrinks and scrolls (down to 120 px on a very short window); the button
+  row, the delivery and note bars, the totals and Clear / Estimate / Confirm are always fully
+  visible (checked at 1366 × 720, 1366 × 600 and 1920 × 1080 with a 150-character note).
+- After a page reload the cart keeps the delivery date, time window and "Delivered by", like the
+  delivery charge (they were lost: the summary said "No date yet").
+
+## Sale screen: new "Current sale" panel (owner 2026-12-22, approved design "Full screen")
+
+- Lines as a table with a black header: Item · Qty · Price · Disc · Amount, a red ✕ on each line.
+  Under 1500 px wide, Price and Disc are written under the item name.
+- The selected line is filled gold-brown with a ▶ and a gold bar; a line just added is selected and
+  scrolled into view; tap a line's name to select it. Only the selected line shows big − / +,
+  Discount (services: "Edit price or note") and, for a set, Pieces. A set stays one line, its pieces
+  in small text.
+- The lines take all free height and scroll; the options, totals and buttons below them stay in view
+  (1366 × 768 and 1920 × 1080 checked).
+- "Delivery…" opens a pop-up: delivery charge, date, delivered by (+ Add delivery company), time
+  window buttons Any time / Morning 9–12 / Afternoon 12–4 / Evening 4–8 / Custom. After "Save
+  delivery" a bar shows it in the cart ("Wed, Dec 23 · Morning 9–12 · driver", tap to edit) and
+  Delivery appears in the totals.
+- Payment due and Note on invoice are small buttons that open their field.
+- Total in large type; under 820 px tall the "Items" row is hidden. Buttons: Clear · Estimate ·
+  Confirm & take payment.
+- Escape now closes only the window on top (the company window over the delivery pop-up).
+- No change to prices, tax, stock or the server.
+
+## Pieces made in a set are not shown as separate products (owner 2026-12-22)
+
+- New **"Also sell on its own"** box on each product (database: `Product.sellOnItsOwn`). It is off
+  for pieces made in Add set, and on for every other product. The migration switches it off for
+  pieces Add set already made (a single item of a set named "<set> — <piece>"), e.g. "Dinning
+  Table — chairs".
+- **Sale screen:** a piece with the box off that an active set uses has no tile; the set's tile is
+  there. Its exact SKU, exact name or piece name ("chairs") still shows it, so it can be sold alone.
+  Prices, stock rules, invoices and returns are unchanged.
+- **Inventory list:** a set is one row with an arrow that opens its pieces underneath, each with its
+  own Showroom / Warehouse (damaged units included), Available, status and Edit button. A piece with
+  the box off has no row of its own; when a search or filter (e.g. Damaged) matches it, its set is
+  shown already open. The cards count the rows the list shows. Stock adjustment still finds every
+  piece by name or SKU.
+
+## Inventory review fixes (owner 2026-12-22)
+
+- **Add set:** each piece is a product the shop already sells (same stock, chosen by search) or a
+  new one. The set, its new pieces and new colours are saved in **one** transaction: if anything is
+  wrong nothing is half-made, and Save works again after fixing it.
+- **Set price per colour:** each colour of a set has its own set price, saved exactly as typed. A set
+  price above the pieces bought one by one is refused (it used to be cut back silently).
+- **Edit set:** pieces are shown, not edited (name, price and cost change on the item's page, "Edit
+  item"), so a changed price can no longer give a wrong set price; the real Showroom / Warehouse
+  stock is shown; new colours (a colour of each piece, or a new colour of it) and new pieces work.
+- **Purchase cost:** saving a single item no longer rounds its average cost to cents; the cost is
+  only sent when it was changed.
+- **Stock count:** while a count is open, its items are locked in that location (no sales from it,
+  transfers or adjustments), so a chair sold during the count is not added back. Items switched off
+  but still on the shelf are counted too.
+- **Inventory list:** the "Low stock" card counts what the "Low stock" button shows (sets included)
+  and shows the number out of stock; the Damaged card says how many still need the Owner's
+  decision; a set row no longer shows its pieces' reservations as its own; with more than 1,000
+  products the list says only the first 1,000 are shown and to search for the others.
+
+## Add set: remove a colour added by mistake (owner 2026-12-22)
+
+- Step 4 "Colours and opening stock" now has a **Remove** button on each colour that is not saved
+  yet (never on the last colour), like Add item already had. Saved colours are switched off with
+  "Active" as before.
+
 ## Calgary time checked against other computer time zones (Windows laptop report 2026-12-20)
 
 - No app change. Alberta keeps UTC−6 all year since its Official Time Act of 2026 (clocks did not
