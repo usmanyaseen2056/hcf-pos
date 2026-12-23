@@ -15,6 +15,8 @@
   change), kept when an estimate is edited or made into an invoice, shown on the invoice screen and
   printed under the line on the invoice, receipt and estimate. It changes no price, GST or stock.
   The same product tapped again goes on a new line when the first one has a note.
+- After a page reload the cart keeps the delivery date, time window and "Delivered by", like the
+  delivery charge (they were lost: the summary said "No date yet").
 
 ## Sale screen: new "Current sale" panel (owner 2026-12-22, approved design "Full screen")
 
