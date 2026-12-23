@@ -4,13 +4,17 @@
  *
  *   pnpm demo:share           start (builds the Docker image the first time), print the public URL
  *   pnpm demo:share --build   rebuild the image first (after "git merge main")
- *   pnpm demo:share --stop    remove a demo container left running
+ *   pnpm demo:share --local   the same without the tunnel: only on this computer (to try it)
+ *   pnpm demo:share --stop    stop everything, the demo database too (its data is kept)
  *
- * Ctrl+C stops the tunnel and the container. Settings: apps/demo.env (git-ignored). The demo uses
- * its own database (Neon), never the development database. No secret is ever printed.
+ * Order: the demo's own PostgreSQL container (hcf-pos-demo-db, volume hcf-pos-demo-db-data, no port
+ * opened on the computer), then the app, then the tunnel. Ctrl+C stops the tunnel and the app; the
+ * database keeps running with its data. It is never the development database.
+ * Settings: apps/demo.env; the database password is made once in apps/demo-db.password. Both are
+ * git-ignored. No secret is ever printed.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
@@ -31,12 +35,15 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENV_FILE = process.env.DEMO_ENV_FILE ?? path.join(ROOT, 'apps', 'demo.env');
 const IMAGE = 'hcf-demo';
 const CONTAINER = 'hcf-pos-demo';
-const REQUIRED = [
-  'DATABASE_URL',
-  'DEMO_OWNER_PASSWORD',
-  'DEMO_MANAGER_PASSWORD',
-  'DEMO_CASHIER_PASSWORD',
-];
+const DB_CONTAINER = 'hcf-pos-demo-db';
+const DB_VOLUME = 'hcf-pos-demo-db-data';
+const DB_IMAGE = 'postgres:16';
+const NETWORK = 'hcf-pos-demo-net';
+const DB_USER = 'hcf_demo';
+const DB_NAME = 'hcf_demo';
+const DB_PASSWORD_FILE =
+  process.env.DEMO_DB_PASSWORD_FILE ?? path.join(ROOT, 'apps', 'demo-db.password');
+const REQUIRED = ['DEMO_OWNER_PASSWORD', 'DEMO_MANAGER_PASSWORD', 'DEMO_CASHIER_PASSWORD'];
 const args = new Set(process.argv.slice(2));
 
 function fail(message) {
@@ -67,12 +74,10 @@ function checkEnvFile() {
   }
   const empty = REQUIRED.filter((key) => !values[key]);
   if (empty.length) fail(`Fill in these values in apps/demo.env: ${empty.join(', ')}`);
-  const short = REQUIRED.slice(1).filter((key) => values[key].length < 10);
+  const short = REQUIRED.filter((key) => values[key].length < 10);
   if (short.length) fail(`These passwords need 10 characters or more: ${short.join(', ')}`);
-  if (/-pooler\./.test(values.DATABASE_URL))
-    fail(
-      'DATABASE_URL is a Neon "pooled" address. In Neon, turn Connection pooling OFF and copy it again.',
-    );
+  if (values.DATABASE_URL)
+    console.log('Note: DATABASE_URL in apps/demo.env is ignored (the demo uses its own database).');
   if (values.DEMO_MODE !== 'true') fail('apps/demo.env must say DEMO_MODE=true.');
 }
 
@@ -88,6 +93,77 @@ function buildImageIfNeeded() {
   console.log('Building the demo image (about 5–10 minutes the first time)…');
   const r = spawnSync('docker', ['build', '-t', IMAGE, '.'], { cwd: ROOT, stdio: 'inherit' });
   if (r.status !== 0) fail('The image did not build. Check the internet connection and try again.');
+}
+
+function exists(kind, name) {
+  return run('docker', [kind, 'inspect', name]).status === 0;
+}
+
+function running(name) {
+  return run('docker', ['inspect', '-f', '{{.State.Running}}', name]).stdout.trim() === 'true';
+}
+
+/** The database password: made once, kept in apps/demo-db.password (git-ignored, owner only). */
+function databasePassword() {
+  if (existsSync(DB_PASSWORD_FILE)) return readFileSync(DB_PASSWORD_FILE, 'utf8').trim();
+  if (exists('volume', DB_VOLUME))
+    fail(
+      `apps/demo-db.password is missing but the demo database exists. To start the demo database again from empty: docker rm -f ${DB_CONTAINER} && docker volume rm ${DB_VOLUME}`,
+    );
+  const password = randomBytes(24).toString('hex');
+  writeFileSync(DB_PASSWORD_FILE, `${password}\n`, { mode: 0o600 });
+  return password;
+}
+
+/** Start the demo's own PostgreSQL (data in its own Docker volume) and wait until it answers. */
+async function startDatabase(password) {
+  if (!exists('network', NETWORK)) run('docker', ['network', 'create', NETWORK]);
+  if (!exists('container', DB_CONTAINER)) {
+    console.log('Creating the demo database (first time only)…');
+    const r = run(
+      'docker',
+      [
+        'run',
+        '-d',
+        '--name',
+        DB_CONTAINER,
+        '--network',
+        NETWORK,
+        '-v',
+        `${DB_VOLUME}:/var/lib/postgresql/data`,
+        '-e',
+        `POSTGRES_USER=${DB_USER}`,
+        '-e',
+        `POSTGRES_DB=${DB_NAME}`,
+        '-e',
+        'POSTGRES_PASSWORD', // the value comes from this process's environment, never the command line
+        DB_IMAGE,
+      ],
+      { env: { ...process.env, POSTGRES_PASSWORD: password } },
+    );
+    if (r.status !== 0) fail(`The demo database did not start:\n${r.stderr}`);
+  } else if (!running(DB_CONTAINER)) {
+    const r = run('docker', ['start', DB_CONTAINER]);
+    if (r.status !== 0) fail(`The demo database did not start:\n${r.stderr}`);
+  }
+  // Ready = answers over TCP (during its first set-up it only listens on a local socket).
+  for (let i = 0; i < 90; i++) {
+    const r = run('docker', [
+      'exec',
+      DB_CONTAINER,
+      'pg_isready',
+      '-h',
+      '127.0.0.1',
+      '-U',
+      DB_USER,
+      '-d',
+      DB_NAME,
+    ]);
+    if (r.status === 0)
+      return `postgresql://${DB_USER}:${password}@${DB_CONTAINER}:5432/${DB_NAME}`;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return fail('The demo database did not answer within 90 seconds.');
 }
 
 /** Where we keep our own copy of cloudflared when it is not installed (no admin rights needed). */
@@ -171,10 +247,7 @@ function freePort(port = 10000) {
   });
 }
 
-function containerRunning() {
-  const r = run('docker', ['inspect', '-f', '{{.State.Running}}', CONTAINER]);
-  return r.stdout.trim() === 'true';
-}
+const containerRunning = () => running(CONTAINER);
 
 async function waitForHealth(port, seconds = 30 * 60) {
   const until = Date.now() + seconds * 1000;
@@ -195,32 +268,43 @@ async function main() {
   if (args.has('--stop')) {
     checkDocker();
     removeContainer();
-    console.log('The demo container is stopped.');
+    run('docker', ['stop', DB_CONTAINER]);
+    console.log('The demo and its database are stopped (the demo data is kept).');
     return;
   }
+  const local = args.has('--local');
   checkEnvFile();
   checkDocker();
-  const cloudflared = await ensureCloudflared();
+  const cloudflared = local ? null : await ensureCloudflared();
   buildImageIfNeeded();
+  const databaseUrl = await startDatabase(databasePassword());
 
   const port = await freePort();
   removeContainer();
   // Only this computer can open the port; visitors come in through the tunnel (HTTPS).
-  const started = run('docker', [
-    'run',
-    '-d',
-    '--name',
-    CONTAINER,
-    '--env-file',
-    ENV_FILE,
-    '-e',
-    `PORT=${port}`,
-    '-p',
-    `127.0.0.1:${port}:${port}`,
-    '-m',
-    '512m',
-    IMAGE,
-  ]);
+  const started = run(
+    'docker',
+    [
+      'run',
+      '-d',
+      '--name',
+      CONTAINER,
+      '--network',
+      NETWORK,
+      '--env-file',
+      ENV_FILE,
+      '-e',
+      'DATABASE_URL', // from this process's environment (wins over apps/demo.env)
+      '-e',
+      `PORT=${port}`,
+      '-p',
+      `127.0.0.1:${port}:${port}`,
+      '-m',
+      '512m',
+      IMAGE,
+    ],
+    { env: { ...process.env, DATABASE_URL: databaseUrl } },
+  );
   if (started.status !== 0) fail(`The demo did not start:\n${started.stderr}`);
 
   let stopping = false;
@@ -263,6 +347,13 @@ async function main() {
     return;
   }
 
+  if (local) {
+    console.log(`\n  Demo is running on this computer only: http://localhost:${port}`);
+    console.log('  Ctrl+C stops it.\n');
+    watchApp();
+    return;
+  }
+
   const tunnel = spawn(
     cloudflared,
     ['tunnel', '--no-autoupdate', '--url', `http://localhost:${port}`],
@@ -287,15 +378,19 @@ async function main() {
     stop(1);
   });
 
+  watchApp();
+
   // If the app stops by itself (e.g. out of memory), say so and clean up.
-  const timer = setInterval(() => {
-    if (!stopping && !containerRunning()) {
-      clearInterval(timer);
-      const logs = run('docker', ['logs', '--tail', '30', CONTAINER]);
-      console.error(`The demo stopped:\n${logs.stdout}${logs.stderr}`);
-      stop(1);
-    }
-  }, 10_000);
+  function watchApp() {
+    const timer = setInterval(() => {
+      if (!stopping && !containerRunning()) {
+        clearInterval(timer);
+        const logs = run('docker', ['logs', '--tail', '30', CONTAINER]);
+        console.error(`The demo stopped:\n${logs.stdout}${logs.stderr}`);
+        stop(1);
+      }
+    }, 10_000);
+  }
 }
 
 main().catch((error) => fail(String(error)));

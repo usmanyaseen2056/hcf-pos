@@ -1,51 +1,47 @@
-# Online demo (your Mac + Cloudflare tunnel + Neon)
+# Online demo (your Mac + Cloudflare tunnel)
 
 An online copy of the POS with **sample data only**, so the client can try it from anywhere.
 It lives on the branch **`demo`** and never changes the shop's Windows install.
 
-- The demo runs in Docker **on your Mac**. A free **Cloudflare quick tunnel** gives it a public
-  `https://….trycloudflare.com` address. No account and no card needed.
-- The data is in a free **Neon** PostgreSQL database, never in your development database (your
-  `owner123` sample data stays on localhost only).
+- The demo runs in Docker **on your Mac**: the app plus **its own PostgreSQL** (container
+  `hcf-pos-demo-db`, data in the Docker volume `hcf-pos-demo-db-data`). It is never your
+  development database; your `owner123` sample data stays on localhost only. The demo database opens
+  no port on the Mac: only the demo app can reach it.
+- A free **Cloudflare quick tunnel** gives it a public `https://….trycloudflare.com` address. No
+  account, no card.
 - The demo is online only while your Mac is on and the `pnpm demo:share` window is open. Each start
   gives a **new address**: send the client the new link each time.
 
-## Once: create the database (Neon), about 3 minutes
+## Once: the three passwords in `apps/demo.env`
 
-1. Go to <https://neon.tech> and sign in (GitHub sign-in is fine).
-2. **New project** → name `hcf-pos-demo`, PostgreSQL **16**, a region in **US East** or **US West**.
-3. On the project page click **Connect**. Turn **Connection pooling OFF** (the "direct" string).
-4. Copy the connection string. It looks like
-   `postgresql://user:password@ep-xxxx.us-east-2.aws.neon.tech/neondb?sslmode=require`.
-   Keep it private: it is the database password.
+Open `apps/demo.env` (git-ignored, never committed) and fill in the three passwords (10+ characters
+each, no quotes, no spaces around `=`):
 
-## Once: fill in `apps/demo.env`
-
-Open `apps/demo.env` (it is git-ignored, never committed) and fill in the four empty values. No
-quotes, no spaces around `=`:
-
-| Name | What to paste |
+| Name | Sign-in |
 |---|---|
-| `DATABASE_URL` | the Neon string from above |
-| `DEMO_OWNER_PASSWORD` | a password you make up for **owner** (10+ characters) |
-| `DEMO_MANAGER_PASSWORD` | a password for **maria** (Manager) |
-| `DEMO_CASHIER_PASSWORD` | a password for **ayesha** (Cashier) |
+| `DEMO_OWNER_PASSWORD` | **owner** |
+| `DEMO_MANAGER_PASSWORD` | **maria** (Manager) |
+| `DEMO_CASHIER_PASSWORD` | **ayesha** (Cashier) |
 
-Leave `DEMO_MODE=true` and `TRUST_PROXY_HOPS=1` as they are. Do **not** add Google, email (SMTP)
-or `SHOP_LAN_CIDRS` values: the demo turns those off anyway.
+Leave `DEMO_MODE=true` and `TRUST_PROXY_HOPS=1` as they are. There is no database address to fill
+in: `pnpm demo:share` makes the demo database itself, with a password it makes once and keeps in
+`apps/demo-db.password` (git-ignored, readable only by you). Do not add Google, email (SMTP) or
+`SHOP_LAN_CIDRS` values: the demo turns those off anyway.
 
 ## Start and stop the demo (3 steps)
 
 1. Start **Docker Desktop** and wait until it says it is running.
-2. In the project folder run `pnpm demo:share`. The first time it builds the image (5–10 minutes)
-   and loads the sample data into Neon: **5–10 minutes** from far away (it prints "Still loading
-   sample data…" every 30 s). If that stops half-way, the next start empties Neon and loads again. Then it prints:
-   `Demo is online:  https://something.trycloudflare.com`. Send that link and the logins below.
-3. To stop: press **Ctrl+C** in that window (the tunnel and the demo stop). If the window was
-   closed by accident, run `pnpm demo:share --stop`.
+2. In the project folder run `pnpm demo:share`. It starts the demo database, then the app, then the
+   tunnel, and prints: `Demo is online:  https://something.trycloudflare.com`. Send that link and the
+   logins below. (The very first time it also builds the image: 5–10 minutes.)
+3. To stop: press **Ctrl+C** in that window. The tunnel and the app stop; the demo database keeps
+   its data (and keeps running, so the next start is quick). `pnpm demo:share --stop` stops the demo
+   database too (the data is still kept).
 
 While it runs the Mac stays awake by itself (`caffeinate`). Keep the lid open and the charger in.
 After updating the demo branch, start it with `pnpm demo:share --build` once.
+`pnpm demo:share --local` starts it without the tunnel, on this Mac only (http://localhost:10000), to
+try it first.
 
 ## Give the client the address and the logins
 
@@ -73,8 +69,12 @@ edit `apps/demo.env`, stop the demo and start it again. Nothing else changes.
 ## Limits
 
 - Online only while the Mac and the `pnpm demo:share` window are on. A new address on each start.
-- Uploaded photos are lost when the demo is stopped (the container keeps no disk). The sample logo
-  comes back by itself; the data in Neon stays.
+- Uploaded photos are lost when the demo is stopped (the app container keeps no disk). The sample
+  logo comes back by itself; the data in the demo database stays.
+- **Reset demo data** takes a few seconds.
+- To throw the demo database away completely: `pnpm demo:share --stop`, then
+  `docker rm hcf-pos-demo-db`, `docker volume rm hcf-pos-demo-db-data` and delete
+  `apps/demo-db.password`. The next start makes a new one with fresh sample data.
 - The Owner dashboard may show a "backup missed" alert: backups are off in the demo.
 - Cloudflare's quick tunnels are meant for testing (no uptime promise).
 - Never type real customer data into the demo.
@@ -96,7 +96,8 @@ The demo-only code is in its own files (`apps/api/src/demo/`, `apps/web/src/demo
 ## Other option: Render.com (needs a card)
 
 `render.yaml` is still here: Render → **New → Blueprint** → repo `hcf-pos`, branch `demo`, paste
-the same four values. It deploys on every push to `demo`, sleeps after 15 minutes without visitors,
+a PostgreSQL address (e.g. a free Neon database in the same region as Render, "direct" string with
+pooling off) and the three passwords. It deploys on every push to `demo`, sleeps after 15 minutes without visitors,
 and keeps no uploaded photos.
 
 ## For the developer: what the demo code does
@@ -109,6 +110,10 @@ and keeps no uploaded photos.
 - `POST /api/demo/reset` (Owner only, demo only): drops and recreates the `public` schema, then the
   same start steps. `/api/backup` and `/api/drive` accept only GET in the demo.
 - PDFs: `PDF_LOW_MEMORY=true` starts Chromium with low-memory flags and renders one PDF at a time.
-- Try it on a Mac: `docker build -t hcf-demo .` then run it with `-m 512m -p 10000:10000 -e PORT=10000
-  -e TRUST_PROXY_HOPS=0 -e DATABASE_URL=… -e DEMO_OWNER_PASSWORD=…` (and the other two passwords).
+- `scripts/demo-share.mjs`: Docker network `hcf-pos-demo-net`, `postgres:16` container
+  `hcf-pos-demo-db` (user/database `hcf_demo`, password from `apps/demo-db.password`, passed through
+  the environment, never on a command line), the app container `hcf-pos-demo` on `127.0.0.1:<port>`
+  with 512 MB, then `cloudflared tunnel --url`.
+- A far-away database also works (seed transactions get 10 minutes, `[demo]` progress lines), but
+  every screen then waits for hundreds of round trips: keep the database next to the app.
 - Tests: `apps/api/src/demo/demo-config.test.ts` and `apps/api/test/demo-mode.test.ts` (demo on and off).

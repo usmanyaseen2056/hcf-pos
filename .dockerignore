@@ -4,6 +4,7 @@
 .env.*
 # Online demo secrets (pnpm demo:share)
 apps/demo.env
+apps/demo-db.password
 **/node_modules
 **/dist
 **/coverage
