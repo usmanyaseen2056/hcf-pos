@@ -1,4 +1,4 @@
-# Online demo (your Mac + Cloudflare tunnel)
+# Online demo (your Mac + Tailscale Funnel)
 
 An online copy of the POS with **sample data only**, so the client can try it from anywhere.
 It lives on the branch **`demo`** and never changes the shop's Windows install.
@@ -7,10 +7,27 @@ It lives on the branch **`demo`** and never changes the shop's Windows install.
   `hcf-pos-demo-db`, data in the Docker volume `hcf-pos-demo-db-data`). It is never your
   development database; your `owner123` sample data stays on localhost only. The demo database opens
   no port on the Mac: only the demo app can reach it.
-- A free **Cloudflare quick tunnel** gives it a public `https://….trycloudflare.com` address. No
-  account, no card.
-- The demo is online only while your Mac is on and the `pnpm demo:share` window is open. Each start
-  gives a **new address**: send the client the new link each time.
+- **Tailscale Funnel** (free Personal plan) gives it a public address that **never changes**:
+  `https://<your-mac>.<your-tailnet>.ts.net`. Send the client the link once.
+- Once started, the demo stays on: it **comes back by itself after the Mac restarts** (Docker
+  restarts both containers, Tailscale keeps Funnel on, and a login item checks both and keeps the
+  Mac awake). It is off only when you stop it.
+
+## Once: install Tailscale and allow Funnel
+
+1. Download **Tailscale for Mac** from https://tailscale.com/download/mac (or the Mac App Store) and
+   install it. The installer asks for your Mac password once.
+2. Open **Tailscale** (Applications). It asks to add a VPN configuration: click **Allow**.
+3. Click **Log in** and sign in with Google, Microsoft, GitHub or Apple. Pick the free **Personal**
+   plan if asked.
+4. In the Tailscale menu (icon at the top right of the screen) → **Settings**: turn on
+   **Launch Tailscale at login**.
+5. *(Optional, do it before you send the link: it changes the address.)* At
+   https://login.tailscale.com/admin/machines → your Mac → **⋯ → Edit machine name**, e.g.
+   `hcf-demo`. The address becomes `https://hcf-demo.<your-tailnet>.ts.net`.
+6. The first `pnpm demo:share` (below) shows a link **"Funnel is not enabled… visit
+   https://login.tailscale.com/…"**. Open it, click **Enable**, and go back to the window: it carries
+   on by itself.
 
 ## Once: the three passwords in `apps/demo.env`
 
@@ -28,20 +45,38 @@ in: `pnpm demo:share` makes the demo database itself, with a password it makes o
 `apps/demo-db.password` (git-ignored, readable only by you). Do not add Google, email (SMTP) or
 `SHOP_LAN_CIDRS` values: the demo turns those off anyway.
 
-## Start and stop the demo (3 steps)
+## Once: Mac settings so it stays online
 
-1. Start **Docker Desktop** and wait until it says it is running.
-2. In the project folder run `pnpm demo:share`. It starts the demo database, then the app, then the
-   tunnel, and prints: `Demo is online:  https://something.trycloudflare.com`. Send that link and the
-   logins below. (The very first time it also builds the image: 5–10 minutes.)
-3. To stop: press **Ctrl+C** in that window. The tunnel and the app stop; the demo database keeps
-   its data (and keeps running, so the next start is quick). `pnpm demo:share --stop` stops the demo
-   database too (the data is still kept).
+1. **Docker Desktop** → Settings (gear) → General → turn on **Start Docker Desktop when you sign in
+   to your computer**.
+2. **System Settings → Battery → Options…**: turn on **Prevent automatic sleeping on power adapter
+   when the display is off**, and set **Wake for network access** to **Always** (or "Only on Power
+   Adapter").
+3. **System Settings → Users & Groups → Automatically log in as**: choose your user. Docker Desktop
+   and Tailscale start only after someone signs in, so without this the demo waits at the sign-in
+   screen after a restart. (Your choice: anyone who restarts the Mac then reaches your desktop.)
+4. Keep the **charger in** and the **lid open**: a closed MacBook lid always sleeps.
+5. Restart after power failure: a MacBook has no such setting (its battery keeps it on during a short
+   power cut). After a macOS update restart, the demo comes back by itself.
 
-While it runs the Mac stays awake by itself (`caffeinate`). Keep the lid open and the charger in.
+## Start and stop the demo
+
+1. Start **Docker Desktop** and make sure **Tailscale** is connected.
+2. In the project folder run `pnpm demo:share`. It starts the demo database, then the app, then
+   Funnel, and prints: `Demo is online:  https://….ts.net`. Send that link and the logins below.
+   (The very first time it also builds the image: 5–10 minutes.)
+3. You may close the window: the demo keeps running, and after a restart of the Mac it comes back
+   by itself, at the same address.
+4. To stop:
+   - **Ctrl+C** in that window: stops the app; it will not come back after a restart. Funnel stays
+     switched on (visitors see an error page) and the demo database keeps running with its data.
+   - `pnpm demo:share --stop` (any time, any window): stops the app and the demo database (data
+     kept), switches Funnel off and removes the start after a restart.
+
 After updating the demo branch, start it with `pnpm demo:share --build` once.
-`pnpm demo:share --local` starts it without the tunnel, on this Mac only (http://localhost:10000), to
-try it first.
+`pnpm demo:share --local` starts it on this Mac only (http://localhost:10000), without Funnel and
+without the start after a restart, to try it first. What the login item did after a restart is
+written to `~/Library/Logs/hcf-pos-demo.log`.
 
 ## Give the client the address and the logins
 
@@ -61,23 +96,25 @@ edit `apps/demo.env`, stop the demo and start it again. Nothing else changes.
   loads the sample data again. Everyone is signed out.
 - Turned off: Google Drive, backups (screens only), email, nightly jobs, keep-the-PC-awake, and the
   shop-LAN-only rule. Sign-in is still required and limited to 10 tries a minute; the sign-in
-  cookie is HTTPS-only through the tunnel (on http://localhost, this Mac only, it is a plain cookie,
-  so signing in works there too).
+  cookie is HTTPS-only when the visit came over HTTPS (on http://localhost, this Mac only, it is a
+  plain cookie, so signing in works there too).
 - PDFs are made one at a time (the container gets 512 MB of memory).
 - The demo port is opened for this Mac only (`127.0.0.1`): other PCs reach it only through the
-  tunnel address.
+  Funnel address.
 
 ## Limits
 
-- Online only while the Mac and the `pnpm demo:share` window are on. A new address on each start.
-- Uploaded photos are lost when the demo is stopped (the app container keeps no disk). The sample
-  logo comes back by itself; the data in the demo database stays.
+- Online only while the Mac is on, awake, signed in and connected to the internet.
+- Uploaded photos survive a restart, but are lost when the demo is stopped (Ctrl+C or `--stop`
+  removes the app container). The sample logo comes back by itself; the data in the demo database
+  stays.
 - **Reset demo data** takes a few seconds.
 - To throw the demo database away completely: `pnpm demo:share --stop`, then
   `docker rm hcf-pos-demo-db`, `docker volume rm hcf-pos-demo-db-data` and delete
   `apps/demo-db.password`. The next start makes a new one with fresh sample data.
 - The Owner dashboard may show a "backup missed" alert: backups are off in the demo.
-- Cloudflare's quick tunnels are meant for testing (no uptime promise).
+- The Funnel address shows your Mac's name and tailnet name (rename them as in step 5 above).
+  Funnel carries only the demo; nothing else on your Mac is shared.
 - Never type real customer data into the demo.
 
 ## Updating the demo
@@ -114,8 +151,14 @@ and keeps no uploaded photos.
 - PDFs: `PDF_LOW_MEMORY=true` starts Chromium with low-memory flags and renders one PDF at a time.
 - `scripts/demo-share.mjs`: Docker network `hcf-pos-demo-net`, `postgres:16` container
   `hcf-pos-demo-db` (user/database `hcf_demo`, password from `apps/demo-db.password`, passed through
-  the environment, never on a command line), the app container `hcf-pos-demo` on `127.0.0.1:<port>`
-  with 512 MB, then `cloudflared tunnel --url`.
+  the environment, never on a command line), the app container `hcf-pos-demo` on `127.0.0.1:10000`
+  with 512 MB (both with restart policy `unless-stopped`), then `tailscale funnel --bg 10000`
+  (the CLI is `tailscale` on the PATH or `/Applications/Tailscale.app/Contents/MacOS/Tailscale`).
+- Start after a restart: `~/Library/LaunchAgents/com.hcf-pos.demo.plist` runs a copy of the script
+  (`~/Library/Application Support/hcf-pos-demo/demo-share.mjs --resume`; macOS does not let login
+  jobs read `~/Documents`) when the file `…/hcf-pos-demo/on` exists. It waits for Docker Desktop and
+  Tailscale, starts what is stopped, turns Funnel on if needed and keeps `caffeinate -i` running until
+  the demo is turned off. `--print-agent` prints that file (developer check).
 - A far-away database also works (seed transactions get 10 minutes, `[demo]` progress lines), but
   every screen then waits for hundreds of round trips: keep the database next to the app.
 - Tests: `apps/api/src/demo/demo-config.test.ts` and `apps/api/test/demo-mode.test.ts` (demo on and off).

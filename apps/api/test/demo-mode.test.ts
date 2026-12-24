@@ -74,7 +74,7 @@ describe('the online demo', () => {
   });
 
   it('sign-in cookie: Secure through the tunnel (HTTPS), plain on http://localhost (this Mac only)', async () => {
-    // As main.ts does in the demo: trust the one proxy in front (cloudflared / Render).
+    // As main.ts does in the demo: trust the one proxy in front (Tailscale Funnel / Render).
     (t.app.getHttpAdapter().getInstance() as { set: (k: string, v: number) => void }).set(
       'trust proxy',
       1,
