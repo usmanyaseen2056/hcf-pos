@@ -354,31 +354,66 @@ async function main() {
     return;
   }
 
-  const tunnel = spawn(
-    cloudflared,
-    ['tunnel', '--no-autoupdate', '--url', `http://localhost:${port}`],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
-  );
-  children.push(tunnel);
-  let shown = false;
-  const watch = (chunk) => {
-    const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(String(chunk));
-    if (!m || shown) return;
-    shown = true;
-    console.log('\n  ============================================================');
-    console.log(`  Demo is online:  ${m[0]}`);
-    console.log('  Sign in: owner / maria / ayesha (passwords from apps/demo.env)');
-    console.log('  Keep this window open. Ctrl+C stops the demo.');
-    console.log('  ============================================================\n');
-  };
-  tunnel.stdout.on('data', watch);
-  tunnel.stderr.on('data', watch);
-  tunnel.on('exit', () => {
-    if (!stopping) console.error('The Cloudflare tunnel stopped.');
-    stop(1);
-  });
-
   watchApp();
+  startTunnel(1);
+
+  // Cloudflare sometimes refuses a new quick tunnel for a few minutes (too many requests, or
+  // its service is busy). Then cloudflared quits before it prints a demo address: try again a
+  // few times, and if it still fails show Cloudflare's own error lines.
+  function startTunnel(attempt) {
+    const MAX_ATTEMPTS = 3;
+    const tunnel = spawn(
+      cloudflared,
+      ['tunnel', '--no-autoupdate', '--url', `http://localhost:${port}`],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    children.push(tunnel);
+    let shown = false;
+    const recent = [];
+    const watch = (chunk) => {
+      const text = String(chunk);
+      recent.push(...text.split('\n').filter((l) => l.trim()));
+      recent.splice(0, Math.max(0, recent.length - 40));
+      if (shown) return;
+      // The demo address, never Cloudflare's own api.trycloudflare.com (it appears in errors).
+      const m = [...text.matchAll(/https:\/\/([a-z0-9-]+)\.trycloudflare\.com/g)].find(
+        (x) => x[1] !== 'api',
+      );
+      if (!m) return;
+      shown = true;
+      console.log('\n  ============================================================');
+      console.log(`  Demo is online:  ${m[0]}`);
+      console.log('  Sign in: owner / maria / ayesha (passwords from apps/demo.env)');
+      console.log('  Keep this window open. Ctrl+C stops the demo.');
+      console.log('  ============================================================\n');
+    };
+    tunnel.stdout.on('data', watch);
+    tunnel.stderr.on('data', watch);
+    tunnel.on('exit', () => {
+      if (stopping) return;
+      if (!shown && attempt < MAX_ATTEMPTS) {
+        console.error(
+          `Cloudflare did not give a demo address (try ${attempt} of ${MAX_ATTEMPTS}). Trying again in 20 seconds…`,
+        );
+        setTimeout(() => {
+          if (!stopping) startTunnel(attempt + 1);
+        }, 20_000);
+        return;
+      }
+      const errors = recent.filter((l) => /\bERR\b|error|failed|429|too many/i.test(l));
+      console.error(
+        shown ? 'The Cloudflare tunnel stopped.' : 'Cloudflare would not open a demo address.',
+      );
+      if (errors.length) console.error(`Cloudflare said:\n  ${errors.slice(-6).join('\n  ')}`);
+      if (!shown) {
+        console.error(
+          'This is on Cloudflare’s side, not the shop app. Wait about 10 minutes and run pnpm demo:share again.\n' +
+            'Check that this Mac is online. To use the demo on this Mac only: pnpm demo:share --local',
+        );
+      }
+      stop(1);
+    });
+  }
 
   // If the app stops by itself (e.g. out of memory), say so and clean up.
   function watchApp() {
