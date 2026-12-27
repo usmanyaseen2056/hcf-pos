@@ -34,6 +34,7 @@ const schema = z.object({
   thankYouText: optional,
   timeZone: z.string().trim().min(1, 'Required'),
   website: optional,
+  tagline: optional,
   paymentDueDays: z
     .string()
     .trim()
@@ -145,6 +146,13 @@ export function BusinessTab() {
               placeholder="www.homecomfortfurniture.ca"
               {...reg('website')}
             />
+          </FormField>
+          <FormField
+            label="Tagline (under the logo on invoices and estimates)"
+            htmlFor="b-tagline"
+            error={e.tagline}
+          >
+            <input id="b-tagline" className="input" {...reg('tagline')} />
           </FormField>
           <FormField
             label="Time zone (all times are shown in it)"

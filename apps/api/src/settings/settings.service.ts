@@ -27,6 +27,8 @@ export interface BusinessInput {
   timeZone: string;
   /** Printed in the invoice header. */
   website?: string | null;
+  /** Printed under the logo on invoices and estimates. */
+  tagline?: string | null;
   /** Invoice "Payment Due" = invoice date + this many days (default 30). */
   paymentDueDays?: number;
   /** Show the 80 mm receipt option (off by default; client 2026-12-12). */
@@ -47,6 +49,7 @@ const BUSINESS_FIELDS = [
   'thankYouText',
   'timeZone',
   'website',
+  'tagline',
   'paymentDueDays',
   'thermalReceiptEnabled',
 ] as const;

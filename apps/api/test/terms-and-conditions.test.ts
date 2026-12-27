@@ -60,7 +60,7 @@ describe('Terms & Conditions', () => {
   });
 
   it('invoice header "Delivery date": to be scheduled, then the booked day; a pickup sale says Pickup', async () => {
-    expect((await pages('invoice', invoiceId))[0]).toContain('Delivery date: To be scheduled');
+    expect((await pages('invoice', invoiceId))[0]).toContain('Delivery Date: To be scheduled');
     const last = await t.prisma.delivery.aggregate({ _max: { number: true } });
     const location = await t.prisma.location.findFirstOrThrow();
     await t.prisma.delivery.create({
@@ -72,7 +72,7 @@ describe('Terms & Conditions', () => {
         fromLocationId: location.id,
       },
     });
-    expect((await pages('invoice', invoiceId))[0]).toContain('Delivery date: December 22, 2026');
+    expect((await pages('invoice', invoiceId))[0]).toContain('Delivery Date: December 22, 2026');
 
     const customerId = (await t.prisma.customer.findFirstOrThrow({ where: { firstName: 'Sarah' } }))
       .id;
@@ -85,10 +85,11 @@ describe('Terms & Conditions', () => {
     });
     expect(pickup.status, JSON.stringify(pickup.body)).toBe(201);
     const text = (await pages('invoice', pickup.body.id as string))[0]!;
-    expect(text).toContain('Delivery date: Pickup');
-    // No note typed on this bill: nothing printed above the footer.
+    expect(text).toContain('Delivery Date: Pickup');
+    // No note typed on this bill: no Special Note box.
+    expect(text).not.toContain('Special Note');
     expect(text).toMatch(
-      /Calgary business! Thank you for shopping at Home Comfort Furniture\. Page 1 of 1/,
+      /Calgary business! THANK YOU FOR SHOPPING AT HOME COMFORT FURNITURE\. Page 1 of 1/,
     );
   });
 
@@ -113,8 +114,10 @@ describe('Terms & Conditions', () => {
     const note = 'Our delivery team will call you before delivery.';
     expect((await owner.get(`/api/invoices/${id}`)).body.invoiceNote).toBe(note);
     const text = (await pages('invoice', id)).at(-1)!;
+    // In the Special Note box near the top (client 2026-12-27); the end as on every invoice.
+    expect(text).toContain(`Special Note: ${note}`);
     expect(text).toMatch(
-      /Customer signature: Date: TERMS.*Thank you for shopping at Home Comfort Furniture\. Our delivery team will call you before delivery\. Page 1 of 1/,
+      /Signature: TERMS.*THANK YOU FOR SHOPPING AT HOME COMFORT FURNITURE\. Page 1 of 1/,
     );
     // Issued invoices are frozen: the note can never change.
     await expect(
@@ -128,9 +131,7 @@ describe('Terms & Conditions', () => {
     expect(last).not.toContain('Notes / Terms');
     expect(last).toContain('All sales are final');
     expect(last).toContain('Statutory consumer rights remain protected.');
-    expect(last).toMatch(
-      /Customer signature: Date: TERMS & CONDITIONS.*Calgary business! Thank you/,
-    );
+    expect(last).toMatch(/Signature: TERMS & CONDITIONS.*Calgary business! THANK YOU/);
     expect(last).toContain(oneLine);
     expect(text).toHaveLength(1); // a normal sale still fits on one page
   });
@@ -153,7 +154,7 @@ describe('Terms & Conditions', () => {
       const text = (await pages(kind, id)).join(' ');
       expect(text).toContain('Our own words <1>.');
       expect(text).not.toContain('All sales are final');
-      expect(text).toContain('Customer signature:');
+      expect(text).toContain('Signature:');
     }
   });
 

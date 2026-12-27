@@ -34,7 +34,7 @@ import {
   thermalHtml,
   type Business,
   type DocLine,
-  type InvoiceLineDoc,
+  type ItemRow,
 } from './templates.js';
 import { requireBusiness } from '../../settings/require-business.js';
 
@@ -91,6 +91,7 @@ export class DocumentsService {
         addressLine: s.addressLine,
         cityLine: `${s.city}, ${provinceName(s.province)} ${s.postalCode}`,
         website: s.website,
+        tagline: s.tagline,
         phone: s.phone,
         email: s.email,
         gstNumber: s.gstNumber,
@@ -163,16 +164,15 @@ export class DocumentsService {
           html: invoiceHtml(b, {
             number: i.number,
             date: longDate(i.issuedAt, tz),
-            // Due the day of the invoice = "On receipt" (as on the client's Wave invoices).
+            deliveryDate,
+            // Due the day of the invoice = "On receipt": not printed (client 2026-12-27).
             paymentDue:
               columnDay(i.paymentDueDate) === shopDate(i.issuedAt, tz)
-                ? 'On receipt'
+                ? null
                 : longDate(i.paymentDueDate, 'UTC'),
-            deliveryDate,
+            fromEstimate: i.quotation ? quoteLabel(i.quotation) : null,
+            deliveredBy: deliveredBy(delivery?.deliveryPerson),
             note: i.invoiceNote,
-            fromEstimate: i.quotation
-              ? { title: quoteName(i.quotation), label: quoteLabel(i.quotation) }
-              : null,
             customer: {
               name: customerName(i.customer),
               addressLines: address
@@ -180,17 +180,14 @@ export class DocumentsService {
                     address.line1,
                     address.line2,
                     `${address.city}, ${provinceName(address.province)} ${address.postalCode}`,
-                    'Canada',
                   ].filter((x): x is string => !!x)
                 : [],
               phone: i.customer.phone,
             },
-            lines: i.lines.map((l) => this.invoiceLine(l)),
+            lines: i.lines.map((l) => this.invoiceRow(l)),
+            itemsTotal: i.itemsTotal.toFixed(2),
+            discountTotal: i.discountTotal.toFixed(2),
             deliveryCharge: i.deliveryCharge.toFixed(2),
-            hasDelivery: !!delivery,
-            deliveryWhen: delivery?.scheduledDate ? longDate(delivery.scheduledDate, 'UTC') : null,
-            deliveredBy: deliveredBy(delivery?.deliveryPerson),
-            subtotal: i.subtotal.toFixed(2),
             taxRatePct: pct(i.taxRatePct),
             taxTotal: i.taxTotal.toFixed(2),
             total: i.total.toFixed(2),
@@ -198,6 +195,7 @@ export class DocumentsService {
               // A Finance payment keeps its reference (client 2026-12-11).
               label: `Payment on ${longDate(a.payment.receivedAt, tz)} using ${paymentWord(a.payment)}${a.payment.method === 'FINANCE' && a.payment.reference ? `, ref ${a.payment.reference}` : ''}`,
               amount: a.amount.toFixed(2),
+              cashRounding: a.payment.cashRounding.toFixed(2),
             })),
             credits,
             refunded: refunded.greaterThan(0) ? refunded.toFixed(2) : '0.00',
@@ -423,6 +421,31 @@ export class DocumentsService {
                 amount: l.lineTotal.toFixed(2),
               };
             }),
+            sheet: {
+              party: {
+                name: customerName(q.customer),
+                addressLines: address
+                  ? [
+                      address.line1,
+                      address.line2,
+                      `${address.city}, ${provinceName(address.province)} ${address.postalCode}`,
+                    ].filter((x): x is string => !!x)
+                  : [],
+                phone: q.customer.phone,
+              },
+              items: q.lines.map((l) => ({
+                code: l.lineType === 'ITEM' ? (l.sku?.code ?? '') : '',
+                quantity: l.quantity,
+                description: l.description,
+                pieces: [
+                  l.lineType === 'SERVICE' ? serviceDetail(l) : l.note ? `Note: ${l.note}` : '',
+                ].filter(Boolean),
+                unitPrice: l.unitPrice.toFixed(2),
+                total: round2(money(l.unitPrice.toString()).times(l.quantity)).toFixed(2),
+              })),
+              itemsTotal: q.itemsTotal.toFixed(2),
+              discountTotal: q.discountTotal.toFixed(2),
+            },
             deliveryCharge: q.deliveryCharge.toFixed(2),
             subtotal: q.subtotal.toFixed(2),
             taxRatePct: pct(q.taxRatePct),
@@ -695,30 +718,30 @@ export class DocumentsService {
   }
 
   /**
-   * An invoice line in the client's layout: category in capitals, then product name + colour
-   * (+ SKU code for a single item); a set lists its pieces in small text.
+   * An invoice line in the client's layout (client 2026-12-27): SKU, quantity, product name +
+   * colour (+ size), unit price, and quantity × unit price; a set lists its pieces under it.
    */
-  private invoiceLine(
+  private invoiceRow(
     l: Awaited<ReturnType<DocumentsService['invoice']>>['lines'][number],
-  ): InvoiceLineDoc {
+  ): ItemRow {
+    const gross = round2(money(l.unitPrice.toString()).times(l.quantity)).toFixed(2);
     if (l.lineType === 'SERVICE')
       return {
-        category: 'Service',
-        name: l.description,
+        code: '',
+        quantity: l.quantity,
+        description: l.description,
         // The note is printed under the line.
         pieces: [serviceDetail(l)].filter(Boolean),
-        quantity: l.quantity,
         unitPrice: l.unitPrice.toFixed(2),
-        discount: null,
-        amount: l.lineTotal.toFixed(2),
+        total: gross,
       };
     const first = l.components[0];
     const colour = first?.sku.variant.name ?? '';
-    const code = l.lineType === 'SET' ? null : (first?.sku.code ?? null);
     const size = l.lineType === 'SET' || !first ? null : sizeOf(first.sku);
     return {
-      category: first?.sku.product.category.name ?? (l.lineType === 'SET' ? 'Set' : 'Item'),
-      name: `${l.description}${colour ? ` — ${colour}` : ''}${size ? ` · ${size}` : ''}${code ? ` (${code})` : ''}${l.lineType === 'SET' && l.priceRule ? ' · pieces removed' : ''}`,
+      code: l.lineType === 'SET' ? '' : (first?.sku.code ?? ''),
+      quantity: l.quantity,
+      description: `${l.description}${colour ? ` — ${colour}` : ''}${size ? ` · ${size}` : ''}${l.lineType === 'SET' && l.priceRule ? ' · pieces removed' : ''}`,
       pieces: [
         ...(l.lineType === 'SET'
           ? l.components.map(
@@ -729,10 +752,8 @@ export class DocumentsService {
         // The line's note is printed under it (owner 2026-12-23).
         ...(l.note ? [`Note: ${l.note}`] : []),
       ],
-      quantity: l.quantity,
       unitPrice: l.unitPrice.toFixed(2),
-      discount: l.discountAmount.greaterThan(0) ? l.discountAmount.toFixed(2) : null,
-      amount: l.lineTotal.toFixed(2),
+      total: gross,
     };
   }
 

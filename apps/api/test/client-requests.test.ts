@@ -376,15 +376,13 @@ describe('8. Delivery companies', () => {
     const base: Parameters<typeof invoiceHtml>[1] = {
       number: 200,
       date: 'December 8, 2026',
-      paymentDue: 'January 7, 2027',
       deliveryDate: 'December 9, 2026',
+      deliveredBy: 'Swift Movers Ltd. · (403) 555-0101',
       customer: { name: 'Sarah Thompson', addressLines: [], phone: null },
       lines: [],
+      itemsTotal: '0.00',
+      discountTotal: '0.00',
       deliveryCharge: '79.00',
-      hasDelivery: true,
-      deliveryWhen: 'December 16, 2026',
-      deliveredBy: 'Swift Movers Ltd. · (403) 555-0101',
-      subtotal: '79.00',
       taxRatePct: '5',
       taxTotal: '3.95',
       total: '82.95',
@@ -394,12 +392,12 @@ describe('8. Delivery companies', () => {
       amountDue: '82.95',
       cancelled: false,
     };
-    // Client 2026-12-12: "Delivered by" is printed on the Delivery line of the invoice.
-    expect(invoiceHtml(business, base)).toContain(
-      'Delivered by: Swift Movers Ltd. · (403) 555-0101',
-    );
+    // Client 2026-12-12: "Delivered by" is printed on the invoice (since 2026-12-27 under the
+    // delivery date).
+    expect(invoiceHtml(business, base)).toContain('Swift Movers Ltd. · (403) 555-0101');
+    expect(invoiceHtml(business, base)).toContain('Delivered By');
     // Without a company the invoice is as before.
-    expect(invoiceHtml(business, { ...base, deliveredBy: null })).not.toContain('Delivered by');
+    expect(invoiceHtml(business, { ...base, deliveredBy: null })).not.toContain('Delivered By');
     const note = deliveryNoteHtml(business, {
       label: 'DN-80',
       pickup: false,

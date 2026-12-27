@@ -102,7 +102,7 @@ describe.each([
     expect((await get(`/api/invoices/${s.id}`)).body).toMatchObject({ paymentDueDate: TODAY });
     const doc = await t.app.get(DocumentsService).html('invoice', s.id);
     expect(doc.html).toContain('December 13, 2026');
-    expect(doc.html).toContain('On receipt');
+    expect(doc.html).not.toContain('Payment Due'); // due on receipt: not printed
     expect(doc.html).not.toContain('December 14, 2026');
 
     const added = Number(before.body.totals.sales) + 45.99;

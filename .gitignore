@@ -21,3 +21,7 @@ apps/api/e2e-backups/
 
 # Working notes kept by hand (not in git)
 HANDOFF.md
+
+# Online demo secrets (pnpm demo:share)
+apps/demo.env
+apps/demo-db.password

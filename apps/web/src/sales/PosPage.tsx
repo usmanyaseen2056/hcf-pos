@@ -605,7 +605,13 @@ export function PosPage({ me }: { me: Me }) {
                   <span className="muted small"> · {customer.phone}</span>
                 </>
               ) : (
-                <span className="muted">No customer chosen</span>
+                <span
+                  className={cart.lines.length ? 'sale-cart__needs' : 'muted'}
+                  data-testid={cart.lines.length ? 'pos-needs-customer' : undefined}
+                >
+                  {/* In the box, not on a line of its own (client 2026-12-27: room for lines). */}
+                  {cart.lines.length ? 'Choose the customer first' : 'No customer chosen'}
+                </span>
               )}
             </div>
             <button
@@ -620,12 +626,11 @@ export function PosPage({ me }: { me: Me }) {
 
         {cart.lines.length > 0 && (
           <div className="sale-cart__grid sale-cart__cols" aria-hidden="true">
-            <span />
-            <span>Item</span>
+            <span>Description</span>
             <span className="sale-cart__c">Qty</span>
-            <span className="sale-cart__r sale-cart__wide">Price</span>
-            <span className="sale-cart__r sale-cart__wide">Disc</span>
+            <span className="sale-cart__r">Price</span>
             <span className="sale-cart__r">Amount</span>
+            <span />
           </div>
         )}
         <div className="cart__body sale-cart__lines" data-testid="cart-body">
@@ -803,11 +808,6 @@ export function PosPage({ me }: { me: Me }) {
           {error && (
             <p className="alert alert--danger" role="alert">
               {error}
-            </p>
-          )}
-          {!customer && cart.lines.length > 0 && (
-            <p className="muted small" style={{ margin: 0 }} data-testid="pos-needs-customer">
-              Choose the customer first (name and phone number).
             </p>
           )}
           <div className="sale-cart__buttons">
@@ -1107,8 +1107,24 @@ function CartRow({
   const disc =
     priced && money(priced.discountAmount).greaterThan(0)
       ? `−${formatMoney(priced.discountAmount)}`
-      : '—';
+      : null;
   const note = priced ? lineCheckNote(priced.check, approvedBy) : null;
+  // A one-line row shows a red "!" when the line needs attention (its text is on the selected line).
+  const warning = [
+    priced && !priced.enoughStock ? `Only ${priced.available} available.` : null,
+    note && !note.approved ? note.text : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  // Compact rows (client 2026-12-27, like OneClick): one line each, the whole text on hover; only
+  // the selected line shows its details and buttons.
+  const full = [
+    label,
+    priced?.detail,
+    line.kind !== 'SERVICE' && line.note ? `Note: ${line.note}` : null,
+  ]
+    .filter(Boolean)
+    .join(' — ');
   return (
     <div
       role="group"
@@ -1116,6 +1132,73 @@ function CartRow({
       aria-label={`Line ${label}`}
     >
       <div className="sale-cart__grid cart-row__main">
+        <div className="cart-row__item">
+          <button
+            type="button"
+            className="cart-row__name"
+            aria-pressed={selected}
+            title={full}
+            onClick={onSelect}
+          >
+            {warning && !selected && (
+              <span className="cart-row__flag" title={warning} aria-label={warning}>
+                !
+              </span>
+            )}
+            {label}
+            {!selected && disc && <span className="cart-row__inline"> · disc {disc}</span>}
+          </button>
+          {selected && (
+            <>
+              {priced?.detail && <span className="cart-row__sub">{priced.detail}</span>}
+              {line.kind !== 'SERVICE' && disc && (
+                <span className="cart-row__sub">Discount {disc}</span>
+              )}
+              {line.kind !== 'SERVICE' && line.note && (
+                <span className="cart-row__sub cart-row__note" data-testid="line-note">
+                  Note: {line.note}
+                </span>
+              )}
+              {priced && money(priced.billShare).greaterThan(0) && (
+                <span className="cart-row__sub">
+                  Bill discount share: +{formatMoney(priced.billShare)}
+                </span>
+              )}
+              {priced?.priceNote && (
+                <span className="cart-row__sub" data-testid="price-note">
+                  {priced.priceNote}
+                </span>
+              )}
+              {priced && !priced.enoughStock && (
+                <span className="cart-row__warn">Only {priced.available} available.</span>
+              )}
+              {showProfit && priced?.owner && (
+                <span className="cart-row__sub cart-row__owner">
+                  Cost {formatMoney(priced.owner.cost)} · Profit {formatMoney(priced.owner.profit)}
+                  {priced.owner.marginPct ? ` (${priced.owner.marginPct}%)` : ''}
+                  {line.kind === 'SERVICE'
+                    ? ''
+                    : ` · Lowest ${formatMoney(priced.owner.lowestAllowedPrice)}`}
+                </span>
+              )}
+              {note && (
+                <span
+                  className={note.approved ? 'cart-row__sub' : 'cart-row__warn'}
+                  data-testid="line-check"
+                >
+                  {note.text}
+                </span>
+              )}
+            </>
+          )}
+        </div>
+        <span className="cart-row__qty" aria-label={`Quantity ${label}`}>
+          {line.quantity}
+        </span>
+        <span className="sale-cart__r cart-row__price">{unit}</span>
+        <span className="sale-cart__r cart-row__amount">
+          {priced ? formatMoney(priced.lineTotal) : ''}
+        </span>
         <button
           type="button"
           className="cart-row__remove"
@@ -1124,69 +1207,6 @@ function CartRow({
         >
           ✕
         </button>
-        <div className="cart-row__item">
-          <button
-            type="button"
-            className="cart-row__name"
-            aria-pressed={selected}
-            onClick={onSelect}
-          >
-            {selected && <span aria-hidden="true">▶ </span>}
-            {label}
-          </button>
-          <span className="cart-row__sub">
-            {priced?.detail}
-            {/* Under 1500px wide: no Price and Disc columns, so they are said here. */}
-            <span className="sale-cart__narrow">
-              {priced?.detail ? ' · ' : ''}
-              {unit} each
-              {line.kind === 'SERVICE' || disc === '—' ? '' : ` · disc ${disc}`}
-            </span>
-          </span>
-          {line.kind !== 'SERVICE' && line.note && (
-            <span className="cart-row__sub cart-row__note" data-testid="line-note">
-              Note: {line.note}
-            </span>
-          )}
-          {priced && money(priced.billShare).greaterThan(0) && (
-            <span className="cart-row__sub">
-              Bill discount share: +{formatMoney(priced.billShare)}
-            </span>
-          )}
-          {priced?.priceNote && (
-            <span className="cart-row__sub" data-testid="price-note">
-              {priced.priceNote}
-            </span>
-          )}
-          {priced && !priced.enoughStock && (
-            <span className="cart-row__warn">Only {priced.available} available.</span>
-          )}
-          {selected && showProfit && priced?.owner && (
-            <span className="cart-row__sub cart-row__owner">
-              Cost {formatMoney(priced.owner.cost)} · Profit {formatMoney(priced.owner.profit)}
-              {priced.owner.marginPct ? ` (${priced.owner.marginPct}%)` : ''}
-              {line.kind === 'SERVICE'
-                ? ''
-                : ` · Lowest ${formatMoney(priced.owner.lowestAllowedPrice)}`}
-            </span>
-          )}
-          {note && (
-            <span
-              className={note.approved ? 'cart-row__sub' : 'cart-row__warn'}
-              data-testid="line-check"
-            >
-              {note.text}
-            </span>
-          )}
-        </div>
-        <span className="cart-row__qty" aria-label={`Quantity ${label}`}>
-          {line.quantity}
-        </span>
-        <span className="sale-cart__r sale-cart__wide">{unit}</span>
-        <span className="sale-cart__r sale-cart__wide">{line.kind === 'SERVICE' ? '' : disc}</span>
-        <span className="sale-cart__r cart-row__amount">
-          {priced ? formatMoney(priced.lineTotal) : ''}
-        </span>
       </div>
       {selected && (
         <div className="cart-row__actions">
@@ -1330,15 +1350,18 @@ function Totals({
   const t = p.totals;
   return (
     <div aria-label="Totals" className="sale-cart__totals">
-      <div className="sum-row sum-row--items">
-        <span>Items ({units})</span>
-        <span>{formatMoney(t.itemsTotal)}</span>
-      </div>
+      {/* Items before discount only when there is a discount (client 2026-12-27: room for lines). */}
       {money(t.discountTotal).greaterThan(0) && (
-        <div className="sum-row">
-          <span>Discount</span>
-          <span>−{formatMoney(t.discountTotal)}</span>
-        </div>
+        <>
+          <div className="sum-row sum-row--items">
+            <span>Items ({units})</span>
+            <span>{formatMoney(t.itemsTotal)}</span>
+          </div>
+          <div className="sum-row">
+            <span>Discount</span>
+            <span>−{formatMoney(t.discountTotal)}</span>
+          </div>
+        </>
       )}
       {hasDelivery && (
         <div className="sum-row">

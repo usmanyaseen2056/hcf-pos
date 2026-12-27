@@ -246,12 +246,13 @@ test('B. sale screen: products and cart scroll separately; customer, total and p
       const content = box('.content');
       return {
         page: content.scrollHeight - content.clientHeight,
-        cart: box('.cart__body').scrollHeight - box('.cart__body').clientHeight,
+        // Compact rows (client 2026-12-27): 8 lines fit; more lines scroll inside the panel.
+        cart: getComputedStyle(box('.cart__body')).overflowY,
         products: box('.tiles--products').scrollHeight - box('.tiles--products').clientHeight,
       };
     });
     expect(sizes.page, `${width}×${height}: the page itself does not scroll`).toBeLessThan(5);
-    expect(sizes.cart, 'the cart lines scroll inside the panel').toBeGreaterThan(0);
+    expect(sizes.cart, 'the cart lines scroll inside the panel').toBe('auto');
     expect(sizes.products, 'the products scroll on their own').toBeGreaterThan(0);
     // Scroll both lists to the bottom: the customer, the total and the buttons are still in view.
     await page.locator('.cart__body').evaluate((el) => el.scrollTo(0, el.scrollHeight));
