@@ -156,6 +156,19 @@ function useFillWindow() {
 }
 
 /** New Sale (docs/screens/NewSale.dc.html, NewSaleOwner.dc.html). */
+/**
+ * Scroll only the cart list so the whole row shows: its bottom (buttons) first, but never
+ * past its top when the row is taller than the list.
+ */
+export function revealInBox(box: HTMLElement, row: HTMLElement): void {
+  const b = box.getBoundingClientRect();
+  const r = row.getBoundingClientRect();
+  let delta = 0;
+  if (r.bottom > b.bottom) delta = r.bottom - b.bottom + 2;
+  if (r.top - delta < b.top) delta = r.top - b.top - 2;
+  if (delta !== 0) box.scrollTop += delta;
+}
+
 export function PosPage({ me }: { me: Me }) {
   const saved = useMemo(() => loadCart(), []);
   const [cart, setCart] = useState<Cart>(saved.cart);
@@ -377,9 +390,21 @@ export function PosPage({ me }: { me: Me }) {
   // The selected line is scrolled into view (a line added at the bottom of a long cart too).
   useEffect(() => {
     if (selected === null) return;
-    document
-      .querySelector('.sale-cart__lines .cart-row--selected')
-      ?.scrollIntoView({ block: 'nearest' });
+    const box = document.querySelector<HTMLElement>('.sale-cart__lines');
+    const row = box?.querySelector<HTMLElement>('.cart-row--selected');
+    if (!box || !row) return;
+    // Owner 2026-12-28: the WHOLE row (its −/+, Discount and Note buttons too) must be in view.
+    const reveal = () => revealInBox(box, row);
+    const frame = requestAnimationFrame(reveal);
+    // The row grows after it is selected (details, price notes): keep its bottom in view.
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reveal);
+    watch?.observe(row);
+    const stop = setTimeout(() => watch?.disconnect(), 600);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(stop);
+      watch?.disconnect();
+    };
     // Again once the line is priced: its stock or approval notes make it taller.
     // And when the space under the lines changes (delivery bar, Payment due or Note opened).
     // `cart.lines` and `p` change with every edit (a note, a discount): the line may grow.
