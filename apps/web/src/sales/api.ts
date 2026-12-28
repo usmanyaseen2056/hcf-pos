@@ -10,6 +10,11 @@ export type CartLine =
       skuId: string;
       quantity: number;
       discount: Discount;
+      /**
+       * Client 2026-12-28: "$ off each" — the amount off one unit. Kept only in the cart: what is
+       * sent (and stored) is an Amount discount of this × quantity (calculations §1).
+       */
+      discountEach?: string | null;
       fulfilment: Fulfilment;
       /** The line's note, printed under it (owner 2026-12-23). */
       note?: string | null;
@@ -24,6 +29,7 @@ export type CartLine =
       setItemQuantities: { setItemId: string; quantity: number }[];
       quantity: number;
       discount: Discount;
+      discountEach?: string | null;
       fulfilment: Fulfilment;
       note?: string | null;
     }

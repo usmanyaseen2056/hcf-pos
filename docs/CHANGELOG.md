@@ -1,5 +1,16 @@
 # Changelog
 
+## POS: "$ off each" for an Amount discount (client 2026-12-28)
+
+- On a line with more than one unit, an **Amount** discount asks **"$ off each"** (default) or
+  **"$ off this line"**, and shows "2 × $10.00 = $20.00 off" and the price after discount. A
+  discount above the line's price is refused in the dialog.
+- "$ off each" is remembered on the cart line: changing the quantity (+ / −) changes the discount
+  (3 × $10.00 = $30.00), never more than the line's price. The cart row shows "Discount $10.00 each
+  (−$20.00)". "$ off this line" stays one amount; Percent is unchanged.
+- The server still gets (and stores) one Amount discount per line, calculations §1: discount limits
+  and the PIN check use that final amount. Nothing new is stored.
+
 ## Cancel some pieces (client 2026-12-28, calculations §22)
 
 - **Invoice page → "Cancel some pieces"** (Returns permission): choose how many of each piece not
