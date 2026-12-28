@@ -11,6 +11,7 @@ import { hash } from '@node-rs/argon2';
 import { saveAsset } from '../assets/asset-store.js';
 import { DEFAULT_DATA_DIR } from '../config.js';
 import { checkLogo } from '../settings/logo.js';
+import { fillBusinessPlaceholders } from './business-placeholders.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { Tx } from '../db/transaction.js';
 import {
@@ -73,22 +74,7 @@ export async function seedDemo(
       });
       // The client's logo: SVG on screens, PNG on printed documents (only if none is set yet).
       const settings = await tx.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
-      // Older seeds stored "[Postal code]" / "[GST number]" placeholders: swap only those for the
-      // confirmed details; anything the shop typed in Settings is left alone.
-      if (settings.postalCode === '[Postal code]' || settings.gstNumber === '[GST number]') {
-        await tx.businessSettings.update({
-          where: { id: 1 },
-          data: {
-            ...(settings.postalCode === '[Postal code]' && {
-              postalCode: DEMO_BUSINESS.postalCode,
-            }),
-            ...(settings.gstNumber === '[GST number]' && { gstNumber: DEMO_BUSINESS.gstNumber }),
-            ...(!settings.phone && { phone: DEMO_BUSINESS.phone }),
-            ...(!settings.email && { email: DEMO_BUSINESS.email }),
-            ...(!settings.website && { website: DEMO_BUSINESS.website }),
-          },
-        });
-      }
+      await fillBusinessPlaceholders(tx);
       if (!settings.logoAssetId) {
         const asset = await saveAsset(tx, dataDir, logos.screen, checkLogo(logos.screen), 'logo');
         await tx.businessSettings.update({ where: { id: 1 }, data: { logoAssetId: asset.id } });

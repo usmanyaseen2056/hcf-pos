@@ -6,7 +6,13 @@ import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { createPrismaClient } from '../src/prisma/create-prisma-client.js';
 import { PERMISSIONS, ROLE_TEMPLATES, seedBase, seedBaseInTx } from '../src/seed/base.js';
 import { DemoSeedRefusedError, seedDemo } from '../src/seed/demo.js';
-import { DEMO_COUNTER_STARTS, DEMO_PRODUCTS, DEMO_SETS } from '../src/seed/demo-data.js';
+import { fillBusinessPlaceholders } from '../src/seed/business-placeholders.js';
+import {
+  DEMO_BUSINESS,
+  DEMO_COUNTER_STARTS,
+  DEMO_PRODUCTS,
+  DEMO_SETS,
+} from '../src/seed/demo-data.js';
 import { testDatabaseUrl } from './support/test-database.js';
 
 let prisma: PrismaClient;
@@ -184,5 +190,56 @@ describe('seed', () => {
     const priya = await prisma.customer.findFirstOrThrow({ where: { firstName: 'Priya' } });
     expect(priya.type).toBe('CREDIT');
     expect(priya.creditLimit?.toFixed(2)).toBe('2000.00');
+  });
+
+  it('old placeholders are swapped for the confirmed details; typed details are never overwritten', async () => {
+    const before = await prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    await prisma.businessSettings.update({
+      where: { id: 1 },
+      data: {
+        postalCode: '[Postal code]',
+        gstNumber: '[GST number]',
+        phone: null,
+        email: '',
+        website: null,
+      },
+    });
+    expect((await fillBusinessPlaceholders(prisma)).sort()).toEqual([
+      'email',
+      'gstNumber',
+      'phone',
+      'postalCode',
+      'website',
+    ]);
+    const swapped = await prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    expect(swapped.postalCode).toBe(DEMO_BUSINESS.postalCode);
+    expect(swapped.gstNumber).toBe(DEMO_BUSINESS.gstNumber);
+    expect(swapped.phone).toBe(DEMO_BUSINESS.phone);
+    expect(swapped.email).toBe(DEMO_BUSINESS.email);
+    expect(swapped.website).toBe(DEMO_BUSINESS.website);
+
+    const typed = {
+      postalCode: 'T1X 0A1',
+      gstNumber: '123456789',
+      phone: '403-000-0000',
+      email: 'shop@example.com',
+      website: 'example.com',
+    };
+    await prisma.businessSettings.update({ where: { id: 1 }, data: typed });
+    expect(await fillBusinessPlaceholders(prisma)).toEqual([]);
+    expect(await prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } })).toMatchObject(
+      typed,
+    );
+
+    await prisma.businessSettings.update({
+      where: { id: 1 },
+      data: {
+        postalCode: before.postalCode,
+        gstNumber: before.gstNumber,
+        phone: before.phone,
+        email: before.email,
+        website: before.website,
+      },
+    });
   });
 });
