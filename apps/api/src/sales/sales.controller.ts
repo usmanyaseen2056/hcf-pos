@@ -32,6 +32,11 @@ import {
 } from './deliveries.service.js';
 import { DocumentsService, type DocumentKind } from './documents/documents.service.js';
 import { EmailSchema, EmailService } from './email.service.js';
+import {
+  CancelPiecesPreviewSchema,
+  CancelPiecesSchema,
+  CancelPiecesService,
+} from './cancel-pieces.service.js';
 import { CancelSchema, InvoicesService, type ListFilter } from './invoices.service.js';
 import { PaymentSchema, PaymentsService, SplitSchema } from './payments.service.js';
 import { ServiceSchema, ServicesService } from './services.service.js';
@@ -61,6 +66,8 @@ class SplitDto extends zodDto(
   }),
 ) {}
 class CancelDto extends zodDto(CancelSchema) {}
+class CancelPiecesPreviewDto extends zodDto(CancelPiecesPreviewSchema) {}
+class CancelPiecesDto extends zodDto(CancelPiecesSchema) {}
 class FinanceCompanyDto extends zodDto(FinanceCompanySchema) {}
 class ServiceDto extends zodDto(ServiceSchema) {}
 class FinanceReceivedDto extends zodDto(FinanceReceivedSchema) {}
@@ -134,6 +141,7 @@ export class SalesController {
     private readonly documents: DocumentsService,
     private readonly email: EmailService,
     private readonly returns: ReturnsService,
+    private readonly cancelPieces: CancelPiecesService,
     private readonly finance: FinanceService,
     private readonly services: ServicesService,
     private readonly prisma: PrismaService,
@@ -464,6 +472,34 @@ export class SalesController {
     @Auth() auth: AuthContext,
   ) {
     return this.invoices.cancel(id, body, auth);
+  }
+
+  // ── Cancel some pieces (client 2026-12-28, calculations §22): Manager/Owner PIN in the body. ──
+  @RequirePermission('RETURNS')
+  @Get('invoices/:id/cancel-pieces')
+  cancelPiecesOptions(@Param('id', ParseUUIDPipe) id: string) {
+    return this.cancelPieces.options(id);
+  }
+
+  @RequirePermission('RETURNS')
+  @Post('invoices/:id/cancel-pieces/preview')
+  @HttpCode(200)
+  cancelPiecesPreview(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: CancelPiecesPreviewDto,
+  ) {
+    return this.cancelPieces.preview(id, body);
+  }
+
+  @RequirePermission('RETURNS')
+  @Post('invoices/:id/cancel-pieces')
+  @HttpCode(200)
+  cancelPiecesConfirm(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: CancelPiecesDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.cancelPieces.cancel(id, body, auth);
   }
 
   // ── Returns & exchanges (Phase 07). A Cashier may start one; the approval token is the PIN. ──

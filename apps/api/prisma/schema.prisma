@@ -110,6 +110,7 @@ enum CreditReason {
   EXCHANGE
   CANCELLATION
   CORRECTION
+  PIECES_CANCELLED // some pieces not delivered yet cancelled (client 2026-12-28)
 }
 
 enum PaymentMethod {
@@ -1124,6 +1125,7 @@ model InvoiceLineComponent {
   unitCost          Decimal             @db.Decimal(12, 4) // snapshot of avgCost at sale
   deliveredQty      Int                 @default(0)
   returnedQty       Int                 @default(0)
+  cancelledQty      Int                 @default(0) // not delivered, cancelled on a credit note (client 2026-12-28)
   line              InvoiceLine         @relation(fields: [lineId], references: [id])
   sku               Sku                 @relation(fields: [skuId], references: [id])
   reservations      StockReservation[]

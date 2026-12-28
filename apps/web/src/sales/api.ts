@@ -238,6 +238,8 @@ export interface InvoiceDetail {
       quantity: number;
       deliveredQty: number;
       returnedQty: number;
+      /** Not delivered, cancelled on a credit note (client 2026-12-28). */
+      cancelledQty: number;
       allocatedAmount: string;
     }[];
   }[];
@@ -295,8 +297,52 @@ export interface InvoiceDetail {
   }[];
   refunds: { at: string; method: string; amount: string; creditNote: string | null }[];
   canCancel: boolean;
+  /** Some pieces are not delivered yet: "Cancel some pieces" (client 2026-12-28). */
+  canCancelPieces: boolean;
   /** Where the money paid goes when the order is cancelled (worked out by the server). */
   cancelRefund: CancelSplit | null;
+}
+
+/** GET /invoices/:id/cancel-pieces: the pieces that can be cancelled (client 2026-12-28). */
+export interface CancelPiecesOptions {
+  balance: string;
+  deliveryCharge: string;
+  financeSale: boolean;
+  pieces: {
+    componentId: string;
+    description: string;
+    colour: string;
+    code: string;
+    quantity: number;
+    deliveredQty: number;
+    cancelledQty: number;
+    onDelivery: number;
+    cancellable: number;
+    allocatedAmount: string;
+    purchaseOrder: string | null;
+  }[];
+}
+
+/** POST /invoices/:id/cancel-pieces/preview: the credit note and where the money goes (§22). */
+export interface CancelPiecesPreview {
+  lines: { componentId: string; description: string; quantity: number; amount: string }[];
+  deliveryOffered: boolean;
+  deliveryRefund: string;
+  subtotal: string;
+  taxTotal: string;
+  total: string;
+  toBalance: string;
+  back: string;
+  newBalance: string;
+  financeSale: boolean;
+  refunds: {
+    method: string;
+    label: string;
+    amount: string;
+    cashRounding: string;
+    refund: string;
+  }[];
+  storeCredit: string;
 }
 
 export interface CancelSplit {

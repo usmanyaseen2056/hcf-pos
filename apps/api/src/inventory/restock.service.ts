@@ -160,7 +160,7 @@ export class RestockService {
     if (skuIds.length === 0) return new Map();
     const since = new Date(this.clock.now().getTime() - SOLD_DAYS * 24 * 60 * 60 * 1000);
     const rows = await this.prisma.$queryRaw<{ skuId: string; sold: number }[]>`
-      SELECT c."skuId", sum(c.quantity - c."returnedQty")::int AS sold
+      SELECT c."skuId", sum(c.quantity - c."returnedQty" - c."cancelledQty")::int AS sold
       FROM "InvoiceLineComponent" c
       JOIN "InvoiceLine" l ON l.id = c."lineId"
       JOIN "Invoice" i ON i.id = l."invoiceId"

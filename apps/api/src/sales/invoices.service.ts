@@ -369,7 +369,14 @@ export class InvoicesService {
     const owing = invoiceOwing(i);
     const canCancel =
       i.status !== 'CANCELLED' &&
+      i.creditNotes.length === 0 && // refused by the server then ("cancel it from Returns")
       i.lines.every((l) => l.components.every((c) => c.deliveredQty === 0));
+    // Client 2026-12-28: some pieces not delivered yet can be cancelled on a credit note.
+    const canCancelPieces =
+      i.status !== 'CANCELLED' &&
+      i.lines.some((l) =>
+        l.components.some((c) => c.quantity - c.deliveredQty - c.cancelledQty > 0),
+      );
     const payments = [
       ...i.allocations.map((a) => ({ p: a.payment, applied: a.amount.toFixed(2) })),
       ...pending.map((p) => ({ p, applied: null })),
@@ -427,6 +434,7 @@ export class InvoicesService {
           quantity: c.quantity,
           deliveredQty: c.deliveredQty,
           returnedQty: c.returnedQty,
+          cancelledQty: c.cancelledQty,
           allocatedAmount: c.allocatedAmount.toFixed(2),
           ...(seeCost ? { unitCost: c.unitCost.toFixed(2) } : {}),
         })),
@@ -499,6 +507,7 @@ export class InvoicesService {
         creditNote: r.creditNote ? `CN-${r.creditNote.number}` : null,
       })),
       canCancel,
+      canCancelPieces,
       /** Shown before confirming "Cancel order": where the money paid would go (§21). */
       cancelRefund: canCancel ? splitOut(refundOf(i.allocations)) : null,
     };

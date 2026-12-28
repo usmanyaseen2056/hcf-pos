@@ -466,6 +466,13 @@ service and no live remote dashboard.
   cash), the rest as store credit; on a Finance sale all of it becomes store credit. The Owner (PIN) may choose
   all to store credit. The split is shown before confirming *(owner
   2026-12-14; calculations §21)*.
+- **Cancel some pieces** *(client 2026-12-28; calculations §22)*: on the invoice page, pieces not
+  delivered or picked up yet can be cancelled (quantity per line; per piece for a set), with a
+  reason and a Manager/Owner PIN. A credit note credits just those pieces; the rest of the order
+  stays, with the same invoice number. The credit first lowers the balance; only money paid above
+  the new total goes back (store credit → store credit, then e-Transfer, card, cash last), or all to
+  store credit (Owner). The delivery charge stays unless no piece is left to deliver and the Owner
+  credits it. Finance sale: Owner only, store credit only. Reserved stock goes back to Available.
 
 ## 5.5 Deliveries
 
