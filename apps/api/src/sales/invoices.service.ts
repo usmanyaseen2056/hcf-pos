@@ -372,10 +372,19 @@ export class InvoicesService {
       i.creditNotes.length === 0 && // refused by the server then ("cancel it from Returns")
       i.lines.every((l) => l.components.every((c) => c.deliveredQty === 0));
     // Client 2026-12-28: some pieces not delivered yet can be cancelled on a credit note.
+    // Units out for delivery cannot be cancelled; units on a scheduled delivery can (owner 2026-12-28).
+    const outForDelivery = (componentId: string) =>
+      i.deliveries
+        .filter((d) => d.status === 'OUT_FOR_DELIVERY')
+        .flatMap((d) => d.items)
+        .filter((x) => x.componentId === componentId)
+        .reduce((t, x) => t + x.quantity, 0);
     const canCancelPieces =
       i.status !== 'CANCELLED' &&
       i.lines.some((l) =>
-        l.components.some((c) => c.quantity - c.deliveredQty - c.cancelledQty > 0),
+        l.components.some(
+          (c) => c.quantity - c.deliveredQty - c.cancelledQty - outForDelivery(c.id) > 0,
+        ),
       );
     const payments = [
       ...i.allocations.map((a) => ({ p: a.payment, applied: a.amount.toFixed(2) })),
