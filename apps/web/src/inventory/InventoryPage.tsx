@@ -20,6 +20,19 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: 'inactive', label: 'Inactive' },
 ];
 
+/** Client 2026-12-28: what a set charges when pieces are left out, at a glance. */
+export function PieceRuleBadge({ rule }: { rule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES' }) {
+  return rule === 'KEEP_SET_DISCOUNT' ? (
+    <span className="pill pill--warn" data-testid="piece-rule">
+      Pieces: set discount
+    </span>
+  ) : (
+    <span className="pill pill--muted" data-testid="piece-rule">
+      Pieces: own price
+    </span>
+  );
+}
+
 export function StatePill({ state }: { state: StockState }) {
   if (state === 'out') return <span className="pill pill--danger">Out</span>;
   if (state === 'low') return <span className="pill pill--warn">Low</span>;
@@ -290,6 +303,12 @@ export function ProductRows({
             </button>
           )}
           <span className="strong">{row.product}</span>
+          {isSet && row.allowPieceRemoval && (
+            <>
+              {' '}
+              <PieceRuleBadge rule={row.pieceRemovalRule} />
+            </>
+          )}
           <span className="cell-sub">
             {row.variant}
             {row.contents ? ` · ${row.contents}` : ''}
