@@ -52,6 +52,14 @@ export function cancelPiecesLines(p: CancelPiecesPreview): string[] {
   ];
 }
 
+/**
+ * The pieces listed: those that can be cancelled, and those out for delivery (greyed, with why);
+ * delivered or already cancelled pieces are not listed.
+ */
+export function shownPieces(pieces: CancelPiecesOptions['pieces']) {
+  return pieces.filter((x) => x.cancellable > 0 || x.outForDelivery > 0);
+}
+
 export function CancelPiecesDialog({
   invoice: i,
   onClose,
@@ -125,7 +133,7 @@ export function CancelPiecesDialog({
     }
   };
 
-  const pieces = options.data?.pieces.filter((x) => x.cancellable > 0) ?? [];
+  const pieces = shownPieces(options.data?.pieces ?? []);
   return (
     <Dialog title="Cancel some pieces" onClose={onClose}>
       <p style={{ margin: 0 }}>
@@ -139,19 +147,35 @@ export function CancelPiecesDialog({
           <thead>
             <tr>
               <th>Piece</th>
-              <th className="num">Not delivered</th>
+              <th className="num">Can cancel</th>
               <th className="num">Cancel</th>
             </tr>
           </thead>
           <tbody>
             {pieces.map((x) => (
-              <tr key={x.componentId}>
+              <tr
+                key={x.componentId}
+                className={x.cancellable > 0 ? undefined : 'muted'}
+                aria-disabled={x.cancellable > 0 ? undefined : true}
+              >
                 <td>
                   <span className="strong">{x.description}</span>
                   <span className="muted small block">
                     {x.colour} · {x.code}
-                    {x.onDelivery ? ` · ${x.onDelivery} on a scheduled delivery` : ''}
                   </span>
+                  {x.cancellable > 0 &&
+                    x.onDelivery.map((d) => (
+                      <span key={d} className="small block" data-testid="cp-on-delivery">
+                        {d}
+                      </span>
+                    ))}
+                  {x.outForDelivery > 0 && (
+                    <span className="cart-row__warn small block" data-testid="cp-out-for-delivery">
+                      {x.cancellable > 0
+                        ? `${x.outForDelivery} out for delivery — finish or fail the delivery first`
+                        : 'Out for delivery — finish or fail the delivery first'}
+                    </span>
+                  )}
                   {x.purchaseOrder && (
                     <span className="cart-row__warn small block">
                       Ordered from the supplier on {x.purchaseOrder}: the purchase order is not
@@ -161,21 +185,23 @@ export function CancelPiecesDialog({
                 </td>
                 <td className="num">{x.cancellable}</td>
                 <td className="num">
-                  <select
-                    className="input qty-input"
-                    aria-label={`Cancel ${x.description}`}
-                    value={qty[x.componentId] ?? 0}
-                    onChange={(e) => {
-                      setQty((q) => ({ ...q, [x.componentId]: Number(e.target.value) }));
-                      setRefundDelivery(false);
-                    }}
-                  >
-                    {Array.from({ length: x.cancellable + 1 }, (_, n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
+                  {x.cancellable > 0 && (
+                    <select
+                      className="input qty-input"
+                      aria-label={`Cancel ${x.description}`}
+                      value={qty[x.componentId] ?? 0}
+                      onChange={(e) => {
+                        setQty((q) => ({ ...q, [x.componentId]: Number(e.target.value) }));
+                        setRefundDelivery(false);
+                      }}
+                    >
+                      {Array.from({ length: x.cancellable + 1 }, (_, n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </td>
               </tr>
             ))}

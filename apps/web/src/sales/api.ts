@@ -322,7 +322,10 @@ export interface CancelPiecesOptions {
     quantity: number;
     deliveredQty: number;
     cancelledQty: number;
-    onDelivery: number;
+    /** "On delivery DN-12 (Jan 15) — it will be removed from that delivery". */
+    onDelivery: string[];
+    /** Units on the truck now: they cannot be cancelled. */
+    outForDelivery: number;
     cancellable: number;
     allocatedAmount: string;
     purchaseOrder: string | null;

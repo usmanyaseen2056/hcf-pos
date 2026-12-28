@@ -509,8 +509,10 @@ store credit    = total paid − Σ paid of the methods refunded
 
 Pieces of an invoice that are **not delivered or picked up yet** can be cancelled on a credit note
 (reason `PIECES_CANCELLED`); the rest of the order stays as it is, with the same invoice number. The
-issued invoice never changes. Only units not delivered, not cancelled and not on a scheduled delivery
-count; choosing every unit of an order with nothing delivered and no credit note yet → "Cancel order"
+issued invoice never changes. Only units not delivered, not cancelled and not **out for delivery**
+count (owner 2026-12-28: units on a delivery that is only *scheduled* can be cancelled — units not on
+any delivery go first, then they come off the scheduled delivery in the same transaction, and a
+delivery left with nothing on it is cancelled); choosing every unit of an order with nothing delivered and no credit note yet → "Cancel order"
 instead (§21).
 
 ```

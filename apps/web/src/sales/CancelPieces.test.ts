@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cancelPiecesLines, cancelledText, creditReason } from './CancelPiecesDialog';
+import { cancelPiecesLines, cancelledText, creditReason, shownPieces } from './CancelPiecesDialog';
 import type { CancelPiecesPreview, InvoiceDetail } from './api';
 
 const preview = (over: Partial<CancelPiecesPreview>): CancelPiecesPreview => ({
@@ -73,5 +73,16 @@ describe('Cancel some pieces: what the screen says before confirming (client 202
         ]),
       ),
     ).toBe('Chair: 1 cancelled');
+  });
+});
+
+describe('Cancel some pieces: which pieces are listed (owner 2026-12-28)', () => {
+  const piece = (cancellable: number, outForDelivery: number) =>
+    ({ componentId: `${cancellable}-${outForDelivery}`, cancellable, outForDelivery }) as never;
+  it('cancellable pieces (also on a scheduled delivery) and pieces out for delivery (greyed)', () => {
+    expect(shownPieces([piece(1, 0), piece(0, 1), piece(0, 0)]).map((p) => p.componentId)).toEqual([
+      '1-0',
+      '0-1',
+    ]);
   });
 });

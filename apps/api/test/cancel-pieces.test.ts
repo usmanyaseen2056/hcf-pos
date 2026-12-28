@@ -21,6 +21,7 @@ const ids = {
   maria: '',
   showroom: '',
   prairie: '',
+  driver: '',
 };
 
 const post = (agent: typeof owner, url: string, body: object) =>
@@ -44,6 +45,7 @@ beforeAll(async () => {
   ids.maria = (await t.prisma.user.findUniqueOrThrow({ where: { username: 'maria' } })).id;
   ids.showroom = (await t.prisma.location.findUniqueOrThrow({ where: { name: 'Showroom' } })).id;
   ids.prairie = (await t.prisma.financeCompany.findFirstOrThrow()).id;
+  ids.driver = (await t.prisma.deliveryPerson.findFirstOrThrow()).id;
   await t.prisma.stockLevel.updateMany({
     where: { skuId: { in: [ids.milano, ids.oslo] } },
     data: { onHand: { increment: 20 } },
@@ -306,5 +308,117 @@ describe('§22 Cancel some pieces', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({ refunds: [], storeCredit: '329.81' });
     expect(await t.prisma.refund.count({ where: { creditNote: { invoiceId: inv.id } } })).toBe(0);
+  });
+
+  it('owner 2026-12-28: a piece on a SCHEDULED delivery can be cancelled; it comes off the delivery, an empty delivery is cancelled', async () => {
+    const inv = await sale31();
+    await pay(inv.id, [{ method: 'CARD', amount: '500.00' }]);
+    const d = await post(owner, `/api/invoices/${inv.id}/deliveries`, {
+      type: 'DELIVERY',
+      date: '2027-01-15',
+      deliveryPersonId: ids.driver,
+      driverPay: '60.00',
+      items: [
+        { componentId: inv.milano, quantity: 1 },
+        { componentId: inv.oslo, quantity: 1 },
+      ],
+    });
+    expect(d.status, JSON.stringify(d.body)).toBe(201);
+    const deliveryId = d.body.id as string;
+    const number = (await t.prisma.delivery.findUniqueOrThrow({ where: { id: deliveryId } }))
+      .number;
+    expect((await owner.get(`/api/invoices/${inv.id}`)).body.canCancelPieces).toBe(true);
+    const options = await owner.get(`/api/invoices/${inv.id}/cancel-pieces`);
+    expect(options.body.pieces).toEqual([
+      expect.objectContaining({ cancellable: 1, outForDelivery: 0 }),
+      expect.objectContaining({
+        cancellable: 1,
+        onDelivery: [
+          `On delivery DN-${number} (January 15, 2027) — it will be removed from that delivery`,
+        ],
+      }),
+    ]);
+
+    const r = await cancelOslo(inv.id, inv.oslo);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.total).toBe('329.81');
+    let delivery = await t.prisma.delivery.findUniqueOrThrow({
+      where: { id: deliveryId },
+      include: { items: true },
+    });
+    expect(delivery.status).toBe('SCHEDULED');
+    expect(delivery.items.map((x) => x.componentId)).toEqual([inv.milano]);
+
+    // The Milano too (there is a credit note now, so not "Cancel order"): nothing left → cancelled.
+    const last = await post(owner, `/api/invoices/${inv.id}/cancel-pieces`, {
+      items: [{ componentId: inv.milano, quantity: 1 }],
+      reason: 'Customer changed mind',
+      ...MARIA(),
+    });
+    expect(last.status, JSON.stringify(last.body)).toBe(200);
+    delivery = await t.prisma.delivery.findUniqueOrThrow({
+      where: { id: deliveryId },
+      include: { items: true },
+    });
+    expect([delivery.status, delivery.items.length]).toEqual(['CANCELLED', 0]);
+    const history = await t.prisma.deliveryStatusHistory.findMany({
+      where: { deliveryId },
+      orderBy: { at: 'asc' },
+    });
+    expect(history.at(-1)).toMatchObject({ status: 'CANCELLED' });
+    expect(history.at(-1)!.note).toMatch(/^Pieces cancelled \(CN-\d+\): nothing left to deliver$/);
+    const logs = await t.prisma.activityLog.findMany({
+      where: { action: 'PIECES_CANCELLED', entityId: inv.id },
+    });
+    expect(
+      logs.map((l) => l.details).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    ).toEqual([
+      expect.objectContaining({
+        removedFromDeliveries: [
+          `1 × Milano Sofa 3-Seater off delivery DN-${number} (January 15, 2027)`,
+        ],
+        deliveriesCancelled: `DN-${number}`,
+      }),
+      expect.objectContaining({
+        removedFromDeliveries: [
+          `1 × Oslo Coffee Table off delivery DN-${number} (January 15, 2027)`,
+        ],
+      }),
+    ]);
+    expect((await owner.get(`/api/invoices/${inv.id}`)).body.canCancelPieces).toBe(false);
+  });
+
+  it('owner 2026-12-28: pieces OUT FOR DELIVERY are listed but cannot be cancelled; no button when nothing can be', async () => {
+    const inv = await sale31();
+    const d = await post(owner, `/api/invoices/${inv.id}/deliveries`, {
+      type: 'DELIVERY',
+      date: '2027-01-15',
+      deliveryPersonId: ids.driver,
+      driverPay: '60.00',
+      items: [
+        { componentId: inv.milano, quantity: 1 },
+        { componentId: inv.oslo, quantity: 1 },
+      ],
+    });
+    expect(d.status).toBe(201);
+    await t.prisma.delivery.update({
+      where: { id: d.body.id as string },
+      data: { status: 'OUT_FOR_DELIVERY' },
+    });
+    const options = await owner.get(`/api/invoices/${inv.id}/cancel-pieces`);
+    expect(
+      (options.body.pieces as { cancellable: number; outForDelivery: number }[]).map((p) => [
+        p.cancellable,
+        p.outForDelivery,
+      ]),
+    ).toEqual([
+      [0, 1],
+      [0, 1],
+    ]);
+    expect(options.body.canCancelPieces).toBe(false);
+    expect((await owner.get(`/api/invoices/${inv.id}`)).body.canCancelPieces).toBe(false);
+    const r = await cancelOslo(inv.id, inv.oslo);
+    expect(r.body.code).toBe('NOT_CANCELLABLE');
+    expect(r.body.message).toMatch(/out for delivery: finish or fail the delivery first/);
   });
 });

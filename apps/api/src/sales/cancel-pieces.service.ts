@@ -35,6 +35,7 @@ import { nextNumber } from '../db/document-numbers.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { customerName, invoiceOwing, methodLabel } from './customers.service.js';
+import { longDate } from './documents/documents.service.js';
 import { invoiceServices } from './services.service.js';
 
 export const CANCEL_PIECES_REASONS = [
@@ -76,22 +77,36 @@ export const CancelPiecesSchema = CancelPiecesPreviewSchema.extend({
 export type CancelPiecesInput = z.output<typeof CancelPiecesSchema>;
 
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
-const OPEN_DELIVERY = ['SCHEDULED', 'OUT_FOR_DELIVERY'];
 const OPEN_PO = ['DRAFT', 'SENT', 'PARTIALLY_RECEIVED'];
 
 type Loaded = Awaited<ReturnType<CancelPiecesService['load']>>;
 type Component = Loaded['lines'][number]['components'][number];
 
-/** Units of a piece that can still be cancelled (not delivered, cancelled or on a delivery). */
-function cancellable(c: Component) {
-  const planned = c.deliveryItems
-    .filter((d) => OPEN_DELIVERY.includes(d.delivery.status))
-    .reduce((t, d) => t + d.quantity, 0);
+/**
+ * Units of a piece that can still be cancelled (owner 2026-12-28): not delivered, not cancelled and
+ * not out for delivery. Units on a delivery that is only SCHEDULED can be cancelled: they come off
+ * that delivery in the same transaction.
+ */
+export function cancellable(c: Component) {
+  const on = (status: string) =>
+    c.deliveryItems.filter((d) => d.delivery.status === status && d.quantity > 0);
+  const outForDelivery = on('OUT_FOR_DELIVERY').reduce((t, d) => t + d.quantity, 0);
+  const scheduled = on('SCHEDULED');
+  const onScheduled = scheduled.reduce((t, d) => t + d.quantity, 0);
+  const open = Math.max(0, c.quantity - c.deliveredQty - c.cancelledQty - outForDelivery);
   return {
-    open: Math.max(0, c.quantity - c.deliveredQty - c.cancelledQty - planned),
-    planned,
+    open,
+    outForDelivery,
+    /** Units not on any open delivery: cancelled first. */
+    free: Math.max(0, open - onScheduled),
+    scheduled,
   };
 }
+
+const deliveryName = (d: { number: number; type: string; scheduledDate: Date | null }) =>
+  `${d.type === 'PICKUP' ? 'pickup' : 'delivery'} DN-${d.number}${
+    d.scheduledDate ? ` (${longDate(d.scheduledDate, 'UTC')})` : ''
+  }`;
 
 function label(i: Loaded, componentId: string) {
   const l = i.lines.find((x) => x.components.some((c) => c.id === componentId))!;
@@ -186,7 +201,7 @@ export class CancelPiecesService {
     const i = await this.load(this.prisma, invoiceId);
     const pieces = i.lines.flatMap((l) =>
       l.components.map((c) => {
-        const { open, planned } = cancellable(c);
+        const { open, outForDelivery, scheduled } = cancellable(c);
         const po = c.specialOrderLines.find((s) => OPEN_PO.includes(s.po.status));
         return {
           componentId: c.id,
@@ -196,8 +211,13 @@ export class CancelPiecesService {
           quantity: c.quantity,
           deliveredQty: c.deliveredQty,
           cancelledQty: c.cancelledQty,
-          onDelivery: planned,
           cancellable: open,
+          /** Scheduled deliveries carrying it: a cancelled unit comes off them. */
+          onDelivery: scheduled.map(
+            (d) => `On ${deliveryName(d.delivery)} — it will be removed from that delivery`,
+          ),
+          /** Units on the truck now: they cannot be cancelled. */
+          outForDelivery,
           allocatedAmount: c.allocatedAmount.toFixed(2),
           /** Special order still with the supplier (owner 2026-12-28: warn, the PO stays). */
           purchaseOrder: po ? `PO-${po.po.number}` : null,
@@ -232,13 +252,13 @@ export class CancelPiecesService {
     for (const it of input.items) {
       const c = components.find((x) => x.id === it.componentId);
       if (!c) throw refuse('BAD_ITEM', 'A piece is not on this invoice.');
-      const { open, planned } = cancellable(c);
+      const { open, outForDelivery } = cancellable(c);
       if (it.quantity > open)
         throw refuse(
           'NOT_CANCELLABLE',
           `${label(i, c.id)}: only ${open} can be cancelled${
             c.deliveredQty ? ` (${c.deliveredQty} already delivered or picked up: use Return)` : ''
-          }${planned ? ` (${planned} on a scheduled delivery: take it off the delivery first)` : ''}.`,
+          }${outForDelivery ? ` (${outForDelivery} out for delivery: finish or fail the delivery first)` : ''}.`,
         );
     }
     const qtyOf = (id: string) => input.items.find((x) => x.componentId === id)?.quantity ?? 0;
@@ -458,6 +478,56 @@ export class CancelPiecesService {
           });
       }
 
+      // Owner 2026-12-28: units on a delivery that is only scheduled come off it (units not on any
+      // delivery first); a delivery left with nothing on it is cancelled.
+      const removed: string[] = [];
+      const touched = new Map<
+        string,
+        { number: number; type: string; scheduledDate: Date | null }
+      >();
+      for (const it of input.items) {
+        const c = components.find((x) => x.id === it.componentId)!;
+        const { free, scheduled } = cancellable(c);
+        let take = Math.max(0, it.quantity - free);
+        const latestFirst = [...scheduled].sort(
+          (a, b) =>
+            (b.delivery.scheduledDate?.getTime() ?? Infinity) -
+            (a.delivery.scheduledDate?.getTime() ?? Infinity),
+        );
+        for (const d of latestFirst) {
+          if (take === 0) break;
+          const n = Math.min(take, d.quantity);
+          take -= n;
+          const key = { deliveryId: d.deliveryId, componentId: c.id };
+          if (n === d.quantity)
+            await tx.deliveryItem.delete({ where: { deliveryId_componentId: key } });
+          else
+            await tx.deliveryItem.update({
+              where: { deliveryId_componentId: key },
+              data: { quantity: d.quantity - n },
+            });
+          touched.set(d.deliveryId, d.delivery);
+          removed.push(`${n} × ${label(i, c.id)} off ${deliveryName(d.delivery)}`);
+        }
+      }
+      const deliveriesCancelled: string[] = [];
+      for (const [deliveryId, d] of touched) {
+        const left = await tx.deliveryItem.count({ where: { deliveryId } });
+        const note = `Pieces cancelled${creditNoteLabel ? ` (${creditNoteLabel})` : ''}`;
+        if (left === 0) {
+          await tx.delivery.update({ where: { id: deliveryId }, data: { status: 'CANCELLED' } });
+          deliveriesCancelled.push(`DN-${d.number}`);
+        }
+        await tx.deliveryStatusHistory.create({
+          data: {
+            deliveryId,
+            status: left === 0 ? 'CANCELLED' : 'SCHEDULED',
+            userId: by.userId,
+            note: left === 0 ? `${note}: nothing left to deliver` : `${note}: removed from it`,
+          },
+        });
+      }
+
       // The cancelled units: counted on the sold piece, and no longer reserved (oldest first).
       for (const it of input.items) {
         await tx.invoiceLineComponent.update({
@@ -538,6 +608,10 @@ export class CancelPiecesService {
               : {}),
             ...(note.deliveryRefund.greaterThan(0) ? { deliveryCredited: 'Yes (Owner)' } : {}),
             ...(r.finance ? { financeSale: 'Allowed by the Owner, store credit only' } : {}),
+            ...(removed.length ? { removedFromDeliveries: removed } : {}),
+            ...(deliveriesCancelled.length
+              ? { deliveriesCancelled: deliveriesCancelled.join(', ') }
+              : {}),
           },
         },
         tx,

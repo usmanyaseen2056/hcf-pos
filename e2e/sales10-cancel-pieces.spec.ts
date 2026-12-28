@@ -43,7 +43,7 @@ test.beforeAll(async () => {
       skuId,
       locationId: showroom.id,
       type: 'ADD',
-      quantity: 2,
+      quantity: 4,
       reason: 'Count correction',
       note: 'Browser test: cancel some pieces',
       approverId: ownerId,
@@ -108,4 +108,51 @@ test('cancel the Oslo only: credit note 329.81, balance 946.90, the Milano stays
   await expect(page.getByRole('button', { name: 'Cancel some pieces' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cancel order' })).toHaveCount(0);
   if (dir) await page.screenshot({ path: `${dir}/cancel-some-pieces-done.png` });
+});
+
+test('owner 2026-12-28: a piece on a scheduled delivery is cancelled and comes off the delivery', async ({
+  page,
+}) => {
+  const catalog =
+    await get<{ kind: string; code?: string; skuId?: string }[]>('/api/sales/catalog');
+  const oslo = catalog.find((t) => t.code === 'OSL-CT-WAL')!.skuId!;
+  const sarahId = (await get<{ id: string }[]>('/api/customers?search=Sarah'))[0]!.id;
+  const sale = await post<{ id: string; number: number }>('/api/sales', {
+    customerId: sarahId,
+    lines: [{ kind: 'ITEM', skuId: oslo, quantity: 2, discount: null, fulfilment: 'DELIVERY' }],
+    billDiscount: null,
+    deliveryCharge: '0',
+  });
+  const comps = await get<{ lines: { components: { id: string }[] }[] }>(
+    `/api/invoices/${sale.id}`,
+  );
+  const componentId = comps.lines[0]!.components[0]!.id;
+  const people = await get<{ id: string }[]>('/api/deliveries/people');
+  await post(`/api/invoices/${sale.id}/deliveries`, {
+    type: 'DELIVERY',
+    date: '2027-01-15',
+    deliveryPersonId: people[0]!.id,
+    driverPay: '60.00',
+    items: [{ componentId, quantity: 2 }],
+  });
+
+  await signIn(page, OWNER);
+  await page.goto(`/sales/invoices/${sale.id}`);
+  await page.getByRole('button', { name: 'Cancel some pieces' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('cp-on-delivery')).toHaveText(
+    /^On delivery DN-\d+ \(January 15, 2027\) — it will be removed from that delivery$/,
+  );
+  await dialog.getByLabel(/^Cancel Oslo/).selectOption('1');
+  await expect(dialog.getByTestId('cancel-pieces-preview')).toContainText('Credit note:');
+  await dialog.getByLabel('Approved by').selectOption({ label: 'Maria S. (Manager)' });
+  await dialog.getByLabel('Manager / Owner PIN').fill(MARIA.pin);
+  await dialog.getByRole('button', { name: 'Cancel these pieces' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('cancelled-pieces')).toHaveText('1 cancelled');
+  // The delivery is still booked, with one table on it.
+  const after = await get<{ deliveries: { status: string; items: number }[] }>(
+    `/api/invoices/${sale.id}`,
+  );
+  expect(after.deliveries).toEqual([expect.objectContaining({ status: 'SCHEDULED', items: 1 })]);
 });
