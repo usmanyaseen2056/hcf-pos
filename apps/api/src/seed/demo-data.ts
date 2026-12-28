@@ -21,8 +21,12 @@ export const DEMO_BUSINESS = {
   addressLine: '4504 1 St SE',
   city: 'Calgary',
   province: 'AB',
-  postalCode: '[Postal code]',
-  gstNumber: '[GST number]',
+  // Confirmed by the client (2026-12-28).
+  postalCode: 'T2G 2L3',
+  phone: '403-481-1717',
+  email: 'info@homecomfortfurniture.ca',
+  website: 'www.homecomfortfurniture.ca',
+  gstNumber: '721806610',
   returnPolicyText: DEFAULT_TERMS_TEXT,
   thankYouText: 'Thank you for shopping at Home Comfort Furniture.',
 };

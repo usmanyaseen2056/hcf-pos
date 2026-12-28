@@ -1,5 +1,54 @@
 # Changelog
 
+## Set pieces left out: hard to get wrong; cart scroll; confirmed business details (client 2026-12-28)
+
+- **Seed / demo data** use the confirmed business details: 4504 1 St SE, Calgary, AB T2G 2L3 ·
+  403-481-1717 · info@homecomfortfurniture.ca · www.homecomfortfurniture.ca · GST 721806610. A
+  database seeded before keeps what was typed in Settings; only the old "[Postal code]" /
+  "[GST number]" placeholders (and an empty phone, email or website) are filled in by `pnpm db:seed`.
+- **Sale screen:** a line added or tapped scrolls fully into view in the cart, with its − / +,
+  Discount and Note buttons, also when it grows after pricing.
+- **Set form, "Can a customer buy this set with some pieces left out?"**: first choice (and the
+  default) "Each piece at its own price (recommended)", second "Give the set discount even when
+  pieces are left out". Under the choice, a live table from the set's real pieces and first colour:
+  each piece bought alone and what it costs under the chosen rule, with the saving in red (lux
+  example: BED alone $1,411.76, customer saves $588.24, against $2,000.00 at its own price). Saving
+  a set with the set-discount choice asks "Customers buying only some pieces will still get the set
+  discount. Are you sure?"
+- **Sale screen:** a set with pieces left out that keeps the set discount shows "Set discount kept
+  −$X" on its cart line, always visible (display only; no price changed).
+- **Inventory list:** each set that may be sold with pieces left out has a badge "Pieces: own price"
+  or "Pieces: set discount".
+- No price, discount or tax rule changed.
+
+## Invoice PDF in the client's layout; compact cart rows (client 2026-12-27)
+
+- **Invoice and estimate PDF** match the client's sample: logo with an optional **tagline** (new
+  field in Settings → Business & invoice; empty = nothing printed) on the left; on the right a big
+  INVOICE (or ESTIMATE), the business name, address, "phone | email" and website, all from Settings;
+  a full-width rule. A bordered **BILL TO / DELIVER TO** box (name, address, city/province, phone)
+  and, when the bill has a "Note on invoice", a bordered **Special Note** box under it. On the right
+  Invoice Number, Invoice Date, Delivery Date, then a grey **Amount Due (CAD)** box.
+- Items table with full grid borders: **Item# (SKU) · Qty · Description (capitals) · Unit Price ·
+  Total** (quantity × unit price); a set's pieces stay listed under it. Totals: Sub Total, Discount,
+  GST 5% (GST number), Delivery, **Total**, one line per payment, the cash rounding if any, a grey
+  rule and **Amount Due (CAD)**. Then Signature ____, the Terms & Conditions (heading from Settings)
+  and the thank-you line from Settings in capitals, at the bottom of the last page, never split.
+- Kept from earlier client requests, printed only when they apply: **From Estimate** (invoice made
+  from an estimate), **Payment Due** (a later date than "On receipt") and **Delivered By** (a
+  delivery company). The estimate shows Estimate Number, Estimate Date, Revised, Valid Until and a
+  grey Estimate Total box; no payments.
+- No money or tax rule changed: every amount comes from the invoice as before. Up to about 12 lines
+  fit on one US Letter page; longer invoices continue on the next pages without splitting a row.
+- **Sale screen cart: compact rows.** Each line is one row of about 35 px (Description · Qty · Price
+  · Amount · ✕); a long name ends in "…" with the full text on hover; a red "!" marks a line with a
+  stock or PIN problem. Only the selected line grows to show its details and − / +, Discount, Note
+  and Pieces (pieces closed until tapped). Totals in two columns (Subtotal | GST; "Items" only when
+  there is a discount), Total and the buttons stay pinned. "Choose the customer first" is shown in
+  the customer box. At least 12 lines visible at 1366 × 768 and 18 at 1920 × 1080, with no page
+  scroll (browser test with screenshots of both sizes).
+- Database: `BusinessSettings.tagline` (optional text), migration `20261227100000_business_tagline`.
+
 ## Invoice and estimate PDF: signature above the Terms & Conditions (owner 2026-12-23)
 
 - The end of the last page is now: totals → **Customer signature ____ Date ____** (one full-width

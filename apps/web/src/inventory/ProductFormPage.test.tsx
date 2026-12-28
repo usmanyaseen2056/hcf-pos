@@ -237,14 +237,18 @@ describe('Edit set (owner 2026-12-22)', () => {
     expect(manager).not.toContain('Set cost');
   });
 
-  it('"Yes" to pieces left out: both choices with a worked example (calculations §5)', () => {
+  it('"Yes" to pieces left out: own price first (recommended), then the live table (client 2026-12-28)', () => {
     const yes = render('/inventory/sets/prod-1', OWNER, undefined, modernSofaSet(true));
-    // Grey without one Chair: 2,499.98 × 3,000.00 / 3,299.97 = 2,272.7266… → 2,272.73; own prices 2,499.98.
+    expect(yes.indexOf('Each piece at its own price <strong>(recommended)</strong>')).toBeLessThan(
+      yes.indexOf('Give the set discount even when pieces are left out'),
+    );
+    // This set keeps the discount. Grey: Sofa alone = 1,699.99 × 3,000.00 / 3,299.97 = 1,545.46.
+    expect(yes).toContain('A customer buying one piece alone pays (set discount given):');
     expect(yes).toContain(
-      'Keep the set discount<span class="muted"> — e.g. without one Chair they pay $2,272.73',
+      '<td>Sofa alone</td><td class="num">$1,545.46</td><td>customer saves $154.53</td>',
     );
     expect(yes).toContain(
-      'Charge each piece\'s own price<span class="muted"> — e.g. without one Chair they pay $2,499.98',
+      '<td>One Chair alone</td><td class="num">$727.27</td><td>customer saves $72.72</td>',
     );
   });
 

@@ -426,6 +426,7 @@ model BusinessSettings {
   email                 String?
   gstNumber             String? // printed on every document
   website               String? // printed in the invoice header (client 2026-12-12)
+  tagline               String? // printed under the logo on invoices and estimates (client 2026-12-27)
   logoAssetId           String?            @db.Uuid // screens (SVG or PNG)
   printLogoAssetId      String?            @db.Uuid // printed documents (PNG/JPG); falls back to logoAssetId
   returnPolicyText      String

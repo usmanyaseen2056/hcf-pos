@@ -225,7 +225,7 @@ describe('Service lines on a sale', () => {
     expect(await stock()).toBe(before);
     // Printed like an item line.
     const text = await pdfText('invoice', sale.id);
-    expect(text).toContain('Assembly Bedroom, 2nd floor');
+    expect(text).toContain('ASSEMBLY Bedroom, 2nd floor');
     expect(text).toContain('75.00');
     expect(text).toContain('1,442.70');
     expect(await pdfText('thermal', sale.id)).toContain('Assembly');
@@ -312,7 +312,7 @@ describe('Price adjustment (the only negative amount)', () => {
     expect(i.lines[1]!.approvedById).toBe(ids.maria);
     expect(i.lines[0]!.components[0]!.allocatedAmount.toFixed(2)).toBe('1099.00');
     const text = await pdfText('invoice', sale.id);
-    expect(text).toContain('Price adjustment Sofa price difference'); // under the line
+    expect(text).toContain('PRICE ADJUSTMENT Sofa price difference'); // under the line
     expect(await pdfText('thermal', sale.id)).toContain('Sofa price difference');
     expect(text).toContain('-$200.00');
     // Adding money needs nobody.
@@ -429,8 +429,8 @@ describe('Estimate with services', () => {
     ]);
     expect(d.body.totals).toMatchObject({ subtotal: '1274.00', taxTotal: '63.70', total: '1337.70' }); // prettier-ignore
     const estimate = await pdfText('quotation', id);
-    expect(estimate).toContain('Assembly Bedroom'); // the note is under the line
-    expect(estimate).toContain('Price adjustment Sofa price difference');
+    expect(estimate).toContain('ASSEMBLY Bedroom'); // the note is under the line
+    expect(estimate).toContain('PRICE ADJUSTMENT Sofa price difference');
     // Edit estimate puts the services back into the cart.
     const again = await maria.get(`/api/quotations/${id}/cart`);
     expect((again.body.cart.lines as object[]).slice(1)).toEqual([

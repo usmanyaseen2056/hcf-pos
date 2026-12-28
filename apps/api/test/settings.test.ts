@@ -18,7 +18,7 @@ const business = {
   addressLine: '4504 1 St SE',
   city: 'Calgary',
   province: 'AB',
-  postalCode: '[Postal code]',
+  postalCode: 'T2G 2L3',
   phone: null,
   email: null,
   gstNumber: '123456789 RT0001',
@@ -45,7 +45,7 @@ describe('Business & invoice', () => {
     });
     expect(log.details).toMatchObject({
       section: 'Business & invoice',
-      changes: { gstNumber: ['[GST number]', '123456789 RT0001'] },
+      changes: { gstNumber: ['721806610', '123456789 RT0001'] },
     });
     expect(log.userId).toBe(
       (await t.prisma.user.findUniqueOrThrow({ where: { username: 'owner' } })).id,

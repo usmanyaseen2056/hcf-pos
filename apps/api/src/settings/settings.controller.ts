@@ -47,6 +47,7 @@ class BusinessDto extends zodDto(
     thankYouText: optionalText(500),
     timeZone: text(60),
     website: optionalText(200).optional(),
+    tagline: optionalText(200).optional(),
     paymentDueDays: z.number().int().min(0).max(365).optional(),
     thermalReceiptEnabled: z.boolean().optional(),
   }),

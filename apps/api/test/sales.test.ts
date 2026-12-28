@@ -184,23 +184,25 @@ describe('Phase 05 — sale, sets, payments', () => {
       'INVOICE',
       'www.homecomfortfurniture.ca',
       'Invoice Number: 184',
-      'Payment Due: On receipt',
-      'Milano',
-      'Oslo',
-      'DELIVERY',
-      'Items Quantity Price Discount Amount', // a line has a discount
-      'Subtotal: $1,692.10',
+      // Due on receipt: no Payment Due line (client 2026-12-27).
+      'MILANO',
+      'OSLO',
+      'Item# Qty Description Unit Price Total',
+      'Delivery: $',
+      'Discount: −$',
+      'Sub Total: $',
       'GST 5% (721806610 RT0001): $84.61',
       'Total: $1,776.71',
       'using card: $500.00',
       'Amount Due (CAD): $1,276.71',
-      'Delivery date: ', // header (client 2026-12-20): the delivery day, "Pickup" or "To be scheduled"
-      'Customer signature:',
+      'Delivery Date: ', // header (client 2026-12-20): the delivery day, "Pickup" or "To be scheduled"
+      'Signature:',
       'for INVOICE #184',
     ])
       expect(text).toContain(words);
-    // "Amount Due" only in the totals now; no "Notes / Terms" heading.
-    expect(text.match(/Amount Due \(CAD\)/g)).toHaveLength(1);
+    // "Amount Due" in the grey box and in the totals; no "Notes / Terms" heading.
+    expect(text.match(/Amount Due \(CAD\)/g)).toHaveLength(2);
+    expect(text).not.toContain('Payment Due');
     expect(text).not.toContain('Notes / Terms');
     expect(text).toMatch(/Payment on [A-Z][a-z]+ \d{1,2}, \d{4} using card/);
   });
@@ -219,8 +221,7 @@ describe('Phase 05 — sale, sets, payments', () => {
     const inv = await t.prisma.invoice.findUniqueOrThrow({ where: { id: ok.body.id as string } });
     expect(columnDay(inv.paymentDueDate)).toBe('2099-03-15');
     const html = (await t.app.get(DocumentsService).html('invoice', inv.id)).html;
-    expect(html).toContain('March 15, 2099');
-    expect(html).not.toContain('<th class="num">Discount</th>'); // no discounted line
+    expect(html).toContain('Payment Due:</td><td class="v">March 15, 2099');
   });
 
   it('3. Modern Sofa Set without the sofa → 1,989.46, one set line with Loveseat and Chair (§5.2, §6.2)', async () => {
@@ -510,9 +511,8 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
     // Acceptance item 11: what is printed — fixed price until the date, and a line to sign.
     const printed = (await t.app.get(DocumentsService).html('quotation', est.body.id as string))
       .html;
-    expect(printed).toContain('ESTIMATE — price guaranteed until 2026-12-26');
-    expect(printed).toContain('The prices below are fixed until 2026-12-26.');
-    expect(printed).toContain('Customer signature: <span class="blank"');
+    expect(printed).toContain('Valid Until:</td><td class="v">2026-12-26');
+    expect(printed).toContain('Signature: <span class="blank"');
     expect(printed).not.toMatch(/quotation/i);
     // The old rough estimates cannot be made any more (only read).
     expect((await post(maria, '/api/estimates', { customerId: ids.sarah, lines: [] })).status).toBe(
@@ -679,7 +679,7 @@ describe('Phase 06 — estimates, quotations, deliveries, cancellation, email', 
     });
     expect(sale.status).toBe(201);
     const docs = t.app.get(DocumentsService);
-    expect((await docs.html('invoice', sale.body.id as string)).html).toContain('Size Queen');
+    expect((await docs.html('invoice', sale.body.id as string)).html).toContain('SIZE QUEEN');
     const comp = await t.prisma.invoiceLineComponent.findFirstOrThrow({
       where: { line: { invoiceId: sale.body.id as string } },
     });
@@ -913,6 +913,8 @@ describe('Sets built from products (owner 2026-12-07, calculations §18): pieces
     expect(line.unitPrice).toBe('357.47');
     expect(line.detail).toBe('Walnut · 3 of 4 Test Bistro Chair, without Test Bistro Small Table');
     expect(line.priceNote).toMatch(/set discount is shared/);
+    // Client 2026-12-28: shown on the cart line: 3 chairs at their own 387.00 − 357.47 charged.
+    expect((line as { setDiscountKept?: string }).setDiscountKept).toBe('29.53');
     expect(line.components.map((c) => [c.pieceName, c.quantity, c.allocatedAmount])).toEqual([
       ['Test Bistro Chair', 3, '357.47'],
     ]);
@@ -945,6 +947,7 @@ describe('Sets built from products (owner 2026-12-07, calculations §18): pieces
     expect(priced.body.lines[0].priceNote).toBe(
       'Pieces left out: the set discount ($66.00) no longer applies; each piece keeps its own discount.',
     );
+    expect(priced.body.lines[0].setDiscountKept).toBeNull();
     // Chairs only, table kept: 3 × 129 + 349 = 736.00.
     const withTable = await post(
       ayesha,

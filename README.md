@@ -282,9 +282,12 @@ stopped database does.
   profit, a Manager/Owner enters their PIN on this computer. Delivery charge, one Fulfilment
   choice (Delivery or Pickup) for the whole sale. Totals: Items → Discount → Delivery → Subtotal → GST → Total — all worked out on the server
   with the tested money rules, so the screen and the invoice always agree.
-- **Current sale panel** (design 2026-12-22): the lines are a table (Item · Qty · Price · Disc ·
-  Amount, red ✕ to remove). Tap a line's name to select it (a line just added is selected): only the
-  selected line shows big − / +, **Discount**, **Note** and, for a set, **Pieces**. A set stays one
+- **Current sale panel** (design 2026-12-22, compact rows 2026-12-27): the lines are a table of
+  one-line rows, about 35 px each (Description · Qty · Price · Amount · red ✕); a long name ends in
+  "…" with the whole text on hover, and a red "!" marks a line that needs attention. At least 12
+  lines show at 1366 × 768 and 18 at 1920 × 1080 without scrolling the page. Tap a line's name to
+  select it (a line just added is selected): only the selected line grows to show its details, big
+  − / +, **Discount**, **Note** and, for a set, **Pieces** (closed until tapped). A set stays one
   line with its pieces in small text. A line's **Note** ("Legs in black", up to 200 characters) is
   saved with the line and printed under it on the invoice, receipt and estimate; it changes no price.
   One row of small buttons: Pickup · **Delivery…** (a pop-up: charge, date, delivered by, time window;
@@ -302,8 +305,13 @@ stopped database does.
   e-Transfer arrived"), Cash (rounded to 5¢ only when cash pays the rest; change shown) and Store
   credit; advance, partial or full; receipt numbers R-312, R-313 …; money paid above the balance by
   card or e-Transfer becomes store credit. Every sale has a named customer (see 2026-12-11 below).
-- **Printed documents** (PDF, US Letter, with the printing logo): invoice (sets as one line with
-  their pieces under it), payment receipt, and an 80 mm receipt for an optional receipt printer.
+- **Printed documents** (PDF, US Letter, with the printing logo): invoice and estimate in the
+  client's layout (2026-12-27: logo + tagline, INVOICE / ESTIMATE with the shop's details from
+  Settings, Bill to / Deliver to box, Special Note box, the numbers and a grey Amount Due box, a
+  gridded Item# · Qty · Description · Unit Price · Total table with set pieces under their set,
+  Sub Total → Discount → GST → Delivery → Total → payments → Amount Due, then Signature, the Terms
+  & Conditions and the thank-you line), payment receipt, and an 80 mm receipt for an optional
+  receipt printer. Settings → Business & invoice has an optional **Tagline** printed under the logo.
 - **Sales & Invoices**: one list of invoices and estimates (an "Estimates" button opens the estimates list; older quotations under "Older documents") with filters (waiting for
   delivery, balance due …) and the invoice page with items, payments, deliveries and history.
 - **Customers**: search (name, phone, email, close spellings), add from the sale screen, "already

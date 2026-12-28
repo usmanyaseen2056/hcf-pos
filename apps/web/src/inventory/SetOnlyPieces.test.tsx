@@ -153,3 +153,33 @@ describe('Inventory: the set is one row with its pieces under it', () => {
     expect(html).toContain('pill--warn');
   });
 });
+
+describe('Inventory: badge for what a set charges when pieces are left out (client 2026-12-28)', () => {
+  const html = (over: Partial<typeof setRow>) =>
+    renderToString(
+      <MemoryRouter>
+        <table>
+          <tbody>
+            <ProductRows
+              row={{ ...setRow, ...over }}
+              seeCost
+              canEdit
+              open={false}
+              onToggle={() => undefined}
+            />
+          </tbody>
+        </table>
+      </MemoryRouter>,
+    );
+  it('own price', () => {
+    expect(html({})).toContain('>Pieces: own price</span>');
+  });
+  it('set discount', () => {
+    expect(html({ pieceRemovalRule: 'KEEP_SET_DISCOUNT' })).toContain(
+      '>Pieces: set discount</span>',
+    );
+  });
+  it('no badge when the set is sold complete only', () => {
+    expect(html({ allowPieceRemoval: false })).not.toContain('Pieces:');
+  });
+});

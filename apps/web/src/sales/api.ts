@@ -60,6 +60,8 @@ export interface PricedLine {
   fulfilment: Fulfilment;
   /** Sets with pieces left out: how the price was worked out (calculations §18). */
   priceNote?: string | null;
+  /** A set with pieces left out that keeps the set discount: the discount still given. */
+  setDiscountKept?: string | null;
   /** The line's own note. */
   note?: string | null;
   components: {

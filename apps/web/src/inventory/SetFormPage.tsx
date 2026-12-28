@@ -15,7 +15,6 @@ import {
   isInches,
   money,
   restockLevelProblem,
-  setPrice,
   setSummary,
   suggestSkuCode,
   titleCase,
@@ -31,6 +30,7 @@ import { STOCK_LISTS, useCategories, useSuppliers, useTaxCategories, type Catego
 import { NewCategoryDialog } from './NewCategoryDialog';
 import { PieceSizeFields } from './ProductFormPage';
 import { photoNotSavedMessage, uploadPhoto } from './productSave';
+import { KEEP_DISCOUNT_CONFIRM, needsKeepDiscountConfirm, piecesAloneTable } from './setLeftOut';
 import './set-form.css';
 
 const NEW_CATEGORY = '__new_category__';
@@ -177,7 +177,8 @@ const newColourPick = (price = '', cost = ''): NewColour => ({
   openingWarehouse: '0',
 });
 
-function blankForm(): FormState {
+/** A new set (owner 2026-12-28): pieces left out are charged at their own prices by default. */
+export function blankForm(): FormState {
   return {
     name: '',
     categoryId: '',
@@ -188,7 +189,7 @@ function blankForm(): FormState {
     isActive: true,
     attributes: {},
     allowPieceRemoval: false,
-    pieceRemovalRule: 'KEEP_SET_DISCOUNT',
+    pieceRemovalRule: 'INDIVIDUAL_PRICES',
     pieces: [newPiece(), newPiece()],
     colours: [{ key: newKey('c'), name: '', isActive: true, setPrice: '', picks: {} }],
   };
@@ -443,28 +444,17 @@ function SetForm({
       })),
     });
   };
-  const leftOutExample = (rule: Rule) => {
+  /** Each piece bought alone under `rule`, with the first colour's real prices (client 2026-12-28). */
+  const aloneRows = (rule: Rule) => {
     const first = f.colours[0];
-    if (!first || !isAmount(first.setPrice)) return null;
+    if (!first || !isAmount(first.setPrice)) return [];
     const parts = f.pieces.map((p) => ({ p, unit: unitOf(first, p), quantity: whole(p.quantity) }));
-    if (parts.some((x) => !x.unit || x.quantity < 1)) return null;
-    const left = [...parts].reverse().find((x) => pieceName(x.p));
-    if (!left) return null;
-    try {
-      const price = setPrice({
-        setPrice: first.setPrice,
-        rule,
-        pieces: parts.map((x) => ({
-          individualPrice: x.unit!.price,
-          quantity: x.quantity,
-          takenQuantity: x.quantity - (x.p.key === left.p.key ? 1 : 0),
-        })),
-      });
-      const name = pieceName(left.p);
-      return `without ${left.quantity > 1 ? `one ${name}` : `the ${name}`} they pay ${formatMoney(price)}`;
-    } catch {
-      return null;
-    }
+    if (!parts.length || parts.some((x) => !x.unit || x.quantity < 1 || !pieceName(x.p))) return [];
+    return piecesAloneTable(
+      first.setPrice,
+      rule,
+      parts.map((x) => ({ name: pieceName(x.p), price: x.unit!.price, quantity: x.quantity })),
+    );
   };
   /**
    * Full sets of a colour from the pieces' stock: what is available of a colour that exists, or the
@@ -654,6 +644,7 @@ function SetForm({
     setError(null);
     const wrong = check();
     if (wrong) return setError(wrong[0], wrong[1]);
+    if (needsKeepDiscountConfirm(f) && !window.confirm(KEEP_DISCOUNT_CONFIRM)) return;
     setSaving(true);
     try {
       const saved = await api<{ id: string }>(id ? `/sets/${id}` : '/sets', {
@@ -680,8 +671,7 @@ function SetForm({
   }
 
   // ── Screen ────────────────────────────────────────────────────────────
-  const keepExample = leftOutExample('KEEP_SET_DISCOUNT');
-  const ownExample = leftOutExample('INDIVIDUAL_PRICES');
+  const alone = f.allowPieceRemoval ? aloneRows(f.pieceRemovalRule) : [];
   const colourLabel = (c: Colour, i: number) => titleCase(c.name) || `Colour ${i + 1}`;
   const rowLabel = (c: Colour, ci: number, p: Piece) =>
     `${colourLabel(c, ci)} ${pieceName(p) || 'Piece'}`;
@@ -1148,21 +1138,39 @@ function SetForm({
               <label className="radio">
                 <input
                   type="radio"
-                  checked={f.pieceRemovalRule === 'KEEP_SET_DISCOUNT'}
-                  onChange={() => update({ pieceRemovalRule: 'KEEP_SET_DISCOUNT' })}
+                  name="piece-removal-rule"
+                  checked={f.pieceRemovalRule === 'INDIVIDUAL_PRICES'}
+                  onChange={() => update({ pieceRemovalRule: 'INDIVIDUAL_PRICES' })}
                 />
-                Keep the set discount
-                {keepExample && <span className="muted"> — e.g. {keepExample}</span>}
+                Each piece at its own price <strong>(recommended)</strong>
               </label>
               <label className="radio">
                 <input
                   type="radio"
-                  checked={f.pieceRemovalRule === 'INDIVIDUAL_PRICES'}
-                  onChange={() => update({ pieceRemovalRule: 'INDIVIDUAL_PRICES' })}
+                  name="piece-removal-rule"
+                  checked={f.pieceRemovalRule === 'KEEP_SET_DISCOUNT'}
+                  onChange={() => update({ pieceRemovalRule: 'KEEP_SET_DISCOUNT' })}
                 />
-                Charge each piece&apos;s own price
-                {ownExample && <span className="muted"> — e.g. {ownExample}</span>}
+                Give the set discount even when pieces are left out
               </label>
+              {alone.length > 0 && (
+                <table className="set-alone" data-testid="set-alone">
+                  <caption>
+                    {f.pieceRemovalRule === 'KEEP_SET_DISCOUNT'
+                      ? 'A customer buying one piece alone pays (set discount given):'
+                      : 'A customer buying one piece alone pays (own price):'}
+                  </caption>
+                  <tbody>
+                    {alone.map((r) => (
+                      <tr key={r.name} className={r.saving ? 'set-alone__saves' : undefined}>
+                        <td>{r.label} alone</td>
+                        <td className="num">{r.price}</td>
+                        <td>{r.saving ? `customer saves ${r.saving}` : ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           )}
         </fieldset>

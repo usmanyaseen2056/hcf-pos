@@ -145,6 +145,11 @@ export interface PricedLine {
    * "Pieces left out: the set discount ($35.40) no longer applies; each piece keeps its own discount."
    */
   priceNote: string | null;
+  /**
+   * Client 2026-12-28: a set with pieces left out that keeps the set discount: how much discount the
+   * customer still gets (pieces taken at their own prices − the price charged). Shown, never charged.
+   */
+  setDiscountKept?: string | null;
   /** The line's own note ("Legs in black"), printed under it; null when none. */
   note: string | null;
   quantity: number;
@@ -302,6 +307,7 @@ export async function priceCart(
     service?: { id: string; note: string | null; taxable: boolean };
     priceRule: PricedLine['priceRule'];
     priceNote: string | null;
+    setDiscountKept?: string | null;
     unitPrice: string;
     discount: Discount | null;
     components: Omit<PricedComponent, 'allocatedAmount'>[];
@@ -537,6 +543,7 @@ export async function priceCart(
       variantId: variant.id,
       priceRule: changed ? product.pieceRemovalRule : null,
       priceNote,
+      setDiscountKept: keptDiscount(changed, product.pieceRemovalRule, taken, unitPrice),
       unitPrice: fixed?.unitPrice ?? unitPrice,
       discount: fixed ? fixed.discount : (line.discount ?? null),
       components: taken.map((p) => ({
@@ -697,6 +704,7 @@ export async function priceCart(
       removedSetItemIds: d.line.kind === 'SET' ? d.line.removedSetItemIds : [],
       priceRule: d.priceRule,
       priceNote: d.priceNote,
+      setDiscountKept: d.setDiscountKept ?? null,
       note: d.line.note ?? null,
       quantity: d.line.quantity,
       unitPrice: money(d.unitPrice).toFixed(2),
@@ -781,4 +789,17 @@ export async function priceCart(
         }
       : {}),
   };
+}
+
+/** Display only (client 2026-12-28): the set discount still given when pieces are left out. */
+function keptDiscount(
+  changed: boolean,
+  rule: 'KEEP_SET_DISCOUNT' | 'INDIVIDUAL_PRICES',
+  taken: readonly { priceInSet: string; taken: number }[],
+  unitPrice: string,
+): string | null {
+  if (!changed || rule !== 'KEEP_SET_DISCOUNT') return null;
+  const own = sum(taken.map((p) => money(p.priceInSet).times(p.taken)));
+  const kept = own.minus(unitPrice);
+  return kept.greaterThan(0) ? kept.toFixed(2) : null;
 }

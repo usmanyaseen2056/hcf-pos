@@ -232,11 +232,11 @@ describe('Estimates — the Wave flow (client 2026-12-12)', () => {
       .find((c) => c.skuId === ids.riaChairSku)!;
     expect(chairs.quantity).toBe(3);
     expect(invoice.lines.every((l) => l.fulfilment === 'DELIVERY')).toBe(true);
-    // Payment due "On receipt" = the invoice date.
+    // Payment due "On receipt" = the invoice date: not printed (client 2026-12-27).
     expect(columnDay(invoice.paymentDueDate)).toBe(today);
     const text = await pdfText('invoice', invoice.id);
-    expect(text).toContain('On receipt');
-    expect(text).toContain(`From estimate: E-${made.body.number as number}`);
+    expect(text).not.toContain('Payment Due');
+    expect(text).toContain(`From Estimate: E-${made.body.number as number}`);
 
     d = await detail(id);
     expect(d.status).toBe('CONVERTED');
@@ -303,7 +303,7 @@ describe('Estimates — the Wave flow (client 2026-12-12)', () => {
     expect(d.revisedAt).toBeTruthy();
     expect([d.steps.approved, d.steps.sent, d.steps.decided]).toEqual([null, null, null]);
     const text = await pdfText('quotation', id);
-    expect(text).toMatch(/Revised \d{4}-\d{2}-\d{2}/);
+    expect(text).toMatch(/Revised: \d{4}-\d{2}-\d{2}/);
 
     const log = await t.prisma.activityLog.findFirstOrThrow({
       where: { action: 'ESTIMATE_EDITED', entityId: id },
