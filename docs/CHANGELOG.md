@@ -1,5 +1,10 @@
 # Changelog
 
+## Take payment: "Deposit" (client 2026-12-28)
+
+- The Take payment screen says **Deposit** / **Deposit amount** instead of "Part payment" /
+  "Part payment amount". Wording only: payments, stored data and printed documents are unchanged.
+
 ## Fix: Cancel some pieces on a scheduled delivery (owner 2026-12-28)
 
 - Pieces on a delivery that is still **scheduled** can now be cancelled (the client books deliveries
