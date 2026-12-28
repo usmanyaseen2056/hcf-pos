@@ -150,7 +150,10 @@ export class DocumentsService {
         const credits = i.amountCredited.greaterThan(0)
           ? noteSum.equals(i.amountCredited.toString())
             ? notes.map((c) => ({
-                label: `Credit note CN-${c.number} on ${longDate(c.issuedAt, tz)}`,
+                label:
+                  c.reason === 'PIECES_CANCELLED'
+                    ? `Credit note CN-${c.number} (pieces cancelled)`
+                    : `Credit note CN-${c.number} on ${longDate(c.issuedAt, tz)}`,
                 amount: c.total.toFixed(2),
               }))
             : [{ label: 'Credits', amount: i.amountCredited.toFixed(2) }]
@@ -487,6 +490,16 @@ export class DocumentsService {
             amount: f.amount.toFixed(2),
           });
         const credit = await this.creditGiven(cn.id);
+        // Some pieces cancelled (client 2026-12-28): the part that lowered the balance still owed.
+        if (cn.reason === 'PIECES_CANCELLED') {
+          const out = cn.refunds.reduce(
+            (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
+            money(credit?.amount ?? '0'),
+          );
+          const off = round2(money(cn.total.toString()).minus(out));
+          if (off.greaterThan(0))
+            settled.unshift({ label: 'Off the invoice balance', amount: off.toFixed(2) });
+        }
         const services = serviceRowsForPrint(
           cn.reason === 'CANCELLATION' ? cn.invoice.lines : [],
           cn.lines,
@@ -532,7 +545,10 @@ export class DocumentsService {
             processedBy: cn.createdBy.fullName,
             approvedBy: cn.approvedBy?.fullName ?? null,
             customer: { name: customerName(cn.invoice.customer), phone: cn.invoice.customer.phone },
-            reason: cn.note ?? cn.reason,
+            reason:
+              cn.reason === 'PIECES_CANCELLED'
+                ? `Cancellation (some pieces)${cn.note ? ` — ${cn.note}` : ''}`
+                : (cn.note ?? cn.reason),
             windowNote: r
               ? r.windowOverrideReason
                 ? 'After the return window — allowed by the Owner'
@@ -709,7 +725,7 @@ export class DocumentsService {
         },
         allocations: { include: { payment: { include: { financeCompany: true } } } },
         deliveries: { include: { deliveryPerson: true } },
-        creditNotes: { select: { number: true, issuedAt: true, total: true } },
+        creditNotes: { select: { number: true, issuedAt: true, total: true, reason: true } },
         quotation: { select: { kind: true, number: true } },
       },
     });

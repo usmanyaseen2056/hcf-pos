@@ -141,13 +141,30 @@ describe('CHECK constraints', () => {
     await refused(
       `UPDATE "InvoiceLineComponent" SET "deliveredQty" = 2 WHERE id = $1`,
       [fx.component],
-      /InvoiceLineComponent_delivered_range/,
+      /InvoiceLineComponent_delivered_(range|cancelled)/,
     );
     await refused(
       `UPDATE "InvoiceLineComponent" SET "returnedQty" = -1 WHERE id = $1`,
       [fx.component],
       /InvoiceLineComponent_returned_range/,
     );
+    // Client 2026-12-28: cancelled units (not delivered) — never more than the piece, never also delivered.
+    await refused(
+      `UPDATE "InvoiceLineComponent" SET "cancelledQty" = -1 WHERE id = $1`,
+      [fx.component],
+      /InvoiceLineComponent_cancelled_range/,
+    );
+    await refused(
+      `UPDATE "InvoiceLineComponent" SET "deliveredQty" = 1, "cancelledQty" = 1 WHERE id = $1`,
+      [fx.component],
+      /InvoiceLineComponent_delivered_cancelled/,
+    );
+    await allowed(`UPDATE "InvoiceLineComponent" SET "cancelledQty" = 1 WHERE id = $1`, [
+      fx.component,
+    ]);
+    await allowed(`UPDATE "InvoiceLineComponent" SET "cancelledQty" = 0 WHERE id = $1`, [
+      fx.component,
+    ]);
     // A delivered piece can later be returned: both may be 1 on a 1-unit piece.
     await allowed(
       `UPDATE "InvoiceLineComponent" SET "deliveredQty" = 1, "returnedQty" = 1 WHERE id = $1`,

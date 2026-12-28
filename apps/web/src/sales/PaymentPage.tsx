@@ -69,7 +69,7 @@ export function hasPickupToHandOver(i: Pick<InvoiceDetail, 'lines' | 'deliveries
   return i.lines.some(
     (l) =>
       l.fulfilment === 'PICKUP' &&
-      l.components.some((c) => c.deliveredQty + c.returnedQty < c.quantity),
+      l.components.some((c) => c.deliveredQty + c.returnedQty + c.cancelledQty < c.quantity),
   );
 }
 

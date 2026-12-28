@@ -504,3 +504,45 @@ store credit    = total paid − Σ paid of the methods refunded
 | 21.8 | Cash 0.02 | store credit **0.02** |
 | 21.9 | nothing paid | nothing; a negative amount is refused |
 | 21.10 | Finance 50.00 + Card 60.00 + Cash 100.03 | store credit **210.03** |
+
+## 22. Cancel some pieces *(added 2026-12-28, client; owner approved the rules)*
+
+Pieces of an invoice that are **not delivered or picked up yet** can be cancelled on a credit note
+(reason `PIECES_CANCELLED`); the rest of the order stays as it is, with the same invoice number. The
+issued invoice never changes. Only units not delivered, not cancelled and not on a scheduled delivery
+count; choosing every unit of an order with nothing delivered and no credit note yet → "Cancel order"
+instead (§21).
+
+```
+credit          = §7 credit note for those units: allocated share + GST once per note, capped;
+                  the last units of a piece take what is left of its allocatedAmount
+                  (cancelled units count as returned for §7: returnedQuantity = returned + cancelled)
+delivery charge = stays; only when no undelivered piece is left after this note may the Owner credit it
+services        = always stay (§20)
+to the balance  = min(credit, balance still owed)
+back            = credit − to the balance
+back, in order  : paid by store credit → store credit; then e-Transfer, then card, each at most what
+                  can still go back by it (paid − already refunded); cash last, rounded to 5¢ (§4,
+                  cashRounding recorded; cash that rounds to 0.00 stays as store credit);
+                  anything left → store credit
+Finance sale    : Owner (PIN) only; all of it to store credit, exact
+Owner's choice  : all to store credit, exact
+```
+Stock: the reservations of the cancelled units are released (no stock movement — the stock never
+left). `InvoiceLineComponent.cancelledQty` counts the units; delivery, pickup and special orders
+only offer `quantity − deliveredQty − cancelledQty`. Manager/Owner PIN and a reason; Activity log
+`PIECES_CANCELLED`.
+
+| # | Case | Expected |
+|---|---|---|
+| 22.1 | 3.1, card advance 500.00; cancel Oslo | CN 314.10 + GST 15.71 = **329.81**; owing 1,276.71 → **946.90**; nothing back |
+| 22.2 | 3.1 paid in full by card; cancel Oslo (Milano delivered) | card **329.81** |
+| 22.3 | 3.1 paid in full in cash (1,776.70, −0.01 at the sale); cancel Oslo | cash **329.80**, cashRounding **−0.01** |
+| 22.4 | 3.1 paid Store credit 100.00 + Card 1,676.71; cancel Oslo | store credit **100.00**, card **229.81** |
+| 22.5 | set 6.1 (3,599.99); cancel the Chair | **757.89** + GST **37.89** = **795.78** |
+| 22.6 | Bistro 6.4, Chair × 4 = 476.63; cancel 1, then the other 3 | 119.16 + 5.96 = **125.12**; then **357.47** + GST **17.87** = **375.34**; GST credited on the line **23.83** |
+| 22.7 | 3.1, Milano delivered; cancel Oslo, delivery kept | 329.81; delivery 79.00 + GST 3.95 stays |
+| 22.8 | 22.7, the Owner credits the delivery (no piece left to deliver) | 314.10 + 79.00 + GST 19.66 = **412.76** |
+| 22.9 | 3.1 paid by Finance; cancel Oslo | refused for a Manager; Owner: store credit **329.81** |
+| 22.10 | a delivered piece, or more than is open | refused ("use Return") |
+| 22.11 | 0.02 back in cash | store credit **0.02** |

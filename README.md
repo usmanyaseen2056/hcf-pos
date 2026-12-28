@@ -356,6 +356,11 @@ stopped database does.
   a credit note cancels the invoice, the reserved stock goes back to Available, and the advance
   goes back the way it was paid (card to card, cash to cash …; a Finance sale all to store credit). The split is
   shown first; the Owner may choose all to store credit. Nothing is deleted.
+- **Cancel some pieces** (same permission and PIN, reason; client 2026-12-28, calculations §22):
+  pieces not delivered or picked up yet are cancelled on a credit note; the rest of the order stays
+  with the same invoice number. The credit lowers the balance first; the rest goes back (store
+  credit, e-Transfer, card, cash last) or all to store credit (Owner). Delivery stays unless no piece
+  is left to deliver and the Owner credits it.
 - **Email** (optional): set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` in `.env` (see
   `.env.example`). Emails wait in a queue and go out by themselves when the internet works; without
   the settings they stay "Queued — email is not set up". Never blocks a sale.
@@ -367,7 +372,7 @@ stopped database does.
 
 - **Returns** (menu Returns, or "Return or exchange items" on an invoice): a Cashier starts it, a
   Manager or the Owner approves it with a PIN. Only **delivered or picked-up** pieces can be
-  returned; pieces not handed over yet go through **Cancel order**.
+  returned; pieces not handed over yet go through **Cancel order** or **Cancel some pieces**.
 - **Money** (calculations §7): each piece gives back its own share of the sale + GST; the last
   return takes exactly what is left. The delivery charge is refunded only when "Refund the delivery
   charge too" is ticked. The credit first lowers what the customer still owes on the invoice; the

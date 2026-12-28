@@ -137,8 +137,8 @@ export class DeliveriesService {
         .reduce((t, d) => t + d.quantity, 0);
       return {
         c,
-        open: c.quantity - c.deliveredQty - c.returnedQty - planned,
-        notDelivered: c.quantity - c.deliveredQty - c.returnedQty,
+        open: c.quantity - c.deliveredQty - c.returnedQty - c.cancelledQty - planned,
+        notDelivered: c.quantity - c.deliveredQty - c.returnedQty - c.cancelledQty,
       };
     });
   }
@@ -725,11 +725,13 @@ export class DeliveriesService {
         },
       });
 
-      // Invoice: completed when every piece is delivered (or returned).
+      // Invoice: completed when every piece is delivered (or returned, or cancelled).
       const all = await tx.invoiceLineComponent.findMany({
         where: { line: { invoiceId: d.invoiceId } },
       });
-      const complete = all.every((c) => c.deliveredQty + c.returnedQty >= c.quantity);
+      const complete = all.every(
+        (c) => c.deliveredQty + c.returnedQty + c.cancelledQty >= c.quantity,
+      );
       await tx.invoice.update({
         where: { id: d.invoiceId },
         data: { status: complete ? 'COMPLETED' : 'PARTIALLY_FULFILLED' },

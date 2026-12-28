@@ -54,7 +54,7 @@ describe('1. "Customer takes it now" is offered only for pickup pieces not plann
       lines: [
         {
           fulfilment,
-          components: [{ quantity: 1, deliveredQty: delivered, returnedQty: 0 }],
+          components: [{ quantity: 1, deliveredQty: delivered, returnedQty: 0, cancelledQty: 0 }],
         },
       ],
       deliveries,

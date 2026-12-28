@@ -19,7 +19,7 @@ the API is bypassed (run SQL directly in the test).
 | Refund | `"cashRounding" = 0 OR method = 'CASH'`; `abs("cashRounding") <= 0.02` |
 | Sku | `price >= 0 AND "avgCost" >= 0 AND "lowStockLevel" >= 0 AND "restockLevel" >= 0` |
 | InvoiceLine | `quantity > 0`, `"discountAmount" >= 0`, `"lineTotal" >= 0` (except a SERVICE line: price taken off, 2026-12-13), `serviceId` set only and always on a SERVICE line, `"lineTotal" = round(quantity * "unitPrice", 2) - "discountAmount"` |
-| InvoiceLineComponent | `quantity > 0`, `"deliveredQty" BETWEEN 0 AND quantity`, `"returnedQty" BETWEEN 0 AND quantity` (a delivered piece can later be returned, so the two are not added together) |
+| InvoiceLineComponent | `quantity > 0`, `"deliveredQty" BETWEEN 0 AND quantity`, `"returnedQty" BETWEEN 0 AND quantity` (a delivered piece can later be returned, so the two are not added together), `"cancelledQty" BETWEEN 0 AND quantity`, `"deliveredQty" + "cancelledQty" <= quantity` (2026-12-28) |
 | Invoice | `subtotal = "itemsTotal" - "discountTotal" + "deliveryCharge"`, `total = subtotal + "taxTotal"`, `"amountPaid" >= 0`, `"amountCredited" >= 0`, `"amountPaid" + "amountCredited" <= total` (overpayment goes to store credit, never onto the invoice) |
 | CreditNote | `total = subtotal + "taxTotal"`, `total > 0` |
 | Payment | `amount > 0`; `"cashRounding" = 0 OR method = 'CASH'`; `abs("cashRounding") <= 0.02` |
@@ -43,7 +43,7 @@ the API is bypassed (run SQL directly in the test).
 
 1. **Append-only tables** — `ActivityLog`, `StockMovement`: `BEFORE UPDATE OR DELETE` → raise exception.
 2. **No deletes on money/stock documents** — `Invoice`, `InvoiceLine`, `InvoiceLineComponent`, `CreditNote`, `CreditNoteLine`, `Payment`, `PaymentAllocation`, `Refund`, `ReturnRecord`, `ReturnRecordLine`, `StoreCreditTransaction`, `Expense`, `GoodsReceipt`, `GoodsReceiptLine`, `SupplierBill`, `SupplierPayment`: `BEFORE DELETE` → raise exception.
-3. **Issued invoices are frozen** — `BEFORE UPDATE` on `Invoice`: only `status`, `amountPaid`, `amountCredited`, `notes` may change. Same idea for `InvoiceLine` (nothing may change) and `InvoiceLineComponent` (only `deliveredQty`, `returnedQty`).
+3. **Issued invoices are frozen** — `BEFORE UPDATE` on `Invoice`: only `status`, `amountPaid`, `amountCredited`, `notes` may change. Same idea for `InvoiceLine` (nothing may change) and `InvoiceLineComponent` (only `deliveredQty`, `returnedQty`, `cancelledQty`).
 4. **Allocation limits** — after insert on `PaymentAllocation`: Σ allocations of the payment ≤ payment.amount; Σ allocations of the invoice ≤ invoice.total − invoice.amountCredited.
 4b. **Supplier allocation limits** *(Phase 08)* — after insert/update on `SupplierPaymentAllocation`: Σ allocations of the payment ≤ payment.amount; on `SupplierCreditAllocation`: Σ allocations of the supplier return ≤ its `creditAmount`.
 4c. **Supplier bills are entered once** *(Phase 08)* — `BEFORE UPDATE` on `SupplierBill`: only `status`, `amountPaid`, `amountCredited`, `dueDate` may change (void and enter again). `GoodsReceipt` and `GoodsReceiptLine` never change (append-only).

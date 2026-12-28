@@ -1,5 +1,26 @@
 # Changelog
 
+## Cancel some pieces (client 2026-12-28, calculations §22)
+
+- **Invoice page → "Cancel some pieces"** (Returns permission): choose how many of each piece not
+  delivered or picked up yet (a set: per piece), a reason, a Manager/Owner PIN. A credit note
+  (CN-…) credits just those pieces; the rest of the order stays with the same invoice number.
+- Credit = the pieces' allocated share + GST once per note (§7). The credit first lowers the balance;
+  what is left goes back the way it was paid: store credit → store credit, then e-Transfer, card,
+  cash last (rounded to 5¢). The Owner may put all of it on store credit. Finance sale: Owner only,
+  store credit only. The delivery charge stays; when no piece is left to deliver the Owner may
+  credit it. Services always stay. Every unit chosen on an order with nothing delivered → "Cancel
+  order" instead.
+- The preview shows the credit note, where the money goes and the new amount due before confirming.
+  The invoice page shows "1 cancelled" under the line and the credit note ("pieces cancelled"); the
+  invoice PDF lists "Credit note CN-… (pieces cancelled)" and the new Amount Due; the credit note PDF
+  says "Cancellation (some pieces)" and "Off the invoice balance".
+- Reserved stock of those pieces goes back to Available (no stock movement); Activity log "Some
+  pieces cancelled". Delivery, pickup, special orders and the Re-stock list skip cancelled units.
+  "Cancel order" is hidden once the invoice has a credit note (the server already refused it).
+- Database: `InvoiceLineComponent.cancelledQty`, credit note reason `PIECES_CANCELLED`, checks and
+  the frozen-invoice trigger updated; migration `20261228100000_cancel_some_pieces`.
+
 ## Set pieces left out: hard to get wrong; cart scroll; confirmed business details (client 2026-12-28)
 
 - **Seed / demo data** use the confirmed business details: 4504 1 St SE, Calgary, AB T2G 2L3 ·

@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { cancelPiecesLines, cancelledText, creditReason } from './CancelPiecesDialog';
+import type { CancelPiecesPreview, InvoiceDetail } from './api';
+
+const preview = (over: Partial<CancelPiecesPreview>): CancelPiecesPreview => ({
+  lines: [],
+  deliveryOffered: false,
+  deliveryRefund: '0.00',
+  subtotal: '314.10',
+  taxTotal: '15.71',
+  total: '329.81',
+  toBalance: '0.00',
+  back: '0.00',
+  newBalance: '0.00',
+  financeSale: false,
+  refunds: [],
+  storeCredit: '0.00',
+  ...over,
+});
+
+describe('Cancel some pieces: what the screen says before confirming (client 2026-12-28)', () => {
+  it('22.1 the credit lowers the balance', () => {
+    expect(cancelPiecesLines(preview({ toBalance: '329.81', newBalance: '946.90' }))).toEqual([
+      '$329.81 off the balance still owed',
+      'New amount due: $946.90',
+    ]);
+  });
+  it('22.3 / 22.4 money back: cash rounded, store credit', () => {
+    expect(
+      cancelPiecesLines(
+        preview({
+          back: '329.81',
+          refunds: [
+            {
+              method: 'CASH',
+              label: 'Cash',
+              amount: '229.81',
+              cashRounding: '-0.01',
+              refund: '229.80',
+            },
+            {
+              method: 'ETRANSFER',
+              label: 'e-Transfer',
+              amount: '0.00',
+              cashRounding: '0.00',
+              refund: '0.00',
+            },
+          ],
+          storeCredit: '100.00',
+        }),
+      ),
+    ).toEqual([
+      '$229.80 back by cash ($229.81, rounded to 5¢)',
+      '$0.00 back by e-Transfer',
+      '$100.00 to store credit',
+      'New amount due: $0.00',
+    ]);
+  });
+  it('labels', () => {
+    expect(creditReason('PIECES_CANCELLED')).toBe('pieces cancelled');
+    expect(creditReason('RETURN')).toBe('return');
+    const line = (kind: string, comps: [string, number][]) =>
+      ({
+        kind,
+        components: comps.map(([pieceName, cancelledQty]) => ({ pieceName, cancelledQty })),
+      }) as unknown as InvoiceDetail['lines'][number];
+    expect(cancelledText(line('ITEM', [['Oslo', 1]]))).toBe('1 cancelled');
+    expect(
+      cancelledText(
+        line('SET', [
+          ['Sofa', 0],
+          ['Chair', 1],
+        ]),
+      ),
+    ).toBe('Chair: 1 cancelled');
+  });
+});

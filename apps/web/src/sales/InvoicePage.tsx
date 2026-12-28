@@ -20,6 +20,7 @@ import {
 import { amountText } from '../numbers';
 import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
+import { CancelPiecesDialog, cancelledText, creditReason } from './CancelPiecesDialog';
 
 const ACTION: Record<string, string> = {
   SALE_CREATED: 'Order confirmed & invoice issued',
@@ -32,6 +33,7 @@ const ACTION: Record<string, string> = {
   DELIVERED: 'Delivered',
   PICKED_UP: 'Picked up',
   ORDER_CANCELLED: 'Order cancelled',
+  PIECES_CANCELLED: 'Some pieces cancelled',
   REFUND_GIVEN: 'Refund',
   RETURN_RECORDED: 'Return',
   EMAIL_QUEUED: 'Email queued',
@@ -81,7 +83,9 @@ export function InvoicePage({ me }: { me: Me }) {
   const { id = '' } = useParams();
   const invoice = useInvoice(id);
   const [params] = useSearchParams();
-  const [dialog, setDialog] = useState<'schedule' | 'cancel' | 'email' | null>(null);
+  const [dialog, setDialog] = useState<'schedule' | 'cancel' | 'cancel-pieces' | 'email' | null>(
+    null,
+  );
   const publicSettings = usePublicSettings().data;
   const timeZone = publicSettings?.timeZone;
   const qc = useQueryClient();
@@ -98,7 +102,7 @@ export function InvoicePage({ me }: { me: Me }) {
   const lastReceipt = [...i.payments].reverse().find((p) => p.status !== 'VOID');
   const open = i.status !== 'CANCELLED';
   const undelivered = i.lines.some((l) =>
-    l.components.some((c) => c.quantity - c.deliveredQty - c.returnedQty > 0),
+    l.components.some((c) => c.quantity - c.deliveredQty - c.returnedQty - c.cancelledQty > 0),
   );
   const refresh = () =>
     Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
@@ -189,7 +193,9 @@ export function InvoicePage({ me }: { me: Me }) {
               </thead>
               <tbody>
                 {i.lines.map((l) => {
-                  const done = l.components.every((c) => c.deliveredQty >= c.quantity);
+                  const done = l.components.every(
+                    (c) => c.deliveredQty + c.cancelledQty >= c.quantity,
+                  );
                   const some = l.components.some((c) => c.deliveredQty > 0);
                   return (
                     <tr key={l.lineNo}>
@@ -213,6 +219,11 @@ export function InvoicePage({ me }: { me: Me }) {
                             : ''}
                           {l.approvedBy ? ` · approved by ${l.approvedBy}` : ''}
                         </span>
+                        {l.components.some((c) => c.cancelledQty > 0) && (
+                          <span className="pill pill--danger" data-testid="cancelled-pieces">
+                            {cancelledText(l)}
+                          </span>
+                        )}
                       </td>
                       <td className="num">{l.quantity}</td>
                       <td>
@@ -464,7 +475,7 @@ export function InvoicePage({ me }: { me: Me }) {
               {i.creditNotes.map((c) => (
                 <p key={c.id} className="small row" style={{ margin: 0 }}>
                   <span style={{ flex: 1 }}>
-                    {c.label} · {c.reason.toLowerCase()} · {formatMoney(c.total)}
+                    {c.label} · {creditReason(c.reason)} · {formatMoney(c.total)}
                   </span>
                   <button
                     type="button"
@@ -490,14 +501,25 @@ export function InvoicePage({ me }: { me: Me }) {
               </section>
             )}
 
-          {i.canCancel && can('RETURNS') && (
+          {(i.canCancel || i.canCancelPieces) && can('RETURNS') && (
             <section className="card stack">
               <h3 className="card__title" style={{ margin: 0 }}>
                 Other actions
               </h3>
-              <button type="button" className="btn btn--danger" onClick={() => setDialog('cancel')}>
-                Cancel order
-              </button>
+              {i.canCancelPieces && (
+                <button type="button" className="btn" onClick={() => setDialog('cancel-pieces')}>
+                  Cancel some pieces
+                </button>
+              )}
+              {i.canCancel && (
+                <button
+                  type="button"
+                  className="btn btn--danger"
+                  onClick={() => setDialog('cancel')}
+                >
+                  Cancel order
+                </button>
+              )}
             </section>
           )}
         </div>
@@ -508,6 +530,9 @@ export function InvoicePage({ me }: { me: Me }) {
       )}
       {dialog === 'cancel' && (
         <CancelDialog invoice={i} onClose={() => setDialog(null)} onDone={refresh} />
+      )}
+      {dialog === 'cancel-pieces' && (
+        <CancelPiecesDialog invoice={i} onClose={() => setDialog(null)} onDone={refresh} />
       )}
       {dialog === 'email' && (
         <EmailDialog
@@ -620,7 +645,11 @@ function ScheduleDialog({
   const people = useDeliveryPeople(true);
   const open = i.lines.flatMap((l) =>
     l.components
-      .map((c) => ({ ...c, line: l, left: c.quantity - c.deliveredQty - c.returnedQty }))
+      .map((c) => ({
+        ...c,
+        line: l,
+        left: c.quantity - c.deliveredQty - c.returnedQty - c.cancelledQty,
+      }))
       .filter((c) => c.left > 0),
   );
   const [type, setType] = useState<'DELIVERY' | 'PICKUP'>(

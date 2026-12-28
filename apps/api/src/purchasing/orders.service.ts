@@ -336,14 +336,14 @@ export class OrdersService {
       take: 30,
     });
     return comps
-      .filter((c) => c.deliveredQty < c.quantity - c.returnedQty)
+      .filter((c) => c.deliveredQty < c.quantity - c.returnedQty - c.cancelledQty)
       .map((c) => ({
         componentId: c.id,
         invoiceNumber: c.line.invoice.number,
         customer: [c.line.invoice.customer.firstName, c.line.invoice.customer.lastName]
           .filter(Boolean)
           .join(' '),
-        quantity: c.quantity - c.deliveredQty - c.returnedQty,
+        quantity: c.quantity - c.deliveredQty - c.returnedQty - c.cancelledQty,
       }));
   }
 
