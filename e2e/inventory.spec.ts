@@ -443,20 +443,20 @@ test('11. add set: quantity per piece, one row per colour × piece, piece-remova
   await page.getByRole('button', { name: 'Add colour' }).click();
   await page.getByLabel('Colour 2', { exact: true }).fill('Oak');
 
-  // Bug 7: the price choices appear only after "Yes", with an example from the numbers typed:
-  // without the Bench, 1,695 × 1,999 / 2,044 = 1,657.68 (§5), or 899 + 4 × 199 = 1,695.00.
-  const keep = page.getByRole('radio', { name: /^Keep the set discount/ });
-  const own = page.getByRole('radio', { name: /^Charge each piece's own price/ });
+  // Bug 7: the price choices appear only after "Yes". Client 2026-12-28: own price first and
+  // chosen; a live table shows each piece bought alone: Bench 349 × 1,999 / 2,044 = 341.32 (§5).
+  const keep = page.getByRole('radio', { name: /^Give the set discount even when pieces/ });
+  const own = page.getByRole('radio', { name: /^Each piece at its own price \(recommended\)/ });
   await expect(keep).toHaveCount(0);
   await page.getByRole('checkbox', { name: 'Yes', exact: true }).check();
+  await expect(own).toBeChecked();
+  const alone = page.getByTestId('set-alone');
+  await expect(alone.getByRole('row', { name: /^Bench alone/ })).toHaveText('Bench alone$349.00');
   await keep.check();
   await expect(keep).toBeChecked();
-  await expect(
-    page.getByText('Keep the set discount — e.g. without the Bench they pay $1,657.68'),
-  ).toBeVisible();
-  await expect(
-    page.getByText("Charge each piece's own price — e.g. without the Bench they pay $1,695.00"),
-  ).toBeVisible();
+  await expect(alone.getByRole('row', { name: /^Bench alone/ })).toHaveText(
+    'Bench alone$341.32customer saves $7.68',
+  );
   await own.check();
   await expect(own).toBeChecked();
   await snapFull(page, 'add-set-filled');

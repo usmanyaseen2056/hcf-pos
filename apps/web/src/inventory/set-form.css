@@ -110,3 +110,25 @@
   flex-direction: column;
   gap: 6px;
 }
+/* Each piece bought alone, under the chosen rule (client 2026-12-28). */
+.set-alone {
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.set-alone caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 4px;
+}
+.set-alone td {
+  padding: 2px 12px 2px 0;
+}
+.set-alone td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.set-alone__saves td:last-child {
+  color: var(--danger, #b3261e);
+  font-weight: 600;
+}

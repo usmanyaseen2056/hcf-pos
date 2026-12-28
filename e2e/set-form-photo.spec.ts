@@ -97,10 +97,13 @@ test('add a 3-piece set with a 6 MB JPG photo: saved once, one product, with its
     'Bought one by one: $3,799.97. Customer saves $199.98.',
   );
   await page.getByRole('checkbox', { name: 'Yes', exact: true }).check();
-  // Without the Chair: 2,999.98 × 3,599.99 / 3,799.97 = 2,842.10 (calculations §5).
+  // Client 2026-12-28: own price is the default; each piece bought alone pays its own price.
   await expect(
-    page.getByText('Keep the set discount — e.g. without the Chair they pay $2,842.10'),
-  ).toBeVisible();
+    page.getByRole('radio', { name: /^Each piece at its own price \(recommended\)/ }),
+  ).toBeChecked();
+  await expect(page.getByTestId('set-alone').getByRole('row', { name: /^Chair alone/ })).toHaveText(
+    'Chair alone$799.99',
+  );
   await page.locator('.content').evaluate((el) => el.scrollTo(0, 0));
   await snap(page, 'add-set-top');
 
