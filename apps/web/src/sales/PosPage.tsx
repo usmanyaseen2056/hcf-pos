@@ -39,6 +39,7 @@ import { SetDialog, setChoice, type Taken } from './SetDialog';
 import { ServiceDialog, type ServiceLine } from './ServiceDialog';
 import { amountText, moneyProblem } from '../numbers';
 import { InvoiceNoteField } from './InvoiceNoteField';
+import { apiCart, lineDiscountText } from './lineDiscount';
 import { DUE_DAYS, PaymentDueField, dueLabel } from './PaymentDueField';
 import './pos-cart.css';
 
@@ -249,8 +250,16 @@ export function PosPage({ me }: { me: Me }) {
   const qc = useQueryClient();
   const catalog = useCatalog();
   const [posRef, posHeight] = useFillWindow();
-  const cartWithCustomer = { ...cart, customerId: customer?.id ?? null };
+  // "$ off each" (client 2026-12-28): capped with the line's last known unit price.
+  const [unitKey, setUnitKey] = useState('');
+  const cartWithCustomer = {
+    ...apiCart(cart, unitKey ? unitKey.split('|') : []),
+    customerId: customer?.id ?? null,
+  };
   const priced = usePrice(cartWithCustomer);
+  const pricedUnits = priced.data?.lines.map((l) => l.unitPrice).join('|') ?? '';
+  // Remembered from the last pricing (React: adjusting state while rendering, no effect needed).
+  if (pricedUnits && pricedUnits !== unitKey) setUnitKey(pricedUnits);
   const p = cart.lines.length ? priced.data : undefined;
   const seeCost = me.permissions.includes('SEE_COST_PROFIT');
   const showProfit = seeCost && !hideProfit;
@@ -1014,10 +1023,17 @@ export function PosPage({ me }: { me: Me }) {
           value={
             discountFor === 'bill' ? cart.billDiscount : (cart.lines[discountFor]?.discount ?? null)
           }
+          quantity={discountFor === 'bill' ? 1 : (cart.lines[discountFor]?.quantity ?? 1)}
+          each={
+            discountFor === 'bill'
+              ? null
+              : ((cart.lines[discountFor] as { discountEach?: string | null } | undefined)
+                  ?.discountEach ?? null)
+          }
           onClose={() => setDiscountFor(null)}
-          onSave={(d) => {
+          onSave={(d, each) => {
             if (discountFor === 'bill') update({ billDiscount: d });
-            else setLine(discountFor, { discount: d });
+            else setLine(discountFor, { discount: d, discountEach: each });
             setDiscountFor(null);
           }}
         />
@@ -1182,8 +1198,10 @@ function CartRow({
           {selected && (
             <>
               {priced?.detail && <span className="cart-row__sub">{priced.detail}</span>}
-              {line.kind !== 'SERVICE' && disc && (
-                <span className="cart-row__sub">Discount {disc}</span>
+              {line.kind !== 'SERVICE' && disc && priced && (
+                <span className="cart-row__sub" data-testid="line-discount">
+                  {lineDiscountText(line.discountEach, priced.discountAmount)}
+                </span>
               )}
               {line.kind !== 'SERVICE' && line.note && (
                 <span className="cart-row__sub cart-row__note" data-testid="line-note">
@@ -1574,24 +1592,37 @@ function DiscountDialog({
   title,
   base,
   value,
+  quantity = 1,
+  each = null,
   onClose,
   onSave,
 }: {
   title: string;
   base: string;
   value: Discount;
+  /** The line's quantity: above 1, an Amount can be "$ off each" (client 2026-12-28). */
+  quantity?: number;
+  /** The amount off one unit, when the line has "$ off each". */
+  each?: string | null;
   onClose: () => void;
-  onSave: (d: Discount) => void;
+  /** `each`: the amount off one unit ("$ off each"), or null. */
+  onSave: (d: Discount, each: string | null) => void;
 }) {
   const [type, setType] = useState<'PERCENT' | 'AMOUNT'>(value?.type ?? 'PERCENT');
-  const [amount, setAmount] = useState(value?.value ?? '');
+  const [amount, setAmount] = useState(each ?? value?.value ?? '');
+  // "$ off each" is the default for a new Amount discount; a line already "$ off this line" keeps it.
+  const [perUnit, setPerUnit] = useState(each !== null || value?.type !== 'AMOUNT');
+  const eachMode = type === 'AMOUNT' && quantity > 1 && perUnit;
   const ok = amount.trim() === '' || /^\d{1,8}(\.\d{1,2})?$/.test(amount.trim());
   const off =
     ok && amount.trim()
       ? type === 'PERCENT'
         ? percentOf(base, amount.trim())
-        : money(amount.trim())
+        : eachMode
+          ? money(amount.trim()).times(quantity)
+          : money(amount.trim())
       : money('0');
+  const tooMuch = off.greaterThan(base);
   return (
     <Dialog title={title} onClose={onClose}>
       <div className="choice-group" role="group" aria-label="Discount type">
@@ -1623,7 +1654,36 @@ function DiscountDialog({
           onChange={(e) => setAmount(amountText(e.target.value))}
         />
         {moneyProblem(amount) && <span className="field__error">{moneyProblem(amount)}</span>}
+        {ok && tooMuch && (
+          <span className="field__error">The discount is more than the price.</span>
+        )}
       </div>
+      {type === 'AMOUNT' && quantity > 1 && (
+        <div className="choice-group" role="group" aria-label="Amount off">
+          <button
+            type="button"
+            className="choice"
+            aria-pressed={perUnit}
+            onClick={() => setPerUnit(true)}
+          >
+            $ off each
+          </button>
+          <button
+            type="button"
+            className="choice"
+            aria-pressed={!perUnit}
+            onClick={() => setPerUnit(false)}
+          >
+            $ off this line
+          </button>
+        </div>
+      )}
+      {eachMode && ok && amount.trim() && (
+        <p className="strong" style={{ margin: 0 }} data-testid="discount-each">
+          {quantity} × {formatMoney(money(amount.trim()).toFixed(2))} ={' '}
+          {formatMoney(off.toFixed(2))} off
+        </p>
+      )}
       <div className="sum-row">
         <span>Price</span>
         <span>{formatMoney(base)}</span>
@@ -1636,7 +1696,7 @@ function DiscountDialog({
         Above your own limit or below the minimum profit, a Manager or the Owner enters their PIN.
       </p>
       <div className="dialog__actions">
-        <button type="button" className="btn" onClick={() => onSave(null)}>
+        <button type="button" className="btn" onClick={() => onSave(null, null)}>
           No discount
         </button>
         <button type="button" className="btn" onClick={onClose}>
@@ -1645,14 +1705,13 @@ function DiscountDialog({
         <button
           type="button"
           className="btn btn--primary"
-          disabled={!ok}
-          onClick={() =>
-            onSave(
-              amount.trim() && money(amount.trim()).greaterThan(0)
-                ? { type, value: amount.trim() }
-                : null,
-            )
-          }
+          disabled={!ok || tooMuch}
+          onClick={() => {
+            if (!amount.trim() || !money(amount.trim()).greaterThan(0)) return onSave(null, null);
+            const value = money(amount.trim()).toFixed(2);
+            if (eachMode) onSave({ type: 'AMOUNT', value: off.toFixed(2) }, value);
+            else onSave({ type, value: amount.trim() }, null);
+          }}
         >
           Apply discount
         </button>
