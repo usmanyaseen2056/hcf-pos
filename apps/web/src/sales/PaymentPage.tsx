@@ -343,7 +343,7 @@ function PaymentForm({
                   ? `All store credit (${formatMoney(creditCap)})`
                   : 'Full amount',
             ],
-            ['PART', 'Part payment'],
+            ['PART', 'Deposit'], // client 2026-12-28: was "Part payment"
           ] as const
         ).map(([value, label]) => (
           <button
@@ -402,7 +402,7 @@ function PaymentForm({
           <div className="form-grid">
             {mode !== 'FULL' && (
               <div className="field">
-                <label htmlFor="pay-amount">Part payment amount</label>
+                <label htmlFor="pay-amount">Deposit amount</label>
                 <input
                   id="pay-amount"
                   className="input"

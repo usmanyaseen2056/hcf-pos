@@ -315,15 +315,15 @@ test('7. Take payment: one amount row; Store credit only with a balance; + Add f
   });
   await signIn(page, AYESHA);
   await page.goto(`/sales/invoices/${sale.id}/pay`);
-  // Full amount | Part payment | Split (2 methods) — Advance and Custom are one "Part payment".
+  // Full amount | Deposit | Split (2 methods) — Advance and Custom are one "Deposit" (client 2026-12-28).
   await expect(page.getByRole('group', { name: 'How much' }).getByRole('button')).toHaveText([
     'Full amount',
-    'Part payment',
+    'Deposit',
     'Split (2 methods)',
   ]);
   await expect(id(page, 'pay-method-STORE_CREDIT')).toHaveCount(0);
   await id(page, 'pay-mode-PART').click();
-  await expect(page.getByLabel('Part payment amount')).toBeVisible();
+  await expect(page.getByLabel('Deposit amount')).toBeVisible();
   await id(page, 'pay-method-FINANCE').click();
   await expect(id(page, 'pay-help')).toHaveText(
     'Finance pays the shop later — see Finance to collect.',

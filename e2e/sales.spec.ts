@@ -112,9 +112,9 @@ test('05-1/2. Milano + Oslo 10% + $79 delivery → 1,776.71; $500 by card → ba
     .click();
   await page
     .getByRole('group', { name: 'How much' })
-    .getByRole('button', { name: 'Part payment' })
+    .getByRole('button', { name: 'Deposit' })
     .click();
-  await page.getByLabel('Part payment amount').fill('500');
+  await page.getByLabel('Deposit amount').fill('500');
   await page.getByLabel('Card reference (optional)').fill('AUTH 004521');
   await expect(page.getByTestId('pay-remaining')).toHaveText('$1,276.71');
   await snap(page, 'payment');
