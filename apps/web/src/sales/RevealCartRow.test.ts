@@ -7,7 +7,9 @@ function fake(rowTop: number, rowBottom: number) {
     scrollTop: 0,
     getBoundingClientRect: () => ({ top: 100, bottom: 500 }),
   } as unknown as HTMLElement;
-  const row = { getBoundingClientRect: () => ({ top: rowTop, bottom: rowBottom }) } as unknown as HTMLElement;
+  const row = {
+    getBoundingClientRect: () => ({ top: rowTop, bottom: rowBottom }),
+  } as unknown as HTMLElement;
   return { box, row };
 }
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## Set pieces left out: hard to get wrong; cart scroll; confirmed business details (client 2026-12-28)
+
+- **Seed / demo data** use the confirmed business details: 4504 1 St SE, Calgary, AB T2G 2L3 ·
+  403-481-1717 · info@homecomfortfurniture.ca · www.homecomfortfurniture.ca · GST 721806610. A
+  database seeded before keeps what was typed in Settings; only the old "[Postal code]" /
+  "[GST number]" placeholders (and an empty phone, email or website) are filled in by `pnpm db:seed`.
+- **Sale screen:** a line added or tapped scrolls fully into view in the cart, with its − / +,
+  Discount and Note buttons, also when it grows after pricing.
+- **Set form, "Can a customer buy this set with some pieces left out?"**: first choice (and the
+  default) "Each piece at its own price (recommended)", second "Give the set discount even when
+  pieces are left out". Under the choice, a live table from the set's real pieces and first colour:
+  each piece bought alone and what it costs under the chosen rule, with the saving in red (lux
+  example: BED alone $1,411.76, customer saves $588.24, against $2,000.00 at its own price). Saving
+  a set with the set-discount choice asks "Customers buying only some pieces will still get the set
+  discount. Are you sure?"
+- **Sale screen:** a set with pieces left out that keeps the set discount shows "Set discount kept
+  −$X" on its cart line, always visible (display only; no price changed).
+- **Inventory list:** each set that may be sold with pieces left out has a badge "Pieces: own price"
+  or "Pieces: set discount".
+- No price, discount or tax rule changed.
+
 ## Invoice PDF in the client's layout; compact cart rows (client 2026-12-27)
 
 - **Invoice and estimate PDF** match the client's sample: logo with an optional **tagline** (new

@@ -79,7 +79,9 @@ export async function seedDemo(
         await tx.businessSettings.update({
           where: { id: 1 },
           data: {
-            ...(settings.postalCode === '[Postal code]' && { postalCode: DEMO_BUSINESS.postalCode }),
+            ...(settings.postalCode === '[Postal code]' && {
+              postalCode: DEMO_BUSINESS.postalCode,
+            }),
             ...(settings.gstNumber === '[GST number]' && { gstNumber: DEMO_BUSINESS.gstNumber }),
             ...(!settings.phone && { phone: DEMO_BUSINESS.phone }),
             ...(!settings.email && { email: DEMO_BUSINESS.email }),
