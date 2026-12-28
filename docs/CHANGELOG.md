@@ -1,5 +1,12 @@
 # Changelog
 
+## Fix: demo shows "[GST number]" / "[Postal code]" (client 2026-12-28)
+
+- The online demo is not seeded again when it restarts, so its business details kept the old
+  placeholders. Now, on **every demo start**, "[Postal code]" and "[GST number]" are swapped for the
+  confirmed details, and an empty phone, email or website is filled in. Anything typed in Settings is
+  never overwritten. The shop's own install is not affected.
+
 ## Take payment: "Deposit" (client 2026-12-28)
 
 - The Take payment screen says **Deposit** / **Deposit amount** instead of "Part payment" /
