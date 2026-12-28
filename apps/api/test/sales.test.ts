@@ -913,6 +913,8 @@ describe('Sets built from products (owner 2026-12-07, calculations §18): pieces
     expect(line.unitPrice).toBe('357.47');
     expect(line.detail).toBe('Walnut · 3 of 4 Test Bistro Chair, without Test Bistro Small Table');
     expect(line.priceNote).toMatch(/set discount is shared/);
+    // Client 2026-12-28: shown on the cart line: 3 chairs at their own 387.00 − 357.47 charged.
+    expect((line as { setDiscountKept?: string }).setDiscountKept).toBe('29.53');
     expect(line.components.map((c) => [c.pieceName, c.quantity, c.allocatedAmount])).toEqual([
       ['Test Bistro Chair', 3, '357.47'],
     ]);
@@ -945,6 +947,7 @@ describe('Sets built from products (owner 2026-12-07, calculations §18): pieces
     expect(priced.body.lines[0].priceNote).toBe(
       'Pieces left out: the set discount ($66.00) no longer applies; each piece keeps its own discount.',
     );
+    expect(priced.body.lines[0].setDiscountKept).toBeNull();
     // Chairs only, table kept: 3 × 129 + 349 = 736.00.
     const withTable = await post(
       ayesha,

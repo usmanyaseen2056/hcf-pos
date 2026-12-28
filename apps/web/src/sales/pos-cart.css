@@ -564,3 +564,8 @@
     padding-bottom: 5px;
   }
 }
+/* A set with pieces left out that still gets the set discount (client 2026-12-28). */
+.cart-row__kept {
+  color: var(--danger);
+  font-weight: 600;
+}

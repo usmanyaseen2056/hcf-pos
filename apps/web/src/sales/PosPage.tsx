@@ -1173,6 +1173,12 @@ function CartRow({
             {label}
             {!selected && disc && <span className="cart-row__inline"> · disc {disc}</span>}
           </button>
+          {/* Client 2026-12-28: always visible, so a kept set discount is never missed. */}
+          {priced?.setDiscountKept && (
+            <span className="cart-row__sub cart-row__kept" data-testid="set-discount-kept">
+              Set discount kept −{formatMoney(priced.setDiscountKept)}
+            </span>
+          )}
           {selected && (
             <>
               {priced?.detail && <span className="cart-row__sub">{priced.detail}</span>}
