@@ -1,5 +1,15 @@
 # Changelog
 
+## Fix: Cancel some pieces on a scheduled delivery (owner 2026-12-28)
+
+- Pieces on a delivery that is still **scheduled** can now be cancelled (the client books deliveries
+  weeks ahead). The dialog says "On delivery DN-12 (January 15, 2027) — it will be removed from that
+  delivery"; in the same transaction the piece comes off that delivery, and a delivery left with
+  nothing on it is cancelled (delivery history and Activity log say so).
+- Pieces **out for delivery** are listed greyed: "Out for delivery — finish or fail the delivery
+  first".
+- "Cancel some pieces" shows only when at least one piece can be cancelled.
+
 ## Cancel some pieces (client 2026-12-28, calculations §22)
 
 - **Invoice page → "Cancel some pieces"** (Returns permission): choose how many of each piece not
