@@ -177,7 +177,8 @@ const newColourPick = (price = '', cost = ''): NewColour => ({
   openingWarehouse: '0',
 });
 
-function blankForm(): FormState {
+/** A new set (owner 2026-12-28): pieces left out are charged at their own prices by default. */
+export function blankForm(): FormState {
   return {
     name: '',
     categoryId: '',
@@ -188,7 +189,7 @@ function blankForm(): FormState {
     isActive: true,
     attributes: {},
     allowPieceRemoval: false,
-    pieceRemovalRule: 'KEEP_SET_DISCOUNT',
+    pieceRemovalRule: 'INDIVIDUAL_PRICES',
     pieces: [newPiece(), newPiece()],
     colours: [{ key: newKey('c'), name: '', isActive: true, setPrice: '', picks: {} }],
   };
