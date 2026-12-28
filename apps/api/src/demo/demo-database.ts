@@ -16,6 +16,7 @@ import { hashSecret } from '../auth/passwords.js';
 import type { AppConfig } from '../config.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { seedSample } from '../seed/sample.js';
+import { fillBusinessPlaceholders } from '../seed/business-placeholders.js';
 import { DEMO_LOGO } from '../seed/demo-data.js';
 import { DEMO_SIGN_INS } from './demo-config.js';
 
@@ -242,10 +243,15 @@ export async function restoreDemoLogos(prisma: PrismaClient, dataDir: string): P
   }
 }
 
-/** Every start: migrate, seed when empty (else set the demo passwords again), put the logos back. */
+/**
+ * Every start: migrate, seed when empty (else set the demo passwords again), swap old business
+ * placeholders for the confirmed details (never what was typed in Settings), put the logos back.
+ */
 export async function prepareDemo(prisma: PrismaClient, config: DemoConfig): Promise<void> {
   await migrateDemo(config.DATABASE_URL);
   if (!(await seedDemoIfEmpty(prisma, config))) await setDemoPasswords(prisma, config);
+  const filled = await fillBusinessPlaceholders(prisma);
+  if (filled.length > 0) log(`Business details filled in: ${filled.join(', ')}.`);
   await restoreDemoLogos(prisma, config.DATA_DIR);
 }
 

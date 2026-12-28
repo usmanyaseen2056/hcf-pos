@@ -139,6 +139,24 @@ describe('the online demo', () => {
     expect((await signIn(t.browser(), 'ayesha', PASSWORDS.DEMO_CASHIER_PASSWORD)).status).toBe(200);
   });
 
+  it('a restart swaps old "[Postal code]" / "[GST number]" placeholders; typed details stay', async () => {
+    await prisma.businessSettings.update({
+      where: { id: 1 },
+      data: {
+        postalCode: '[Postal code]',
+        gstNumber: '[GST number]',
+        phone: null,
+        email: 'typed@example.com',
+      },
+    });
+    await prepareDemo(prisma, config);
+    const s = await prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } });
+    expect(s.postalCode).toBe('T2G 2L3');
+    expect(s.gstNumber).toBe('721806610');
+    expect(s.phone).toBe('403-481-1717');
+    expect(s.email).toBe('typed@example.com');
+  });
+
   it('puts the sample logos back after the host emptied its disk', async () => {
     await rm(join(dataDir, 'assets'), { recursive: true, force: true });
     await restoreDemoLogos(prisma, dataDir);
