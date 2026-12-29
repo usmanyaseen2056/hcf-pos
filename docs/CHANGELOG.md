@@ -1,5 +1,33 @@
 # Changelog
 
+## Edit order (client 2026-12-29, calculations §23)
+
+- **Invoice page → "Edit order"**: opens the sale screen with the order's pieces not delivered or
+  picked up yet at the top of the cart. Change how many (an item may go up, a set may only lose
+  pieces), give a single item a new discount, or tap products to add new items. Delivered pieces,
+  pieces out for delivery and services are shown greyed with the reason.
+- **Review changes** shows what changes, each credit note, where the money goes and the headline
+  "Customer pays $68.14" / "Back to the customer $119.80"; a reason and the PIN of someone with
+  "Edit order" save it. Then the new invoice's payment page opens when something is left to pay.
+- Behind it (issued invoices never change): a credit note (reason "order changed") per invoice that
+  pieces come off and one new invoice with only what is new or changed. Extra units keep the
+  original price and discount. The credit first lowers the old invoice's balance, then pays the new
+  invoice ("Credit from invoice #184 (CN-15)"); the rest goes back as in Cancel some pieces, or all
+  to store credit (Owner). Delivery charge and services stay on the old invoice.
+- **Finance**: an invoice paid by Finance — or paid with value from a Finance sale (Exchange or Edit
+  order) — is a Finance sale for returns, cancel and edit: Owner only, store credit only.
+- **Orders edited again**: the original invoice and every edit invoice are one order. "Edit order"
+  from any of them loads the open pieces of all of them. Each invoice shows an **Order history** box
+  (each invoice, date, what changed, its credit notes, a link, "latest"); the sales list shows
+  **edited ×N**.
+- New items go on their own delivery copying the order's scheduled one (same day, time, address,
+  driver; driver pay 0). Printed: the new invoice says "Order Change For: Invoice #184 (credit note
+  CN-15)"; the old invoice "Order changed on …: credit note CN-15, new invoice #210".
+- **Settings → Permissions: "Edit order"** (`EDIT_ORDER`), default Owner + Manager. Activity log
+  "Order edited".
+- Database: table `OrderEdit` (never deleted), `CreditNote.orderEditId`, credit note reason
+  `ORDER_EDITED`; migration `20261229100000_order_edit`.
+
 ## Fix: demo shows "[GST number]" / "[Postal code]" (client 2026-12-28)
 
 - The online demo is not seeded again when it restarts, so its business details kept the old

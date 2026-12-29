@@ -59,6 +59,7 @@ const ACTION_LABEL: Record<string, string> = {
   PAYMENT_VOIDED: 'e-Transfer not received',
   ORDER_CANCELLED: 'Order cancelled',
   PIECES_CANCELLED: 'Some pieces cancelled',
+  ORDER_EDITED: 'Order edited',
   ESTIMATE_CREATED: 'Estimate',
   ESTIMATE_STATUS: 'Estimate status',
   ESTIMATE_CONVERTED: 'Estimate → invoice',

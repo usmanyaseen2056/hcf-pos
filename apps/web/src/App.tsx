@@ -32,7 +32,7 @@ import { FinanceToCollectPage } from './sales/FinancePage';
 import { InvoicePage } from './sales/InvoicePage';
 import { PaymentPage } from './sales/PaymentPage';
 import { ReturnsPage } from './sales/ReturnsPage';
-import { PosPage } from './sales/PosPage';
+import { EditOrderPosPage, PosPage } from './sales/PosPage';
 import {
   OrderPage,
   PurchaseOrdersPage,
@@ -178,6 +178,10 @@ export function AppRoutes({ me }: { me: Me }) {
           element={guard(['SALE_CREATE'], <InvoicePage me={me} />)}
         />
         <Route path="sales/invoices/:id/pay" element={guard(['SALE_CREATE'], <PaymentPage />)} />
+        <Route
+          path="sales/invoices/:id/edit"
+          element={guard(['EDIT_ORDER', 'SALE_CREATE'], <EditOrderPosPage me={me} />)}
+        />
         <Route path="sales/quotations/:id" element={guard(['SALE_CREATE'], <QuotationPage />)} />
         <Route path="sales/estimates" element={guard(['SALE_CREATE'], <EstimatesListPage />)} />
         <Route path="sales/estimates/:id" element={guard(['SALE_CREATE'], <EstimatePage />)} />

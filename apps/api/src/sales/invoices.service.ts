@@ -29,6 +29,8 @@ import { customerName, invoiceOwing, methodLabel } from './customers.service.js'
 import { DeliveriesService, STATUS_LABEL } from './deliveries.service.js';
 import { quoteLabel, quoteName } from './doc-labels.js';
 import { serviceDetail } from './sales.service.js';
+import { isFinanceLocked } from './finance-lock.js';
+import { editCounts, orderChain, orderHistory } from './order-chain.js';
 import { invoiceServices, serviceCreditLines } from './services.service.js';
 
 export const CancelSchema = z.object({
@@ -118,6 +120,8 @@ export class InvoicesService {
       balance: string | null;
       delivery: string;
       status: string;
+      /** Edit order (owner 2026-12-29): the order was edited N times ("edited ×N"). */
+      editedTimes?: number;
     }[] = [];
     const skip = (query.page - 1) * PAGE;
     const wantInvoices = !['estimates', 'older'].includes(query.filter);
@@ -246,7 +250,16 @@ export class InvoicesService {
     rows.sort((a, b) => b.at.localeCompare(a.at));
     const page =
       query.filter === 'balance' ? rows.slice(skip, skip + PAGE + 1) : rows.slice(0, PAGE + 1);
-    return { rows: page.slice(0, PAGE), hasMore: page.length > PAGE, page: query.page };
+    const shown = page.slice(0, PAGE);
+    const edited = await editCounts(
+      this.prisma,
+      shown.filter((r) => r.kind === 'INVOICE').map((r) => r.id),
+    );
+    return {
+      rows: shown.map((r) => (edited.has(r.id) ? { ...r, editedTimes: edited.get(r.id) } : r)),
+      hasMore: page.length > PAGE,
+      page: query.page,
+    };
   }
 
   /** One invoice: lines with their pieces, payments, deliveries, credit notes and history. */
@@ -386,6 +399,31 @@ export class InvoicesService {
           (c) => c.quantity - c.deliveredQty - c.cancelledQty - outForDelivery(c.id) > 0,
         ),
       );
+    // Edit order (client 2026-12-29): the whole order (every invoice of it) — anything still to come?
+    const chain = await orderChain(this.prisma, i.id);
+    const openInOrder =
+      i.status !== 'CANCELLED' &&
+      (canCancelPieces ||
+        (
+          await this.prisma.invoiceLineComponent.findMany({
+            where: {
+              line: {
+                invoiceId: { in: chain.ids.filter((x) => x !== i.id) },
+                invoice: { status: { not: 'CANCELLED' } },
+              },
+            },
+            include: { deliveryItems: { include: { delivery: true } } },
+          })
+        ).some(
+          (c) =>
+            c.quantity -
+              c.deliveredQty -
+              c.cancelledQty -
+              c.deliveryItems
+                .filter((d) => d.delivery.status === 'OUT_FOR_DELIVERY')
+                .reduce((t, d) => t + d.quantity, 0) >
+            0,
+        ));
     const payments = [
       ...i.allocations.map((a) => ({ p: a.payment, applied: a.amount.toFixed(2) })),
       ...pending.map((p) => ({ p, applied: null })),
@@ -517,6 +555,8 @@ export class InvoicesService {
       })),
       canCancel,
       canCancelPieces,
+      canEditOrder: openInOrder,
+      orderHistory: await orderHistory(this.prisma, i.id),
       /** Shown before confirming "Cancel order": where the money paid would go (§21). */
       cancelRefund: canCancel ? splitOut(refundOf(i.allocations)) : null,
     };
@@ -572,7 +612,9 @@ export class InvoicesService {
         );
       // §21: back the way it was paid (cash to 5¢), the rest as store credit; a Finance sale: all of
       // it as store credit.
-      const normal = refundOf(i.allocations);
+      // A Finance sale, also one paid with a Finance sale's value (owner 2026-12-29, Q5).
+      const finance = await isFinanceLocked(tx, id);
+      const normal = refundOf(i.allocations, finance);
       const allToStoreCredit = input.advance === 'STORE_CREDIT';
       if (allToStoreCredit && normal.refunds.length && !(await this.approvals.isOwner(approvedBy)))
         throw new AppError(
@@ -597,9 +639,6 @@ export class InvoicesService {
       ].join(' · ');
       // Finance sale (client 2026-12-11, calculations §19): only the Owner's PIN may cancel it, and
       // everything paid (also by card or cash) becomes store credit, as for returns (§21).
-      const finance = await tx.payment.count({
-        where: { forInvoiceId: id, method: 'FINANCE', status: 'CONFIRMED' },
-      });
       if (finance) {
         if (!(await this.approvals.isOwner(approvedBy)))
           throw new AppError(

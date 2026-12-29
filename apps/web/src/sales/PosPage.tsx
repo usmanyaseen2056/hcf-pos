@@ -1,7 +1,7 @@
 import { formatMoney, money, percentOf, addDays, shopDate } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
 import { usePublicSettings, type Me } from '../api/session';
 import { Dialog } from '../components/Dialog';
@@ -22,11 +22,21 @@ import {
   type CatalogTile,
   type CustomerSummary,
   type Discount,
+  type EditOrderOptions,
   type PricedCart,
   type PricedLine,
 } from './api';
 import { AddDeliveryCompanyDialog } from './AddDeliveryCompanyDialog';
 import { CustomerDialog } from './CustomerDialog';
+import {
+  EditOrderReview,
+  NO_CHANGES,
+  OrderPieces,
+  editOrderBody,
+  hasChanges,
+  keptOf,
+  type OrderChanges,
+} from './EditOrder';
 import { timeWindowProblem } from './DeliveryWhenFields';
 import {
   DeliveryDialog,
@@ -83,18 +93,20 @@ const NO_DELIVERY: DeliveryWhen = {
  * The sale in progress survives moving to another screen or a reload (this browser tab only),
  * with its delivery date, time window and "Delivered by" (owner 2026-12-23).
  */
-function loadCart(): {
+function loadCart(key = KEY): {
   cart: Cart;
   customer: CustomerSummary | null;
   delivery: DeliveryWhen;
+  order?: OrderChanges;
 } {
   try {
-    const raw = sessionStorage.getItem(KEY);
+    const raw = sessionStorage.getItem(key);
     if (raw) {
       const saved = JSON.parse(raw) as {
         cart: Cart;
         customer: CustomerSummary | null;
         delivery?: Partial<DeliveryWhen>;
+        order?: OrderChanges;
       };
       return { ...saved, delivery: { ...NO_DELIVERY, ...saved.delivery } };
     }
@@ -170,8 +182,27 @@ export function revealInBox(box: HTMLElement, row: HTMLElement): void {
   if (delta !== 0) box.scrollTop += delta;
 }
 
-export function PosPage({ me }: { me: Me }) {
-  const saved = useMemo(() => loadCart(), []);
+/** "Edit order" (client 2026-12-29): the POS with the order's pieces at the top of the cart. */
+export function EditOrderPosPage({ me }: { me: Me }) {
+  const { id = '' } = useParams();
+  return <PosPage key={id} me={me} editOrder={id} />;
+}
+
+export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
+  // Editing an order keeps its own cart: the sale in progress is not touched.
+  const cartKey = editOrder ? `${KEY}-edit-order-${editOrder}` : KEY;
+  const saved = useMemo(() => loadCart(cartKey), [cartKey]);
+  const [order, setOrder] = useState<OrderChanges>(saved.order ?? NO_CHANGES);
+  const orderOptions = useQuery({
+    queryKey: ['edit-order', editOrder],
+    queryFn: () => api<EditOrderOptions>(`/invoices/${editOrder}/edit-order`),
+    enabled: !!editOrder,
+  });
+  const eo = orderOptions.data;
+  const [orderDiscountFor, setOrderDiscountFor] = useState<
+    EditOrderOptions['lines'][number] | null
+  >(null);
+  const [reviewing, setReviewing] = useState(false);
   const [cart, setCart] = useState<Cart>(saved.cart);
   const [chosen, setCustomer] = useState<CustomerSummary | null>(saved.customer);
   const [search, setSearch] = useState('');
@@ -243,9 +274,12 @@ export function PosPage({ me }: { me: Me }) {
     sessionStorage.setItem(EDIT_KEY, JSON.stringify(next));
     sessionStorage.removeItem(ESTIMATE_KEY);
   }
-  const presetCustomer = useCustomer(params.get('customer'));
+  const presetCustomer = useCustomer(eo ? eo.customer.id : params.get('customer'));
   // "New sale for this customer" / from an estimate: that customer until someone else is chosen.
-  const customer = chosen ?? (params.get('customer') ? (presetCustomer.data ?? null) : null);
+  // Editing an order: always the order's customer.
+  const customer = editOrder
+    ? (presetCustomer.data ?? null)
+    : (chosen ?? (params.get('customer') ? (presetCustomer.data ?? null) : null));
   const navigate = useNavigate();
   const qc = useQueryClient();
   const catalog = useCatalog();
@@ -265,8 +299,11 @@ export function PosPage({ me }: { me: Me }) {
   const showProfit = seeCost && !hideProfit;
 
   useEffect(() => {
-    sessionStorage.setItem(KEY, JSON.stringify({ cart, customer: chosen, delivery }));
-  }, [cart, chosen, delivery]);
+    sessionStorage.setItem(
+      cartKey,
+      JSON.stringify({ cart, customer: chosen, delivery, ...(editOrder ? { order } : {}) }),
+    );
+  }, [cart, chosen, delivery, cartKey, editOrder, order]);
 
   const categories = useMemo(
     () => ['All', ...new Set((catalog.data ?? []).map((t) => t.category))],
@@ -318,7 +355,11 @@ export function PosPage({ me }: { me: Me }) {
             skuId,
             quantity: 1,
             discount: null,
-            fulfilment: c.lines.some((l) => l.fulfilment === 'DELIVERY') ? 'DELIVERY' : 'PICKUP',
+            fulfilment: eo
+              ? eo.fulfilment
+              : c.lines.some((l) => l.fulfilment === 'DELIVERY')
+                ? 'DELIVERY'
+                : 'PICKUP',
           },
         ],
       };
@@ -337,8 +378,16 @@ export function PosPage({ me }: { me: Me }) {
     sessionStorage.removeItem(EDIT_KEY);
     sessionStorage.removeItem(ESTIMATE_KEY);
     setError(null);
-    sessionStorage.removeItem(KEY);
+    setOrder(NO_CHANGES);
+    sessionStorage.removeItem(cartKey);
   };
+  const stopEditingOrder = () => {
+    const back = eo?.startedFrom.id ?? editOrder;
+    clear();
+    void navigate(`/sales/invoices/${back}`);
+  };
+  const orderBody = eo ? editOrderBody(eo, order, cart.lines) : null;
+  const orderChanged = !!orderBody && hasChanges(orderBody);
 
   const token = approval && p && approval.priceKey === p.priceKey ? approval.token : null;
   const needsPin = !!p?.needsApproval && !token;
@@ -346,7 +395,11 @@ export function PosPage({ me }: { me: Me }) {
   // whole sale, given to every line. It used to be one choice per line, so a two-item delivery
   // showed "Delivery" twice in the cart.
   const hasDelivery = cart.lines.some((l) => l.fulfilment === 'DELIVERY');
-  const saleFulfilment: 'DELIVERY' | 'PICKUP' = hasDelivery ? 'DELIVERY' : 'PICKUP';
+  const saleFulfilment: 'DELIVERY' | 'PICKUP' = eo
+    ? eo.fulfilment
+    : hasDelivery
+      ? 'DELIVERY'
+      : 'PICKUP';
   // "Delivered by" (owner request A): picked by whoever schedules deliveries; a new company is
   // added only with the Settings permission (the server checks it too).
   const canPickDriver = me.permissions.includes('DELIVERY_MANAGE');
@@ -593,7 +646,7 @@ export function PosPage({ me }: { me: Me }) {
         <div className="sale-cart__head">
           <div className="sale-cart__title">
             <h2 className="card__title" style={{ margin: 0 }}>
-              Current sale
+              {editOrder ? `Edit order #${eo?.startedFrom.number ?? ''}` : 'Current sale'}
             </h2>
             {units > 0 && (
               <span className="sale-cart__count" data-testid="cart-count">
@@ -611,7 +664,21 @@ export function PosPage({ me }: { me: Me }) {
               </button>
             )}
           </div>
-          {editing && (
+          {editOrder && (
+            <p className="alert alert--warn small" data-testid="pos-editing-order">
+              Change how many of each piece, a discount, or tap products to add new items. The
+              invoices already issued do not change: a credit note and a new invoice are made.{' '}
+              <button type="button" className="btn btn--small" onClick={stopEditingOrder}>
+                Cancel edit
+              </button>
+            </p>
+          )}
+          {editOrder && orderOptions.isError && (
+            <p className="alert alert--danger small" role="alert">
+              {errorMessage(orderOptions.error)}
+            </p>
+          )}
+          {editing && !editOrder && (
             <p className="alert alert--warn small" data-testid="pos-editing-estimate">
               Editing estimate {editing.label}. Saving keeps the number {editing.label}; it goes
               back to Draft and must be approved again.{' '}
@@ -620,7 +687,7 @@ export function PosPage({ me }: { me: Me }) {
               </button>
             </p>
           )}
-          {estimateId && !editing && (
+          {estimateId && !editing && !editOrder && (
             <p className="alert alert--ok small" data-testid="pos-from-estimate">
               Making an estimate or sale from old estimate {estimate.data?.label ?? ''}: its items
               are in the cart and can be changed.
@@ -648,13 +715,15 @@ export function PosPage({ me }: { me: Me }) {
                 </span>
               )}
             </div>
-            <button
-              type="button"
-              className="btn btn--small"
-              onClick={() => setChoosingCustomer(true)}
-            >
-              {customer ? 'Change / New' : 'Choose customer'}
-            </button>
+            {!editOrder && (
+              <button
+                type="button"
+                className="btn btn--small"
+                onClick={() => setChoosingCustomer(true)}
+              >
+                {customer ? 'Change / New' : 'Choose customer'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -668,13 +737,30 @@ export function PosPage({ me }: { me: Me }) {
           </div>
         )}
         <div className="cart__body sale-cart__lines" data-testid="cart-body">
-          {/* Problems first: on a small screen they are seen without scrolling the cart. */}
-          {p?.problems.map((x) => (
-            <p key={x} className="alert alert--danger small" role="alert">
-              {x}
+          {eo && (
+            <OrderPieces
+              options={eo}
+              changes={order}
+              onKeep={(componentId, keep) =>
+                setOrder((o) => ({ ...o, keeps: { ...o.keeps, [componentId]: keep } }))
+              }
+              onDiscount={setOrderDiscountFor}
+            />
+          )}
+          {eo && cart.lines.length > 0 && (
+            <p className="label" style={{ margin: '8px 0 0' }}>
+              New items
             </p>
-          ))}
-          {p?.needsApproval && (
+          )}
+          {/* Problems first: on a small screen they are seen without scrolling the cart. */}
+          {/* Editing an order: the review checks stock and prices with the pieces taken off. */}
+          {!editOrder &&
+            p?.problems.map((x) => (
+              <p key={x} className="alert alert--danger small" role="alert">
+                {x}
+              </p>
+            ))}
+          {!editOrder && p?.needsApproval && (
             <p className={`alert ${token ? 'alert--ok' : 'alert--danger'} small`} role="status">
               {token
                 ? `Approved by ${approval?.by}.`
@@ -686,8 +772,11 @@ export function PosPage({ me }: { me: Me }) {
               )}
             </p>
           )}
-          {cart.lines.length === 0 && (
+          {cart.lines.length === 0 && !editOrder && (
             <p className="muted sale-cart__empty">The sale is empty. Tap a product.</p>
+          )}
+          {cart.lines.length === 0 && editOrder && (
+            <p className="muted small">Tap a product to add a new item to the order.</p>
           )}
           {cart.lines.map((line, i) => {
             const pl = p?.lines[i];
@@ -736,7 +825,7 @@ export function PosPage({ me }: { me: Me }) {
           )}
         </div>
 
-        {cart.lines.length > 0 && (
+        {cart.lines.length > 0 && !editOrder && (
           <div className="sale-cart__options">
             {/* One row of compact buttons (owner 2026-12-23): fulfilment, bill discount, due, note. */}
             <div
@@ -836,7 +925,7 @@ export function PosPage({ me }: { me: Me }) {
         )}
 
         <div className="cart__foot sale-cart__foot">
-          {cart.lines.length > 0 && p && (
+          {cart.lines.length > 0 && p && !editOrder && (
             <Totals p={p} units={units} hasDelivery={hasDelivery} showProfit={showProfit} />
           )}
           {error && (
@@ -844,7 +933,26 @@ export function PosPage({ me }: { me: Me }) {
               {error}
             </p>
           )}
-          <div className="sale-cart__buttons">
+          {editOrder && (
+            <div className="sale-cart__buttons">
+              <button type="button" className="btn sale-cart__clear" onClick={stopEditingOrder}>
+                Cancel edit
+              </button>
+              <button
+                type="button"
+                className="btn btn--primary sale-cart__confirm"
+                data-testid="edit-order-review"
+                disabled={!eo || !orderChanged || busy}
+                onClick={() => {
+                  setError(null);
+                  setReviewing(true);
+                }}
+              >
+                Review changes
+              </button>
+            </div>
+          )}
+          <div className="sale-cart__buttons" style={editOrder ? { display: 'none' } : undefined}>
             <button type="button" className="btn sale-cart__clear" onClick={clear}>
               Clear
             </button>
@@ -1077,6 +1185,42 @@ export function PosPage({ me }: { me: Me }) {
             </button>
           </div>
         </Dialog>
+      )}
+      {orderDiscountFor && (
+        <DiscountDialog
+          title={`Discount — ${orderDiscountFor.description}`}
+          base={money(orderDiscountFor.unitPrice)
+            .times(keptOf(order, orderDiscountFor.pieces[0]!))
+            .toFixed(2)}
+          value={
+            orderDiscountFor.lineId in order.discounts
+              ? order.discounts[orderDiscountFor.lineId]!
+              : orderDiscountFor.discount
+          }
+          onClose={() => setOrderDiscountFor(null)}
+          onSave={(d) => {
+            const lineId = orderDiscountFor.lineId;
+            setOrder((o) => ({ ...o, discounts: { ...o.discounts, [lineId]: d } }));
+            setOrderDiscountFor(null);
+          }}
+        />
+      )}
+      {reviewing && editOrder && orderBody && (
+        <EditOrderReview
+          invoiceId={editOrder}
+          body={orderBody}
+          onClose={() => setReviewing(false)}
+          onSaved={async (r) => {
+            const back = eo?.startedFrom.id ?? editOrder;
+            setReviewing(false);
+            clear();
+            await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
+            await qc.invalidateQueries({ queryKey: ['edit-order'] });
+            if (r.newInvoice && money(r.toPay).greaterThan(0))
+              void navigate(`/sales/invoices/${r.newInvoice.id}/pay`);
+            else void navigate(`/sales/invoices/${r.newInvoice?.id ?? back}`);
+          }}
+        />
       )}
       {askPin && p && (
         <ApprovalDialog

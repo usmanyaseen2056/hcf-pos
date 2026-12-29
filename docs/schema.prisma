@@ -111,6 +111,7 @@ enum CreditReason {
   CANCELLATION
   CORRECTION
   PIECES_CANCELLED // some pieces not delivered yet cancelled (client 2026-12-28)
+  ORDER_EDITED // "Edit order": pieces taken off, new invoice for the changes (client 2026-12-29)
 }
 
 enum PaymentMethod {
@@ -320,6 +321,8 @@ model User {
   approvedLines            InvoiceLine[]           @relation("InvoiceLine_approvedById")
   creditNotesCreated       CreditNote[]            @relation("CreditNote_createdById")
   creditNotesApproved      CreditNote[]            @relation("CreditNote_approvedById")
+  orderEditsMade           OrderEdit[]             @relation("OrderEdit_createdById")
+  orderEditsApproved       OrderEdit[]             @relation("OrderEdit_approvedById")
   refunds                  Refund[]                @relation("Refund_processedById")
   deliveryUpdates          DeliveryStatusHistory[] @relation("DeliveryStatusHistory_userId")
   purchaseOrders           PurchaseOrder[]         @relation("PurchaseOrder_createdById")
@@ -1074,6 +1077,9 @@ model Invoice {
   fromEstimate  Estimate?           @relation("Estimate_invoiceId")
   quotation     Quotation?          @relation("Invoice_quotationId", fields: [quotationId], references: [id])
   exchangesInto Exchange[]          @relation("Exchange_newInvoiceId")
+  orderEdits    OrderEdit[]         @relation("OrderEdit_orderInvoiceId") // this invoice is the order's first
+  editsStarted  OrderEdit[]         @relation("OrderEdit_startedFromId")
+  madeByEdit    OrderEdit?          @relation("OrderEdit_newInvoiceId")
   returnRecords ReturnRecord[]      @relation("ReturnRecord_invoiceId")
 
   @@index([customerId, issuedAt])
@@ -1155,6 +1161,8 @@ model CreditNote {
   createdBy    User             @relation("CreditNote_createdById", fields: [createdById], references: [id])
   approvedBy   User?            @relation("CreditNote_approvedById", fields: [approvedById], references: [id])
   returnRecord ReturnRecord?    @relation("ReturnRecord_creditNoteId")
+  orderEditId  String?          @db.Uuid // made by "Edit order" (client 2026-12-29)
+  orderEdit    OrderEdit?       @relation(fields: [orderEditId], references: [id])
 }
 
 model CreditNoteLine {
@@ -1212,6 +1220,8 @@ model Payment {
   financeCompany      FinanceCompany?     @relation(fields: [financeCompanyId], references: [id])
   financeReceivedBy   User?               @relation("Payment_financeReceivedById", fields: [financeReceivedById], references: [id])
   workstation         Workstation?        @relation("Payment_workstationId", fields: [workstationId], references: [id])
+
+  orderEditCredit OrderEdit? @relation("OrderEdit_creditPaymentId")
 
   @@index([receivedAt])
   @@index([forInvoiceId])
@@ -1659,4 +1669,30 @@ model DriveFile {
   driveId    String
   uploadedAt DateTime @db.Timestamptz(3)
   sizeBytes  BigInt?
+}
+
+/// "Edit order" (client 2026-12-29, calculations §23): the issued invoices never change; the pieces
+/// taken off go on credit notes (one per invoice they were on) and the new or changed items on one
+/// new invoice. The order = its first invoice + every invoice made by an edit of it.
+model OrderEdit {
+  id              String       @id @default(uuid()) @db.Uuid
+  at              DateTime     @default(now()) @db.Timestamptz(3)
+  orderInvoiceId  String       @db.Uuid // the order's first invoice
+  startedFromId   String       @db.Uuid // the invoice "Edit order" was pressed on
+  newInvoiceId    String?      @unique @db.Uuid // null when only pieces were taken off
+  creditPaymentId String?      @unique @db.Uuid // the store-credit payment of the credit on the new invoice
+  reason          String
+  note            String?
+  changes         Json // ["Removed 1 × Oslo Coffee Table — Walnut (#184)", …] for the order history
+  createdById     String       @db.Uuid
+  approvedById    String       @db.Uuid
+  orderInvoice    Invoice      @relation("OrderEdit_orderInvoiceId", fields: [orderInvoiceId], references: [id])
+  startedFrom     Invoice      @relation("OrderEdit_startedFromId", fields: [startedFromId], references: [id])
+  newInvoice      Invoice?     @relation("OrderEdit_newInvoiceId", fields: [newInvoiceId], references: [id])
+  creditPayment   Payment?     @relation("OrderEdit_creditPaymentId", fields: [creditPaymentId], references: [id])
+  createdBy       User         @relation("OrderEdit_createdById", fields: [createdById], references: [id])
+  approvedBy      User         @relation("OrderEdit_approvedById", fields: [approvedById], references: [id])
+  creditNotes     CreditNote[]
+
+  @@index([orderInvoiceId])
 }

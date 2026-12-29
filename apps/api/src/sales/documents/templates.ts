@@ -183,6 +183,10 @@ export interface InvoiceDoc {
   paymentDue?: string | null;
   /** Made from an estimate (client 2026-12-12): "E-18". */
   fromEstimate?: string | null;
+  /** Made by "Edit order" (client 2026-12-29): "Invoice #184 (credit note CN-15)". */
+  orderChange?: string | null;
+  /** Pieces of this invoice changed by an edit: "Order changed on …: credit note CN-15, new invoice #210". */
+  changed?: string[];
   /** The delivery company or driver with phone (client 2026-12-12), under the delivery date. */
   deliveredBy?: string | null;
   /** "Note on invoice", typed at checkout (client 2026-12-20): the Special Note box; null = none. */
@@ -365,6 +369,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
     meta: [
       ['Invoice Number', String(d.number)],
       ...(d.fromEstimate ? ([['From Estimate', d.fromEstimate]] as [string, string][]) : []),
+      ...(d.orderChange ? ([['Order Change For', d.orderChange]] as [string, string][]) : []),
       ['Invoice Date', d.date],
       ...(d.paymentDue ? ([['Payment Due', d.paymentDue]] as [string, string][]) : []),
       ['Delivery Date', d.deliveryDate],
@@ -388,7 +393,9 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
     ],
     notice: d.cancelled
       ? '<strong>CANCELLED</strong> — this invoice was cancelled by a credit note.'
-      : null,
+      : d.changed?.length
+        ? d.changed.map((c) => esc(c)).join('<br>')
+        : null,
   });
 }
 

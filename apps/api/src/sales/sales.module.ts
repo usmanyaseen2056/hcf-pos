@@ -9,6 +9,7 @@ import { PdfService } from './documents/pdf.service.js';
 import { EmailService } from './email.service.js';
 import { FinanceService } from './finance.service.js';
 import { CancelPiecesService } from './cancel-pieces.service.js';
+import { EditOrderService } from './edit-order.service.js';
 import { InvoicesService } from './invoices.service.js';
 import { JobsService } from './jobs.service.js';
 import { PaymentsService } from './payments.service.js';
@@ -28,6 +29,7 @@ import { ServicesService } from './services.service.js';
     SalesService,
     InvoicesService,
     CancelPiecesService,
+    EditOrderService,
     PdfService,
     DocumentsService,
     EmailService,

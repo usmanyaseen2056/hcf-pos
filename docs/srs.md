@@ -473,6 +473,15 @@ service and no live remote dashboard.
   the new total goes back (store credit → store credit, then e-Transfer, card, cash last), or all to
   store credit (Owner). The delivery charge stays unless no piece is left to deliver and the Owner
   credits it. Finance sale: Owner only, store credit only. Reserved stock goes back to Available.
+- **Edit order** *(client 2026-12-29; calculations §23)*: on the invoice page, "Edit order" opens
+  the sale screen with the order's pieces not delivered yet: fewer, more, a new discount, or new
+  items. Saving (reason + PIN of someone with the `EDIT_ORDER` permission, default Owner + Manager)
+  makes a credit note per invoice pieces come off and one new invoice with only what is new or
+  changed; the credit lowers the old balance first, then pays the new invoice, the rest goes back
+  as in §22. Delivered and out-for-delivery pieces are locked; sets may only lose pieces; services
+  and the delivery charge stay. Finance sales (and invoices paid with their value): Owner only,
+  store credit only. The original invoice and its edit invoices are one order: each shows an
+  "Order history" box; the sales list shows "edited ×N".
 
 ## 5.5 Deliveries
 

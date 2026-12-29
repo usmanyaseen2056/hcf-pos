@@ -20,7 +20,7 @@ export const SALE_APPROVAL_TTL_MS = 60 * 60 * 1000;
 export const MAX_WRONG_PINS = 5;
 export const PIN_BLOCK_MS = 15 * 60 * 1000;
 
-export type ApproverPermission = 'APPROVE_DISCOUNT' | 'STOCK_MANAGE' | 'RETURNS';
+export type ApproverPermission = 'APPROVE_DISCOUNT' | 'STOCK_MANAGE' | 'RETURNS' | 'EDIT_ORDER';
 
 /** Approvals of returns and exchanges (Phase 07) need someone with the Returns permission. */
 const PERMISSION_OF_ACTION: Record<string, ApproverPermission> = { RETURN: 'RETURNS' };

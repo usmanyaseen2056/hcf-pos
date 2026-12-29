@@ -41,6 +41,7 @@ import { customerName, invoiceOwing, methodLabel } from './customers.service.js'
 import { PaymentsService } from './payments.service.js';
 import { priceCart } from './pricing.js';
 import { ConfirmSchema, SalesService, type ConfirmInput } from './sales.service.js';
+import { isFinanceLocked } from './finance-lock.js';
 import { invoiceServices } from './services.service.js';
 import { requireBusiness } from '../settings/require-business.js';
 
@@ -151,6 +152,7 @@ export class ReturnsService {
   /** What can be returned from an invoice, and how money could go back. */
   async returnable(invoiceId: string) {
     const i = await this.loadInvoice(this.prisma, invoiceId);
+    const finance = await isFinanceLocked(this.prisma, i.id);
     const settings = await requireBusiness(this.prisma);
     const tz = settings.timeZone;
     const today = shopDate(this.clock.now(), tz);
@@ -191,17 +193,10 @@ export class ReturnsService {
       services: i.lines
         .filter((l) => l.lineType === 'SERVICE')
         .map((l) => ({ description: l.description, amount: l.lineTotal.toFixed(2) })),
-      refundMethods: ReturnsService.isFinanceSale(i) ? [] : this.refundableByMethod(i),
+      refundMethods: finance ? [] : this.refundableByMethod(i),
       /** Paid (partly) by Finance: no returns; only the Owner may allow one, as store credit. */
-      financeSale: ReturnsService.isFinanceSale(i),
+      financeSale: finance,
     };
-  }
-
-  /** Client 2026-12-11 (calculations §19): an invoice with any Finance payment. */
-  static isFinanceSale(i: { allocations: { payment: { method: string; status: string } }[] }) {
-    return i.allocations.some(
-      (a) => a.payment.method === 'FINANCE' && a.payment.status === 'CONFIRMED',
-    );
   }
 
   private deliveryRefunded(i: Awaited<ReturnType<ReturnsService['loadInvoice']>>) {
@@ -335,7 +330,8 @@ export class ReturnsService {
     const isOwner = async () => (await this.permissions.effective(approver)).has(OWNER_PERMISSION);
     // Finance sale (client 2026-12-11): no returns. Only the Owner's PIN allows one, and the money
     // goes back only as store credit (an exchange: only to the new invoice).
-    const finance = ReturnsService.isFinanceSale(i);
+    // Also an invoice paid with a Finance sale's value (owner 2026-12-29, Q5).
+    const finance = await isFinanceLocked(this.prisma, i.id);
     if (finance) {
       if (!(await isOwner()))
         throw new AppError(
