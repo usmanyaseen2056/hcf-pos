@@ -51,6 +51,7 @@ the API is bypassed (run SQL directly in the test).
 4e. **Supplier files are never deleted** *(client request 2026-12-08)* — `SupplierFile`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception. A file is deactivated (`isActive`, `deactivatedAt`, `deactivatedById`) and can be shown again; the file itself stays in `DATA_DIR` (in backups).
 4g. **Services are never deleted** *(2026-12-13)* — `Service`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception (set inactive instead); `"defaultPrice" >= 0`.
 4f. **Finance companies are never deleted** *(2026-12-11)* — `FinanceCompany`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception (set inactive instead).
+4h. **Order edits are never deleted** *(client 2026-12-29, calculations §23)* — `OrderEdit`: `BEFORE DELETE` and `BEFORE TRUNCATE` → raise exception. One row per "Edit order": the order's first invoice, the invoice it was started from, the new invoice (if any), the store-credit payment of the credit used, and its credit notes (`CreditNote.orderEditId`, reason `ORDER_EDITED`).
 5. **Store credit never negative** — after insert on `StoreCreditTransaction`: Σ amount for the customer ≥ 0.
 6. **Set availability is never stored** — no trigger needed; document only.
 7. **A set is built from single items** *(2026-12-07, calculations §18)* — on `SetItem`: the set is a

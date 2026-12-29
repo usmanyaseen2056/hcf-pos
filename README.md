@@ -361,6 +361,12 @@ stopped database does.
   with the same invoice number. The credit lowers the balance first; the rest goes back (store
   credit, e-Transfer, card, cash last) or all to store credit (Owner). Delivery stays unless no piece
   is left to deliver and the Owner credits it.
+- **Edit order** (permission "Edit order", default Owner + Manager; a Cashier can start it and a
+  Manager/Owner PIN saves it; client 2026-12-29, calculations §23): the sale screen with the order's
+  pieces not delivered yet — fewer, more, a new discount or new items. A credit note per invoice
+  pieces come off and one new invoice with only what is new or changed; the credit lowers the old
+  balance first, then pays the new invoice. Every invoice of an edited order shows "Order history";
+  the sales list shows "edited ×N".
 - **Email** (optional): set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` in `.env` (see
   `.env.example`). Emails wait in a queue and go out by themselves when the internet works; without
   the settings they stay "Queued — email is not set up". Never blocks a sale.

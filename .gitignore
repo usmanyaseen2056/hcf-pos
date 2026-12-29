@@ -25,3 +25,6 @@ HANDOFF.md
 # Online demo secrets (pnpm demo:share)
 apps/demo.env
 apps/demo-db.password
+
+# graphify knowledge-graph output (local only)
+graphify-out/

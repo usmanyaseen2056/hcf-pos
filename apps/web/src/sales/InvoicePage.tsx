@@ -21,6 +21,7 @@ import { amountText } from '../numbers';
 import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
 import { CancelPiecesDialog, cancelledText, creditReason } from './CancelPiecesDialog';
+import { OrderHistoryBox } from './EditOrder';
 
 const ACTION: Record<string, string> = {
   SALE_CREATED: 'Order confirmed & invoice issued',
@@ -34,6 +35,7 @@ const ACTION: Record<string, string> = {
   PICKED_UP: 'Picked up',
   ORDER_CANCELLED: 'Order cancelled',
   PIECES_CANCELLED: 'Some pieces cancelled',
+  ORDER_EDITED: 'Order edited',
   REFUND_GIVEN: 'Refund',
   RETURN_RECORDED: 'Return',
   EMAIL_QUEUED: 'Email queued',
@@ -468,6 +470,24 @@ export function InvoicePage({ me }: { me: Me }) {
             </p>
             <Link to={`/customers?id=${i.customer.id}`}>Open customer profile →</Link>
           </section>
+
+          {i.orderHistory && <OrderHistoryBox history={i.orderHistory} />}
+
+          {i.canEditOrder && (can('EDIT_ORDER') || can('SALE_CREATE')) && (
+            <section className="card stack">
+              <h3 className="card__title" style={{ margin: 0 }}>
+                Edit order
+              </h3>
+              <p className="muted small" style={{ margin: 0 }}>
+                Change, remove or add items not delivered yet
+                {i.orderHistory ? ' (from every invoice of this order)' : ''}. A credit note and a
+                new invoice are made; a Manager or Owner PIN is needed.
+              </p>
+              <Link className="btn" data-testid="edit-order" to={`/sales/invoices/${i.id}/edit`}>
+                Edit order
+              </Link>
+            </section>
+          )}
 
           {i.creditNotes.length > 0 && (
             <section className="card">

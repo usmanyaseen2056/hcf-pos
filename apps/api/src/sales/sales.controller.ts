@@ -37,6 +37,7 @@ import {
   CancelPiecesSchema,
   CancelPiecesService,
 } from './cancel-pieces.service.js';
+import { EditOrderPreviewSchema, EditOrderSchema, EditOrderService } from './edit-order.service.js';
 import { CancelSchema, InvoicesService, type ListFilter } from './invoices.service.js';
 import { PaymentSchema, PaymentsService, SplitSchema } from './payments.service.js';
 import { ServiceSchema, ServicesService } from './services.service.js';
@@ -68,6 +69,8 @@ class SplitDto extends zodDto(
 class CancelDto extends zodDto(CancelSchema) {}
 class CancelPiecesPreviewDto extends zodDto(CancelPiecesPreviewSchema) {}
 class CancelPiecesDto extends zodDto(CancelPiecesSchema) {}
+class EditOrderPreviewDto extends zodDto(EditOrderPreviewSchema) {}
+class EditOrderDto extends zodDto(EditOrderSchema) {}
 class FinanceCompanyDto extends zodDto(FinanceCompanySchema) {}
 class ServiceDto extends zodDto(ServiceSchema) {}
 class FinanceReceivedDto extends zodDto(FinanceReceivedSchema) {}
@@ -142,6 +145,7 @@ export class SalesController {
     private readonly email: EmailService,
     private readonly returns: ReturnsService,
     private readonly cancelPieces: CancelPiecesService,
+    private readonly editOrder: EditOrderService,
     private readonly finance: FinanceService,
     private readonly services: ServicesService,
     private readonly prisma: PrismaService,
@@ -472,6 +476,36 @@ export class SalesController {
     @Auth() auth: AuthContext,
   ) {
     return this.invoices.cancel(id, body, auth);
+  }
+
+  // ── Edit order (client 2026-12-29, calculations §23). Anyone who sells may start; saving needs
+  // the PIN of someone with "Edit order" (checked in the service). ──
+  @RequirePermission('EDIT_ORDER', 'SALE_CREATE')
+  @Get('invoices/:id/edit-order')
+  editOrderOptions(@Param('id', ParseUUIDPipe) id: string) {
+    return this.editOrder.options(id);
+  }
+
+  @RequirePermission('EDIT_ORDER', 'SALE_CREATE')
+  @Post('invoices/:id/edit-order/preview')
+  @HttpCode(200)
+  editOrderPreview(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: EditOrderPreviewDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.editOrder.preview(id, body, auth);
+  }
+
+  @RequirePermission('EDIT_ORDER', 'SALE_CREATE')
+  @Post('invoices/:id/edit-order')
+  @HttpCode(200)
+  editOrderSave(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: EditOrderDto,
+    @Auth() auth: AuthContext,
+  ) {
+    return this.editOrder.save(id, body, auth);
   }
 
   // ── Cancel some pieces (client 2026-12-28, calculations §22): Manager/Owner PIN in the body. ──

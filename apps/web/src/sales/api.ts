@@ -301,6 +301,115 @@ export interface InvoiceDetail {
   canCancelPieces: boolean;
   /** Where the money paid goes when the order is cancelled (worked out by the server). */
   cancelRefund: CancelSplit | null;
+  /** Edit order (client 2026-12-29): something of the whole order is still to come. */
+  canEditOrder: boolean;
+  /** The order's invoices and edits, when it was edited (owner 2026-12-29). */
+  orderHistory: OrderHistory | null;
+}
+
+export interface OrderHistory {
+  orderInvoiceId: string;
+  editedTimes: number;
+  entries: {
+    invoiceId: string | null;
+    number: number | null;
+    at: string;
+    total: string | null;
+    changes: string[];
+    creditNotes: string[];
+    latest: boolean;
+    current: boolean;
+  }[];
+}
+
+type CartDiscount = { type: 'PERCENT' | 'AMOUNT'; value: string } | null;
+
+/** GET /invoices/:id/edit-order: the order's pieces (client 2026-12-29, calculations §23). */
+export interface EditOrderOptions {
+  startedFrom: { id: string; number: number };
+  orderInvoiceId: string;
+  customer: { id: string; name: string };
+  invoices: { id: string; number: number }[];
+  lines: {
+    invoiceId: string;
+    invoiceNumber: number;
+    lineId: string;
+    kind: 'ITEM' | 'SET' | 'SERVICE';
+    description: string;
+    colour: string | null;
+    code: string | null;
+    quantity: number;
+    unitPrice: string;
+    discount: CartDiscount;
+    lineTotal: string;
+    fulfilment: 'DELIVERY' | 'PICKUP' | null;
+    note: string | null;
+    pieces: {
+      componentId: string;
+      pieceName: string;
+      code: string;
+      colour: string;
+      quantity: number;
+      deliveredQty: number;
+      cancelledQty: number;
+      returnedQty: number;
+      open: number;
+      outForDelivery: number;
+      onDelivery: string[];
+    }[];
+    editable: boolean;
+    locked: string | null;
+  }[];
+  fulfilment: 'DELIVERY' | 'PICKUP';
+  newItemsDelivery: string | null;
+  financeSale: boolean;
+  canEdit: boolean;
+  history: OrderHistory | null;
+}
+
+/** POST /invoices/:id/edit-order/preview. */
+export interface EditOrderPreview {
+  creditNotes: {
+    invoiceId: string;
+    invoiceNumber: number;
+    lines: { description: string; quantity: number; amount: string }[];
+    subtotal: string;
+    taxTotal: string;
+    total: string;
+    toBalance: string;
+    used: string;
+    refunds: {
+      method: string;
+      label: string;
+      amount: string;
+      cashRounding: string;
+      refund: string;
+    }[];
+    storeCredit: string;
+  }[];
+  newInvoice: {
+    lines: {
+      description: string;
+      detail: string;
+      quantity: number;
+      unitPrice: string;
+      discountAmount: string;
+      lineTotal: string;
+      carried: boolean;
+      check: 'ok' | 'needsPin' | 'blocked';
+    }[];
+    totals: { subtotal: string; taxTotal: string; total: string; deliveryCharge: string };
+    needsApproval: boolean;
+    ownerApprovalOnly: boolean;
+    problems: string[];
+  } | null;
+  changes: string[];
+  creditTotal: string;
+  creditUsed: string;
+  toPay: string;
+  back: string;
+  financeSale: boolean;
+  ownerChoiceMatters: boolean;
 }
 
 /** GET /invoices/:id/cancel-pieces: the pieces that can be cancelled (client 2026-12-28). */
@@ -468,12 +577,17 @@ export const useCustomer = (id: string | null) =>
 export const useInvoice = (id: string) =>
   useQuery({ queryKey: ['invoice', id], queryFn: () => api<InvoiceDetail>(`/invoices/${id}`) });
 
-export const useApprovers = (ownerOnly = false) =>
+export const useApprovers = (ownerOnly = false, permission: 'EDIT_ORDER' | null = null) =>
   useQuery({
-    queryKey: ['approvers', 'APPROVE_DISCOUNT', ownerOnly],
+    queryKey: ['approvers', permission ?? 'APPROVE_DISCOUNT', ownerOnly],
     queryFn: () =>
       api<{ id: string; fullName: string; role: string }[]>(
-        `/approvals/approvers${ownerOnly ? '?ownerOnly=1' : ''}`,
+        `/approvals/approvers?${[
+          permission ? `for=${permission}` : '',
+          ownerOnly ? 'ownerOnly=1' : '',
+        ]
+          .filter(Boolean)
+          .join('&')}`,
       ),
   });
 

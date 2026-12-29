@@ -181,14 +181,16 @@ export class SalesService {
     by: AuthContext,
     from: {
       quotationId?: string;
-      fixed?: FixedPrice[];
+      fixed?: (FixedPrice | undefined)[];
       billDiscountAmount?: string;
+      /** "Edit order": only the lines marked approved skip the limit check (not the whole sale). */
+      checkLimits?: boolean;
     },
   ) {
     const customer = await tx.customer.findUnique({ where: { id: input.customerId } });
     if (!customer?.isActive) throw refuse('NO_CUSTOMER', 'Choose an active customer.');
     const priced = await priceCart(tx, input, by, this.clock.now(), {
-      ...(from.fixed ? { fixed: from.fixed, skipLimitCheck: true } : {}),
+      ...(from.fixed ? { fixed: from.fixed, skipLimitCheck: !from.checkLimits } : {}),
       ...(from.billDiscountAmount !== undefined
         ? { billDiscountAmount: from.billDiscountAmount }
         : {}),

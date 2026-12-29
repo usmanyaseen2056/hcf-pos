@@ -23,7 +23,9 @@ export class ApprovalsController {
   @Get('approvers')
   approvers(@Query('for') permission?: string, @Query('ownerOnly') ownerOnly?: string) {
     return this.approvals.approvers(
-      permission === 'STOCK_MANAGE' || permission === 'RETURNS' ? permission : 'APPROVE_DISCOUNT',
+      permission === 'STOCK_MANAGE' || permission === 'RETURNS' || permission === 'EDIT_ORDER'
+        ? permission
+        : 'APPROVE_DISCOUNT',
       ownerOnly === '1',
     );
   }

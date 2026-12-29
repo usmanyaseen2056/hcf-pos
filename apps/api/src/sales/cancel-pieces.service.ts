@@ -36,6 +36,7 @@ import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { customerName, invoiceOwing, methodLabel } from './customers.service.js';
 import { longDate } from './documents/documents.service.js';
+import { isFinanceLocked } from './finance-lock.js';
 import { invoiceServices } from './services.service.js';
 
 export const CANCEL_PIECES_REASONS = [
@@ -79,7 +80,7 @@ export type CancelPiecesInput = z.output<typeof CancelPiecesSchema>;
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
 const OPEN_PO = ['DRAFT', 'SENT', 'PARTIALLY_RECEIVED'];
 
-type Loaded = Awaited<ReturnType<CancelPiecesService['load']>>;
+export type Loaded = Awaited<ReturnType<CancelPiecesService['load']>>;
 type Component = Loaded['lines'][number]['components'][number];
 
 /**
@@ -103,12 +104,12 @@ export function cancellable(c: Component) {
   };
 }
 
-const deliveryName = (d: { number: number; type: string; scheduledDate: Date | null }) =>
+export const deliveryName = (d: { number: number; type: string; scheduledDate: Date | null }) =>
   `${d.type === 'PICKUP' ? 'pickup' : 'delivery'} DN-${d.number}${
     d.scheduledDate ? ` (${longDate(d.scheduledDate, 'UTC')})` : ''
   }`;
 
-function label(i: Loaded, componentId: string) {
+export function label(i: Loaded, componentId: string) {
   const l = i.lines.find((x) => x.components.some((c) => c.id === componentId))!;
   const c = l.components.find((x) => x.id === componentId)!;
   return l.lineType === 'SET' ? `${l.description} — ${c.pieceName}` : l.description;
@@ -123,7 +124,7 @@ export class CancelPiecesService {
     private readonly clock: Clock,
   ) {}
 
-  private async load(db: Tx | PrismaService, invoiceId: string) {
+  async load(db: Tx | PrismaService, invoiceId: string) {
     const i = await db.invoice.findUnique({
       where: { id: invoiceId },
       include: {
@@ -155,14 +156,8 @@ export class CancelPiecesService {
     );
   }
 
-  private static isFinanceSale(i: Loaded) {
-    return i.allocations.some(
-      (a) => a.payment.method === 'FINANCE' && a.payment.status === 'CONFIRMED',
-    );
-  }
-
   /** Per method used on the invoice: what can still go back by it (paid − already given back). */
-  private async available(db: Tx | PrismaService, i: Loaded) {
+  async available(db: Tx | PrismaService, i: Loaded) {
     const paid = (m: PaymentMethod) =>
       sum(
         i.allocations
@@ -233,17 +228,19 @@ export class CancelPiecesService {
       balance: i.status === 'CANCELLED' ? '0.00' : invoiceOwing(i).toFixed(2),
       deliveryCharge: i.deliveryCharge.toFixed(2),
       deliveryAlreadyRefunded: CancelPiecesService.deliveryRefunded(i),
-      financeSale: CancelPiecesService.isFinanceSale(i),
+      financeSale: await isFinanceLocked(this.prisma, i.id),
       pieces,
       canCancelPieces: i.status !== 'CANCELLED' && pieces.some((p) => p.cancellable > 0),
     };
   }
 
   /** The credit note for these pieces (§7) and where the money goes (§22). */
-  private async compute(
+  async compute(
     db: Tx | PrismaService,
     i: Loaded,
     input: z.output<typeof CancelPiecesPreviewSchema>,
+    /** "Edit order": every piece may go (they come back on the new invoice). */
+    options: { orderEdit?: boolean } = {},
   ) {
     if (i.status === 'CANCELLED') throw refuse('INVOICE_CANCELLED', 'This invoice is cancelled.');
     const components = i.lines.flatMap((l) => l.components);
@@ -266,7 +263,7 @@ export class CancelPiecesService {
     const everything = components.every(
       (c) => c.deliveredQty === 0 && c.cancelledQty === 0 && qtyOf(c.id) === c.quantity,
     );
-    if (everything && i.creditNotes.length === 0)
+    if (everything && i.creditNotes.length === 0 && !options.orderEdit)
       throw refuse(
         'USE_CANCEL_ORDER',
         'Every piece is chosen: use “Cancel order” to cancel the whole order (it also credits the delivery).',
@@ -307,7 +304,8 @@ export class CancelPiecesService {
     const toBalance = round2(note.total.lessThan(owing) ? note.total : owing);
     const back = round2(note.total.minus(toBalance));
     const available = await this.available(db, i);
-    const finance = CancelPiecesService.isFinanceSale(i);
+    // Also an invoice paid with a Finance sale's value (owner 2026-12-29, Q5).
+    const finance = await isFinanceLocked(db, i.id);
     const normal = partialCancelRefund({ amount: back, available });
     const split = input.allToStoreCredit
       ? partialCancelRefund({ amount: back, available, allToStoreCredit: true })
@@ -315,7 +313,7 @@ export class CancelPiecesService {
     return { components, note, toBalance, back, split, normal, finance, deliveryOffered, qtyOf };
   }
 
-  private static splitOut(split: ReturnType<typeof partialCancelRefund>) {
+  static splitOut(split: ReturnType<typeof partialCancelRefund>) {
     return {
       refunds: split.refunds.map((r) => ({
         method: r.method,
@@ -378,7 +376,7 @@ export class CancelPiecesService {
           'An e-Transfer for this invoice is still pending: confirm it or mark it not received first.',
         );
       const r = await this.compute(tx, i, input);
-      const { note, split, back, toBalance, components } = r;
+      const { note, split, back, toBalance } = r;
       if (input.totalShown && !money(input.totalShown).equals(note.total))
         throw refuse(
           'CHANGED',
@@ -400,178 +398,16 @@ export class CancelPiecesService {
       if (input.refundDelivery)
         ownerOnly('OWNER_ONLY_DELIVERY', 'Only the Owner (PIN) may credit the delivery charge.');
 
-      let creditNoteLabel: string | null = null;
-      let creditNoteId: string | null = null;
-      if (note.creditNoteNeeded) {
-        const rows = [
-          ...input.items.map((it) => {
-            const k = components.findIndex((c) => c.id === it.componentId);
-            return {
-              componentId: it.componentId,
-              description: label(i, it.componentId),
-              quantity: it.quantity,
-              amount: note.componentAmounts[k]!.toFixed(2),
-              taxable: true,
-            };
-          }),
-          ...(note.deliveryRefund.greaterThan(0)
-            ? [
-                {
-                  description: 'Delivery charge',
-                  quantity: 1,
-                  amount: note.deliveryRefund.toFixed(2),
-                  taxable: true,
-                },
-              ]
-            : []),
-        ];
-        const rowTax = creditNoteRowTax(rows, note.taxTotal);
-        const num = await nextNumber(tx, 'CREDIT_NOTE');
-        creditNoteLabel = num.label;
-        const cn = await tx.creditNote.create({
-          data: {
-            number: num.number,
-            invoiceId: i.id,
-            reason: 'PIECES_CANCELLED',
-            note: [input.reason, input.note].filter(Boolean).join(' — '),
-            subtotal: note.subtotal.toFixed(2),
-            taxTotal: note.taxTotal.toFixed(2),
-            total: note.total.toFixed(2),
-            createdById: by.userId,
-            approvedById: approvedBy,
-            lines: {
-              create: rows.map(({ taxable: _, ...row }, n) => ({
-                ...row,
-                taxAmount: rowTax[n]!.toFixed(2),
-              })),
-            },
-          },
-        });
-        creditNoteId = cn.id;
-        await tx.invoice.update({
-          where: { id: i.id },
-          data: {
-            amountCredited: { increment: note.total.toFixed(2) },
-            ...(back.greaterThan(0) ? { amountPaid: { decrement: back.toFixed(2) } } : {}),
-          },
-        });
-        for (const f of split.refunds)
-          await tx.refund.create({
-            data: {
-              customerId: i.customerId,
-              creditNoteId: cn.id,
-              method: f.method,
-              amount: f.refund.toFixed(2),
-              cashRounding: f.cashRounding.toFixed(2),
-              processedById: by.userId,
-            },
-          });
-        if (split.storeCredit.greaterThan(0))
-          await tx.storeCreditTransaction.create({
-            data: {
-              customerId: i.customerId,
-              amount: split.storeCredit.toFixed(2),
-              source: 'CREDIT_NOTE',
-              sourceId: cn.id,
-              note: `${num.label} for invoice #${i.number} (pieces cancelled)`,
-            },
-          });
-      }
-
-      // Owner 2026-12-28: units on a delivery that is only scheduled come off it (units not on any
-      // delivery first); a delivery left with nothing on it is cancelled.
-      const removed: string[] = [];
-      const touched = new Map<
-        string,
-        { number: number; type: string; scheduledDate: Date | null }
-      >();
-      for (const it of input.items) {
-        const c = components.find((x) => x.id === it.componentId)!;
-        const { free, scheduled } = cancellable(c);
-        let take = Math.max(0, it.quantity - free);
-        const latestFirst = [...scheduled].sort(
-          (a, b) =>
-            (b.delivery.scheduledDate?.getTime() ?? Infinity) -
-            (a.delivery.scheduledDate?.getTime() ?? Infinity),
-        );
-        for (const d of latestFirst) {
-          if (take === 0) break;
-          const n = Math.min(take, d.quantity);
-          take -= n;
-          const key = { deliveryId: d.deliveryId, componentId: c.id };
-          if (n === d.quantity)
-            await tx.deliveryItem.delete({ where: { deliveryId_componentId: key } });
-          else
-            await tx.deliveryItem.update({
-              where: { deliveryId_componentId: key },
-              data: { quantity: d.quantity - n },
-            });
-          touched.set(d.deliveryId, d.delivery);
-          removed.push(`${n} × ${label(i, c.id)} off ${deliveryName(d.delivery)}`);
-        }
-      }
-      const deliveriesCancelled: string[] = [];
-      for (const [deliveryId, d] of touched) {
-        const left = await tx.deliveryItem.count({ where: { deliveryId } });
-        const note = `Pieces cancelled${creditNoteLabel ? ` (${creditNoteLabel})` : ''}`;
-        if (left === 0) {
-          await tx.delivery.update({ where: { id: deliveryId }, data: { status: 'CANCELLED' } });
-          deliveriesCancelled.push(`DN-${d.number}`);
-        }
-        await tx.deliveryStatusHistory.create({
-          data: {
-            deliveryId,
-            status: left === 0 ? 'CANCELLED' : 'SCHEDULED',
-            userId: by.userId,
-            note: left === 0 ? `${note}: nothing left to deliver` : `${note}: removed from it`,
-          },
-        });
-      }
-
-      // The cancelled units: counted on the sold piece, and no longer reserved (oldest first).
-      for (const it of input.items) {
-        await tx.invoiceLineComponent.update({
-          where: { id: it.componentId },
-          data: { cancelledQty: { increment: it.quantity } },
-        });
-        let left = it.quantity;
-        const active = await tx.stockReservation.findMany({
-          where: { componentId: it.componentId, status: 'ACTIVE' },
-          orderBy: { createdAt: 'asc' },
-        });
-        for (const res of active) {
-          if (left === 0) break;
-          if (res.quantity <= left) {
-            await tx.stockReservation.update({
-              where: { id: res.id },
-              data: { status: 'RELEASED', closedAt: this.clock.now() },
-            });
-            left -= res.quantity;
-          } else {
-            await tx.stockReservation.update({
-              where: { id: res.id },
-              data: { quantity: res.quantity - left },
-            });
-            await tx.stockReservation.create({
-              data: {
-                componentId: res.componentId,
-                skuId: res.skuId,
-                quantity: left,
-                status: 'RELEASED',
-                closedAt: this.clock.now(),
-              },
-            });
-            left = 0;
-          }
-        }
-      }
-      // Nothing left to deliver and something was delivered: the order is complete.
-      const after = components.map((c) => ({
-        c,
-        left: c.quantity - c.deliveredQty - c.cancelledQty - r.qtyOf(c.id),
-      }));
-      if (after.every((x) => x.left <= 0) && components.some((c) => c.deliveredQty > 0))
-        await tx.invoice.update({ where: { id: i.id }, data: { status: 'COMPLETED' } });
+      const applied = await this.applyInTx(tx, i, input.items, r, {
+        reason: 'PIECES_CANCELLED',
+        note: [input.reason, input.note].filter(Boolean).join(' — '),
+        storeCreditNote: (cn) => `${cn} for invoice #${i.number} (pieces cancelled)`,
+        historyNote: 'Pieces cancelled',
+        split,
+        approvedBy,
+        by,
+      });
+      const { creditNoteId, creditNoteLabel, removed, deliveriesCancelled } = applied;
 
       const approver = await tx.user.findUnique({ where: { id: approvedBy } });
       await this.activity.log(
@@ -624,5 +460,201 @@ export class CancelPiecesService {
         ...CancelPiecesService.splitOut(split),
       };
     });
+  }
+
+  /**
+   * The writes of a cancellation, inside the caller's transaction (also used by "Edit order"):
+   * the credit note, the money back (`split`), the units off scheduled deliveries, cancelledQty, the
+   * reservations released, and "completed" when nothing is left to deliver.
+   */
+  async applyInTx(
+    tx: Tx,
+    i: Loaded,
+    items: readonly { componentId: string; quantity: number }[],
+    r: Awaited<ReturnType<CancelPiecesService['compute']>>,
+    o: {
+      reason: 'PIECES_CANCELLED' | 'ORDER_EDITED';
+      note: string;
+      storeCreditNote: (creditNote: string) => string;
+      historyNote: string;
+      split: Pick<ReturnType<typeof partialCancelRefund>, 'refunds' | 'storeCredit'>;
+      approvedBy: string;
+      by: AuthContext;
+      orderEditId?: string;
+    },
+  ) {
+    const { note, back, components } = r;
+    let creditNoteLabel: string | null = null;
+    let creditNoteId: string | null = null;
+    if (note.creditNoteNeeded) {
+      const rows = [
+        ...items.map((it) => {
+          const k = components.findIndex((c) => c.id === it.componentId);
+          return {
+            componentId: it.componentId,
+            description: label(i, it.componentId),
+            quantity: it.quantity,
+            amount: note.componentAmounts[k]!.toFixed(2),
+            taxable: true,
+          };
+        }),
+        ...(note.deliveryRefund.greaterThan(0)
+          ? [
+              {
+                description: 'Delivery charge',
+                quantity: 1,
+                amount: note.deliveryRefund.toFixed(2),
+                taxable: true,
+              },
+            ]
+          : []),
+      ];
+      const rowTax = creditNoteRowTax(rows, note.taxTotal);
+      const num = await nextNumber(tx, 'CREDIT_NOTE');
+      creditNoteLabel = num.label;
+      const cn = await tx.creditNote.create({
+        data: {
+          number: num.number,
+          invoiceId: i.id,
+          reason: o.reason,
+          note: o.note,
+          orderEditId: o.orderEditId ?? null,
+          subtotal: note.subtotal.toFixed(2),
+          taxTotal: note.taxTotal.toFixed(2),
+          total: note.total.toFixed(2),
+          createdById: o.by.userId,
+          approvedById: o.approvedBy,
+          lines: {
+            create: rows.map(({ taxable: _, ...row }, n) => ({
+              ...row,
+              taxAmount: rowTax[n]!.toFixed(2),
+            })),
+          },
+        },
+      });
+      creditNoteId = cn.id;
+      await tx.invoice.update({
+        where: { id: i.id },
+        data: {
+          amountCredited: { increment: note.total.toFixed(2) },
+          ...(back.greaterThan(0) ? { amountPaid: { decrement: back.toFixed(2) } } : {}),
+        },
+      });
+      for (const f of o.split.refunds)
+        await tx.refund.create({
+          data: {
+            customerId: i.customerId,
+            creditNoteId: cn.id,
+            method: f.method,
+            amount: f.refund.toFixed(2),
+            cashRounding: f.cashRounding.toFixed(2),
+            processedById: o.by.userId,
+          },
+        });
+      if (o.split.storeCredit.greaterThan(0))
+        await tx.storeCreditTransaction.create({
+          data: {
+            customerId: i.customerId,
+            amount: o.split.storeCredit.toFixed(2),
+            source: 'CREDIT_NOTE',
+            sourceId: cn.id,
+            note: o.storeCreditNote(num.label),
+          },
+        });
+    }
+
+    // Owner 2026-12-28: units on a delivery that is only scheduled come off it (units not on any
+    // delivery first); a delivery left with nothing on it is cancelled.
+    const removed: string[] = [];
+    const touched = new Map<string, { number: number; type: string; scheduledDate: Date | null }>();
+    for (const it of items) {
+      const c = components.find((x) => x.id === it.componentId)!;
+      const { free, scheduled } = cancellable(c);
+      let take = Math.max(0, it.quantity - free);
+      const latestFirst = [...scheduled].sort(
+        (a, b) =>
+          (b.delivery.scheduledDate?.getTime() ?? Infinity) -
+          (a.delivery.scheduledDate?.getTime() ?? Infinity),
+      );
+      for (const d of latestFirst) {
+        if (take === 0) break;
+        const n = Math.min(take, d.quantity);
+        take -= n;
+        const key = { deliveryId: d.deliveryId, componentId: c.id };
+        if (n === d.quantity)
+          await tx.deliveryItem.delete({ where: { deliveryId_componentId: key } });
+        else
+          await tx.deliveryItem.update({
+            where: { deliveryId_componentId: key },
+            data: { quantity: d.quantity - n },
+          });
+        touched.set(d.deliveryId, d.delivery);
+        removed.push(`${n} × ${label(i, c.id)} off ${deliveryName(d.delivery)}`);
+      }
+    }
+    const deliveriesCancelled: string[] = [];
+    for (const [deliveryId, d] of touched) {
+      const left = await tx.deliveryItem.count({ where: { deliveryId } });
+      const note = `${o.historyNote}${creditNoteLabel ? ` (${creditNoteLabel})` : ''}`;
+      if (left === 0) {
+        await tx.delivery.update({ where: { id: deliveryId }, data: { status: 'CANCELLED' } });
+        deliveriesCancelled.push(`DN-${d.number}`);
+      }
+      await tx.deliveryStatusHistory.create({
+        data: {
+          deliveryId,
+          status: left === 0 ? 'CANCELLED' : 'SCHEDULED',
+          userId: o.by.userId,
+          note: left === 0 ? `${note}: nothing left to deliver` : `${note}: removed from it`,
+        },
+      });
+    }
+
+    // The cancelled units: counted on the sold piece, and no longer reserved (oldest first).
+    for (const it of items) {
+      await tx.invoiceLineComponent.update({
+        where: { id: it.componentId },
+        data: { cancelledQty: { increment: it.quantity } },
+      });
+      let left = it.quantity;
+      const active = await tx.stockReservation.findMany({
+        where: { componentId: it.componentId, status: 'ACTIVE' },
+        orderBy: { createdAt: 'asc' },
+      });
+      for (const res of active) {
+        if (left === 0) break;
+        if (res.quantity <= left) {
+          await tx.stockReservation.update({
+            where: { id: res.id },
+            data: { status: 'RELEASED', closedAt: this.clock.now() },
+          });
+          left -= res.quantity;
+        } else {
+          await tx.stockReservation.update({
+            where: { id: res.id },
+            data: { quantity: res.quantity - left },
+          });
+          await tx.stockReservation.create({
+            data: {
+              componentId: res.componentId,
+              skuId: res.skuId,
+              quantity: left,
+              status: 'RELEASED',
+              closedAt: this.clock.now(),
+            },
+          });
+          left = 0;
+        }
+      }
+    }
+    // Nothing left to deliver and something was delivered: the order is complete.
+    const after = components.map((c) => ({
+      c,
+      left: c.quantity - c.deliveredQty - c.cancelledQty - r.qtyOf(c.id),
+    }));
+    if (after.every((x) => x.left <= 0) && components.some((c) => c.deliveredQty > 0))
+      await tx.invoice.update({ where: { id: i.id }, data: { status: 'COMPLETED' } });
+
+    return { creditNoteId, creditNoteLabel, removed, deliveriesCancelled };
   }
 }

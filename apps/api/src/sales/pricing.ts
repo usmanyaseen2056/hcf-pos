@@ -208,6 +208,11 @@ export interface FixedPrice {
   setSnapshot?: SetSnapshotItem[] | null;
   /** SERVICE: its name and GST choice as quoted. */
   service?: { name: string; taxable: boolean } | null;
+  /**
+   * "Edit order" (owner 2026-12-29, Q4): extra units of a line already sold keep its price and
+   * discount, approved when it was sold: no limit check again for this line only.
+   */
+  approved?: boolean;
 }
 
 /** Set composition saved with a quotation, so later set edits cannot alter it on conversion. */
@@ -228,7 +233,14 @@ export async function priceCart(
   cart: Cart,
   viewer: Pick<AuthContext, 'userId' | 'permissions'>,
   now: Date,
-  options: { fixed?: FixedPrice[]; billDiscountAmount?: string; skipLimitCheck?: boolean } = {},
+  options: {
+    /** Per line (by index); a line without one is priced normally. */
+    fixed?: (FixedPrice | undefined)[];
+    billDiscountAmount?: string;
+    skipLimitCheck?: boolean;
+    /** Units about to be freed in the same change (an order edit's pieces taken off). */
+    alsoFree?: ReadonlyMap<string, number>;
+  } = {},
 ): Promise<PricedCart> {
   const settings = await requireBusiness(db);
   const user = await db.user.findUniqueOrThrow({ where: { id: viewer.userId } });
@@ -267,7 +279,7 @@ export async function priceCart(
     ? await db.service.findMany({ where: { id: { in: serviceIds } } })
     : [];
   const fixedSnapshotSkuIds =
-    options.fixed?.flatMap((fixed) => fixed.setSnapshot?.map((item) => item.skuId) ?? []) ?? [];
+    options.fixed?.flatMap((fixed) => fixed?.setSnapshot?.map((item) => item.skuId) ?? []) ?? [];
   const pieceSkuIds = setVariants
     .flatMap((v) =>
       v.product.setItems.flatMap((i) =>
@@ -295,7 +307,8 @@ export async function priceCart(
     : [];
   const onHandOf = new Map(stock.map((s) => [s.skuId, s.onHand]));
   const reservedOf = new Map(reserved.map((r) => [r.skuId, r._sum.quantity ?? 0]));
-  const availableOf = (skuId: string) => (onHandOf.get(skuId) ?? 0) - (reservedOf.get(skuId) ?? 0);
+  const availableOf = (skuId: string) =>
+    (onHandOf.get(skuId) ?? 0) - (reservedOf.get(skuId) ?? 0) + (options.alsoFree?.get(skuId) ?? 0);
 
   // ── Each line: unit price, pieces, cost ─────────────────────────────────
   interface Draft {
@@ -635,6 +648,7 @@ export async function priceCart(
           lineTotal.minus(takenOff[index]!),
           d.components.map((c) => ({ individualPrice: c.individualPrice, quantity: c.quantity })),
         );
+    const skipCheck = !!options.skipLimitCheck || !!options.fixed?.[index]?.approved;
     const priceCheck = (totalDiscount: typeof discountAmount) =>
       checkLinePrice({
         lineGross: a.lineGross,
@@ -642,7 +656,7 @@ export async function priceCart(
         cost: round2(d.cost),
         minProfitPct: settings.minProfitPct.toString(),
         belowFloorAction: settings.belowFloorAction,
-        discountLimitPct: options.skipLimitCheck ? '100' : discountLimit,
+        discountLimitPct: skipCheck ? '100' : discountLimit,
       });
     // The lowest allowed price also counts a price taken off (§20); the person's own discount
     // limit is about discounts only (a price taken off needs APPROVE_DISCOUNT instead).
@@ -657,14 +671,10 @@ export async function priceCart(
         : []),
     ];
     // A valid quotation's prices were approved when it was made: no PIN again when converting.
-    const reasons = options.skipLimitCheck ? [] : found;
+    const reasons = skipCheck ? [] : found;
     const result: PricedLine['check']['result'] =
       // … and "Block" does not stop a price guaranteed on an accepted estimate (cost rose since).
-      check?.result === 'blocked' && !options.skipLimitCheck
-        ? 'blocked'
-        : reasons.length
-          ? 'needsPin'
-          : 'ok';
+      check?.result === 'blocked' && !skipCheck ? 'blocked' : reasons.length ? 'needsPin' : 'ok';
     if (result === 'blocked')
       problems.push(
         `${d.description}: below the lowest allowed price (${check!.lowestAllowedPrice.toFixed(2)}).`,

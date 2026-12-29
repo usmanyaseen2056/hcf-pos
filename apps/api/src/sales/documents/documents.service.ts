@@ -22,6 +22,7 @@ import { serviceDetail } from '../sales.service.js';
 import { serviceRowsForPrint } from '../services.service.js';
 import { quoteLabel, quoteName } from '../doc-labels.js';
 import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
+import { editChanges } from '../order-chain.js';
 import { PdfService } from './pdf.service.js';
 import {
   creditNoteHtml,
@@ -153,12 +154,39 @@ export class DocumentsService {
                 label:
                   c.reason === 'PIECES_CANCELLED'
                     ? `Credit note CN-${c.number} (pieces cancelled)`
-                    : `Credit note CN-${c.number} on ${longDate(c.issuedAt, tz)}`,
+                    : c.reason === 'ORDER_EDITED'
+                      ? `Credit note CN-${c.number} (order changed)`
+                      : `Credit note CN-${c.number} on ${longDate(c.issuedAt, tz)}`,
                 amount: c.total.toFixed(2),
               }))
             : [{ label: 'Credits', amount: i.amountCredited.toFixed(2) }]
           : [];
         const refunded = round2(allocated.minus(i.amountPaid.toString()));
+        // Edit order (client 2026-12-29, Q2): "Order change for invoice #184 (credit note CN-15)".
+        const edit = i.madeByEdit;
+        const editSources = edit?.creditNotes.length
+          ? edit.creditNotes.map((c) => ({ invoice: c.invoice.number, note: `CN-${c.number}` }))
+          : [];
+        const orderChange = edit
+          ? editSources.length
+            ? editSources.length === 1
+              ? `Invoice #${editSources[0]!.invoice} (credit note ${editSources[0]!.note})`
+              : `Invoices ${editSources.map((x) => `#${x.invoice} (${x.note})`).join(', ')}`
+            : `Invoice #${edit.startedFrom.number}`
+          : null;
+        const creditFrom = `${editSources.length > 1 ? 'invoices' : 'invoice'} ${editSources
+          .map((x) => `#${x.invoice} (${x.note})`)
+          .join(', ')}`;
+        const changed = notes
+          .filter((c) => c.orderEdit)
+          .map(
+            (c) =>
+              `Order changed on ${longDate(c.orderEdit!.at, tz)}: credit note CN-${c.number}, ${
+                c.orderEdit!.newInvoice
+                  ? `new invoice #${c.orderEdit!.newInvoice.number}`
+                  : 'no new invoice'
+              }`,
+          );
         return {
           paper: 'Letter',
           fileName: `invoice-${i.number}.pdf`,
@@ -194,9 +222,15 @@ export class DocumentsService {
             taxRatePct: pct(i.taxRatePct),
             taxTotal: i.taxTotal.toFixed(2),
             total: i.total.toFixed(2),
+            orderChange,
+            changed,
             payments: allocations.map((a) => ({
-              // A Finance payment keeps its reference (client 2026-12-11).
-              label: `Payment on ${longDate(a.payment.receivedAt, tz)} using ${paymentWord(a.payment)}${a.payment.method === 'FINANCE' && a.payment.reference ? `, ref ${a.payment.reference}` : ''}`,
+              // A Finance payment keeps its reference (client 2026-12-11); an order edit's credit
+              // says where it came from (Q2).
+              label:
+                edit?.creditPaymentId === a.payment.id
+                  ? `Credit from ${creditFrom}`
+                  : `Payment on ${longDate(a.payment.receivedAt, tz)} using ${paymentWord(a.payment)}${a.payment.method === 'FINANCE' && a.payment.reference ? `, ref ${a.payment.reference}` : ''}`,
               amount: a.amount.toFixed(2),
               cashRounding: a.payment.cashRounding.toFixed(2),
             })),
@@ -472,6 +506,7 @@ export class DocumentsService {
             refunds: true,
             returnRecord: true,
             exchange: { include: { newInvoice: { select: { number: true } } } },
+            orderEdit: { select: { changes: true, newInvoice: { select: { number: true } } } },
             lines: {
               include: {
                 component: { include: { line: true, sku: { include: { variant: true } } } },
@@ -491,7 +526,7 @@ export class DocumentsService {
           });
         const credit = await this.creditGiven(cn.id);
         // Some pieces cancelled (client 2026-12-28): the part that lowered the balance still owed.
-        if (cn.reason === 'PIECES_CANCELLED') {
+        if (cn.reason === 'PIECES_CANCELLED' || cn.reason === 'ORDER_EDITED') {
           const out = cn.refunds.reduce(
             (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
             money(credit?.amount ?? '0'),
@@ -515,7 +550,24 @@ export class DocumentsService {
               })),
               cn.taxTotal.toString(),
             );
-        if (cn.exchange) {
+        if (cn.orderEdit) {
+          // Edit order (client 2026-12-29): the part that paid the new invoice, then store credit.
+          const used = money(
+            editChanges(cn.orderEdit.changes).creditUsed[`CN-${cn.number}`] ?? '0',
+          );
+          const newNumber = cn.orderEdit.newInvoice?.number;
+          if (used.greaterThan(0) && newNumber)
+            settled.push({
+              label: `Used on the new invoice #${newNumber} (order change)`,
+              amount: round2(used).toFixed(2),
+            });
+          const left = round2(money(credit?.amount ?? '0').minus(used));
+          if (credit && left.greaterThan(0))
+            settled.push({
+              label: `Store credit ${formatMoney(left)} — balance now ${formatMoney(credit.balance)}`,
+              amount: left.toFixed(2),
+            });
+        } else if (cn.exchange) {
           const refundedOut = cn.refunds.reduce(
             (t, f) => t.plus(f.amount.minus(f.cashRounding).toString()),
             money('0'),
@@ -548,7 +600,9 @@ export class DocumentsService {
             reason:
               cn.reason === 'PIECES_CANCELLED'
                 ? `Cancellation (some pieces)${cn.note ? ` — ${cn.note}` : ''}`
-                : (cn.note ?? cn.reason),
+                : cn.reason === 'ORDER_EDITED'
+                  ? `Order changed (${cn.orderEdit?.newInvoice ? `new invoice #${cn.orderEdit.newInvoice.number}` : 'no new invoice'})${cn.note ? ` — ${cn.note}` : ''}`
+                  : (cn.note ?? cn.reason),
             windowNote: r
               ? r.windowOverrideReason
                 ? 'After the return window — allowed by the Owner'
@@ -725,8 +779,26 @@ export class DocumentsService {
         },
         allocations: { include: { payment: { include: { financeCompany: true } } } },
         deliveries: { include: { deliveryPerson: true } },
-        creditNotes: { select: { number: true, issuedAt: true, total: true, reason: true } },
+        creditNotes: {
+          select: {
+            number: true,
+            issuedAt: true,
+            total: true,
+            reason: true,
+            orderEdit: { select: { at: true, newInvoice: { select: { number: true } } } },
+          },
+        },
         quotation: { select: { kind: true, number: true } },
+        madeByEdit: {
+          select: {
+            creditPaymentId: true,
+            startedFrom: { select: { number: true } },
+            creditNotes: {
+              orderBy: { number: 'asc' },
+              select: { number: true, invoice: { select: { number: true } } },
+            },
+          },
+        },
       },
     });
     if (!i) throw notFound('Invoice');

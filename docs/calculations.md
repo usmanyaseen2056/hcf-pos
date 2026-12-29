@@ -548,3 +548,56 @@ only offer `quantity − deliveredQty − cancelledQty`. Manager/Owner PIN and a
 | 22.9 | 3.1 paid by Finance; cancel Oslo | refused for a Manager; Owner: store credit **329.81** |
 | 22.10 | a delivered piece, or more than is open | refused ("use Return") |
 | 22.11 | 0.02 back in cash | store credit **0.02** |
+
+## 23. Edit order *(added 2026-12-29, client; owner approved the rules Q1–Q7)*
+
+"Edit order" on an invoice changes what is **not delivered or picked up yet**, like editing the
+cart. Issued invoices never change (rule 6): behind it there is one credit note (reason
+`ORDER_EDITED`) per invoice that pieces come off, and **one new invoice** with only what is new or
+changed (Q1 A). Edits chain: the original invoice and every edit invoice are one **order**; an edit
+started from any invoice of the order sees the open pieces of all of them (owner 2026-12-29).
+
+```
+credit note per source invoice = §22 for the units taken off (allocated share + GST once, capped)
+removed / fewer units      → on that invoice's credit note
+extra units of an item     → new invoice, original unit price and discount (Q4; no new approval)
+new discount on an item    → its open units credited, then re-sold on the new invoice at the
+                             original unit price with the new discount (normal discount rules)
+new items                  → new invoice at today's price (normal discount rules)
+sets                       → pieces may only be taken off (Q7); services stay (Q6/§20)
+delivery charge            → stays on the old invoice (Q6); the new invoice has none
+new invoice                = §1–§3, GST once on the new invoice
+
+per source invoice (oldest first):
+  to the balance = min(credit, balance still owed)            (Q3: the old balance first)
+  used           = min(credit − to the balance, still to pay on the new invoice)
+  back           = credit − to the balance − used → as §22 (store credit, e-Transfer, card, cash
+                   last to 5¢), or all to store credit (Owner)
+customer pays    = new invoice total − Σ used
+Finance (Q5)     : an invoice paid by Finance, or paid with value from one (Exchange / Edit order
+                   store credit from a Finance sale), is a Finance sale: Owner (PIN) only, back = store
+                   credit only, never returned for money
+```
+The credit used is recorded as store credit from the credit note and, in the same transaction, a
+`STORE_CREDIT` payment on the new invoice ("Credit from invoice #184 (CN-15)"). Reservations of the
+units taken off are released; the new invoice reserves its own. New items get their own delivery,
+copying the order's scheduled delivery (date, window, address, driver; driver pay 0). Permission
+`EDIT_ORDER` (default Owner + Manager) and a PIN of someone with it, always; a reason. Activity log
+`ORDER_EDITED`. Printed: new invoice "Order Change For: Invoice #184 (credit note CN-15)"; old
+invoice "Order changed on December 29, 2026: credit note CN-15, new invoice #210"; credit note
+reason "Order changed (new invoice #210)".
+
+| # | Case | Expected |
+|---|---|---|
+| 23.1 | 3.1 paid in full by card; Oslo Walnut → Oslo Oak (379.00) | CN **329.81** pays the new invoice **397.95**; customer pays **68.14** |
+| 23.2 | 23.1, but Oslo off and an item 200.00 on | new invoice **210.00** paid by the credit; card **119.81** back |
+| 23.3 | 3.1 with a card deposit 500.00; Walnut → Oak | to the old balance **329.81** (1,276.71 → 946.90); new invoice **397.95** to pay |
+| 23.4 | 23.2 paid in cash (1,776.70) | cash **119.80**, cashRounding **−0.01** |
+| 23.5 | 23.1 paid by Finance | Manager refused; Owner: customer pays **68.14**; new invoice is a Finance sale |
+| 23.6 | 23.2 paid by Finance | store credit **119.81**, exact |
+| 23.7 | only pieces taken off (Bistro chair 125.12, paid by card) | card **125.12**; no new invoice |
+| 23.8 | only an extra Oslo (no credit) | original price and 10% → new invoice **329.81** to pay |
+| 23.9 | Oslo discount 10% → AMOUNT 50.00 (299.00) | CN 329.81; new invoice **313.95**; card **15.86** back |
+| 23.10 | a delivered or out-for-delivery piece | locked ("use Return / Exchange" / "finish or fail the delivery first") |
+| 23.11 | two invoices of the order (329.81 paid; 397.95 with 68.14 owing); new invoice 500.00 | used **329.81** + **170.19**, 68.14 to the balance, store credit **159.62**; Owner's choice / Finance-paid: store credit **119.81** |
+

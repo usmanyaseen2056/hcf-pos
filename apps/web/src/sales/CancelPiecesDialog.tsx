@@ -31,7 +31,9 @@ export function cancelledText(l: InvoiceDetail['lines'][number]): string {
 
 /** How a credit note's reason reads on the invoice page. */
 export function creditReason(reason: string): string {
-  return reason === 'PIECES_CANCELLED' ? 'pieces cancelled' : reason.toLowerCase();
+  if (reason === 'PIECES_CANCELLED') return 'pieces cancelled';
+  if (reason === 'ORDER_EDITED') return 'order changed';
+  return reason.toLowerCase();
 }
 
 /** What happens to the credit, line by line, as shown before confirming. */

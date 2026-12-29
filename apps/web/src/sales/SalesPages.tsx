@@ -29,6 +29,8 @@ interface Row {
   total: string;
   balance: string | null;
   delivery: string;
+  /** Edit order (owner 2026-12-29): the order was edited N times. */
+  editedTimes?: number;
   status: string;
 }
 
@@ -148,6 +150,12 @@ export function SalesListPage() {
               <tr key={`${r.kind}${r.id}`}>
                 <td>
                   <Link to={link(r)}>{r.label}</Link>
+                  {r.editedTimes ? (
+                    <span className="pill pill--info" data-testid="edited-badge">
+                      {' '}
+                      edited ×{r.editedTimes}
+                    </span>
+                  ) : null}
                 </td>
                 <td className="nowrap">{shopDate(new Date(r.at), timeZone)}</td>
                 <td>{r.customer}</td>
