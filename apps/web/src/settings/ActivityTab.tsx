@@ -100,7 +100,10 @@ export function describeDetails(details: unknown, timeZone?: string): string {
   const d = details as Record<string, unknown>;
   const parts: string[] = [];
   if (typeof d.section === 'string') parts.push(d.section);
-  if (d.changes && typeof d.changes === 'object') {
+  // A list of plain lines (Edit order: "Removed 1 × …", "Added 1 × …").
+  if (Array.isArray(d.changes)) {
+    parts.push(...(d.changes as unknown[]).filter((x): x is string => typeof x === 'string'));
+  } else if (d.changes && typeof d.changes === 'object') {
     for (const [field, change] of Object.entries(d.changes as Record<string, unknown>)) {
       const [from, to]: unknown[] = Array.isArray(change) ? (change as unknown[]) : [null, change];
       parts.push(`${field}: ${shown(from, timeZone)} → ${shown(to, timeZone)}`);

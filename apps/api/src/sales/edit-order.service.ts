@@ -15,7 +15,7 @@
  * Finance sale (also one paid with a Finance sale's value, Q5): the Owner's PIN, store credit only.
  */
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { columnDay, formatMoney, money, orderEditMoney, round2 } from '@hcf/core';
+import { formatMoney, money, orderEditMoney, round2 } from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -259,7 +259,7 @@ export class EditOrderService {
   }) {
     const when = d.scheduledDate ? longDate(d.scheduledDate, 'UTC') : 'no date yet';
     const window = d.windowStart ? `, ${d.windowStart}–${d.windowEnd ?? ''}` : '';
-    return `New items go on a delivery for ${when}${window} (same day, address and driver as DN-${d.number}).`;
+    return `New items join ${d.type === 'PICKUP' ? 'pickup' : 'delivery'} DN-${d.number} (${when}${window}).`;
   }
 
   /** What changes: units off per invoice, and the lines carried to the new invoice. */
@@ -568,6 +568,15 @@ export class EditOrderService {
         },
       });
 
+      // The order's scheduled delivery / pickup that new items join stays open even if the pieces
+      // on it come off now (owner 2026-12-29: one delivery for the order, not a new one per edit).
+      const newTypes = new Set(c.cart.lines.map((l) => l.fulfilment));
+      const keepOpen = new Set(
+        (['DELIVERY', 'PICKUP'] as const)
+          .filter((t) => newTypes.has(t) && planned[t])
+          .map((t) => planned[t]!.id),
+      );
+
       // 1. A credit note per invoice pieces came off (§22 writes).
       const notes: { id: string; label: string; invoiceNumber: number; used: string }[] = [];
       const removedFromDeliveries: string[] = [];
@@ -584,6 +593,7 @@ export class EditOrderService {
           approvedBy,
           by,
           orderEditId: edit.id,
+          keepOpen,
         });
         removedFromDeliveries.push(...applied.removed);
         deliveriesCancelled.push(...applied.deliveriesCancelled);
@@ -643,7 +653,9 @@ export class EditOrderService {
           );
           creditPaymentId = p.id;
         }
-        // New items join the order's scheduled delivery / pickup (same day, time, address, driver).
+        // New items join the order's scheduled delivery / pickup (owner 2026-12-29): the same
+        // DN-…, so the order keeps one delivery however many times it is edited. With none open,
+        // the new invoice is scheduled as usual from its page.
         const components = await tx.invoiceLineComponent.findMany({
           where: { line: { invoiceId: sale.id } },
           include: { line: true },
@@ -652,26 +664,33 @@ export class EditOrderService {
           const d = planned[type];
           const items = components.filter((x) => x.line.fulfilment === type);
           if (!d || !items.length) continue;
-          const made = await this.deliveries.scheduleInTx(
+          const joined = await this.deliveries.addItemsInTx(
             tx,
-            sale.id,
-            {
-              type,
-              date: columnDay(d.scheduledDate),
-              windowStart: d.windowStart,
-              windowEnd: d.windowEnd,
-              addressId: d.addressId,
-              instructions: d.instructions,
-              fromLocationId: d.fromLocationId,
-              deliveryPersonId: d.deliveryPersonId,
-              // The driver is already paid for the trip on DN-x.
-              driverPay: '0',
-              items: items.map((x) => ({ componentId: x.id, quantity: x.quantity })),
-            },
+            d.id,
+            items.map((x) => ({ componentId: x.id, quantity: x.quantity })),
+            `Order changed: ${items.reduce((t, x) => t + x.quantity, 0)} piece(s) of invoice #${sale.number} added`,
             by,
           );
-          newDeliveries.push(`${made.label} (with DN-${d.number})`);
+          newDeliveries.push(`${joined.label} (invoice #${sale.number} added)`);
         }
+      }
+      // A kept delivery that got nothing new after all is cancelled, as Cancel some pieces would.
+      for (const deliveryId of keepOpen) {
+        const left = await tx.deliveryItem.count({ where: { deliveryId } });
+        if (left > 0) continue;
+        const d = await tx.delivery.update({
+          where: { id: deliveryId },
+          data: { status: 'CANCELLED' },
+        });
+        await tx.deliveryStatusHistory.create({
+          data: {
+            deliveryId,
+            status: 'CANCELLED',
+            userId: by.userId,
+            note: 'Order changed: nothing left to deliver',
+          },
+        });
+        deliveriesCancelled.push(`DN-${d.number}`);
       }
 
       await tx.orderEdit.update({

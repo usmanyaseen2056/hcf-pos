@@ -24,6 +24,7 @@ import {
   type SplitInput,
 } from './payments.service.js';
 import { requireBusiness } from '../settings/require-business.js';
+import { orderInvoiceIds } from './order-chain.js';
 
 const moneyText = z
   .string()
@@ -117,10 +118,13 @@ export class DeliveriesService {
     private readonly clock: Clock,
   ) {}
 
-  /** Units of each sold piece not yet delivered nor on another open delivery. */
-  private async openQuantities(tx: Tx, invoiceId: string, exceptDeliveryId?: string) {
+  /**
+   * Units of each sold piece not yet delivered nor on another open delivery — of one invoice, or of
+   * every invoice of an edited order (one delivery may carry them all: owner 2026-12-29).
+   */
+  private async openQuantities(tx: Tx, invoiceIds: string | string[], exceptDeliveryId?: string) {
     const components = await tx.invoiceLineComponent.findMany({
-      where: { line: { invoiceId } },
+      where: { line: { invoiceId: { in: [invoiceIds].flat() } } },
       include: {
         line: true,
         sku: { include: { variant: true } },
@@ -238,7 +242,16 @@ export class DeliveriesService {
       include: {
         invoice: { include: { customer: true } },
         deliveryPerson: true,
-        items: { include: { component: { include: { sku: { include: { variant: true } } } } } },
+        items: {
+          include: {
+            component: {
+              include: {
+                sku: { include: { variant: true } },
+                line: { include: { invoice: true } },
+              },
+            },
+          },
+        },
       },
       orderBy: [{ scheduledDate: 'asc' }, { windowStart: 'asc' }, { number: 'asc' }],
     });
@@ -253,7 +266,13 @@ export class DeliveriesService {
     const include = {
       invoice: { include: { customer: true } },
       deliveryPerson: true,
-      items: { include: { component: { include: { sku: { include: { variant: true } } } } } },
+      items: {
+        include: {
+          component: {
+            include: { sku: { include: { variant: true } }, line: { include: { invoice: true } } },
+          },
+        },
+      },
     } as const;
     const [todays, late, tomorrow, waiting] = await Promise.all([
       this.prisma.delivery.findMany({
@@ -286,6 +305,23 @@ export class DeliveriesService {
               scheduledDate: { not: null },
             },
           },
+          // An edited order's new items on the order's delivery count as booked (owner 2026-12-29).
+          lines: {
+            none: {
+              components: {
+                some: {
+                  deliveryItems: {
+                    some: {
+                      delivery: {
+                        status: { in: ['SCHEDULED', 'OUT_FOR_DELIVERY'] },
+                        scheduledDate: { not: null },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
       }),
     ]);
@@ -310,7 +346,11 @@ export class DeliveriesService {
       items: {
         quantity: number;
         componentId: string;
-        component: { pieceName: string; sku: { code: string; variant: { name: string } } };
+        component: {
+          pieceName: string;
+          sku: { code: string; variant: { name: string } };
+          line: { invoice: { id: string; number: number } & Parameters<typeof invoiceOwing>[0] };
+        };
       }[];
     },
   ) {
@@ -336,6 +376,18 @@ export class DeliveriesService {
       driverPay: d.driverPay?.toFixed(2) ?? null,
       fromLocationId: d.fromLocationId,
       balanceDue: invoiceOwing(d.invoice).toFixed(2),
+      /** Pieces of other invoices of the same edited order on this delivery (owner 2026-12-29). */
+      alsoInvoices: [
+        ...new Map(
+          d.items
+            .map((i) => i.component.line.invoice)
+            .filter((x) => x.id !== d.invoice.id)
+            .map((x) => [
+              x.id,
+              { invoiceId: x.id, invoiceNumber: x.number, balanceDue: invoiceOwing(x).toFixed(2) },
+            ]),
+        ).values(),
+      ],
       items: d.items.map((i) => ({
         componentId: i.componentId,
         quantity: i.quantity,
@@ -353,7 +405,16 @@ export class DeliveriesService {
       include: {
         invoice: { include: { customer: true } },
         deliveryPerson: true,
-        items: { include: { component: { include: { sku: { include: { variant: true } } } } } },
+        items: {
+          include: {
+            component: {
+              include: {
+                sku: { include: { variant: true } },
+                line: { include: { invoice: true } },
+              },
+            },
+          },
+        },
         history: { orderBy: { at: 'asc' }, include: { user: { select: { fullName: true } } } },
       },
     });
@@ -582,10 +643,17 @@ export class DeliveriesService {
         );
       if (d.invoice.status === 'CANCELLED')
         throw refuse('INVOICE_CANCELLED', 'This invoice is cancelled.');
-      const open = await this.openQuantities(tx, d.invoiceId, d.id);
+      // Pieces of any invoice of the order (an edit's new items join the order's delivery).
+      const orderIds = await orderInvoiceIds(tx, d.invoiceId);
+      const open = await this.openQuantities(tx, orderIds, d.id);
       for (const item of input.items) {
         const o = open.find((x) => x.c.id === item.componentId);
-        if (!o) throw refuse('BAD_ITEM', 'An item is not on this invoice.');
+        if (!o) throw refuse('BAD_ITEM', 'An item is not on this order.');
+        if (o.c.line.invoiceId !== d.invoiceId) {
+          const other = await tx.invoice.findUniqueOrThrow({ where: { id: o.c.line.invoiceId } });
+          if (other.status === 'CANCELLED')
+            throw refuse('INVOICE_CANCELLED', `Invoice #${other.number} is cancelled.`);
+        }
         if (item.quantity > o.notDelivered)
           throw refuse('TOO_MANY', `${o.c.pieceName}: only ${o.notDelivered} not delivered yet.`);
       }
@@ -725,17 +793,28 @@ export class DeliveriesService {
         },
       });
 
-      // Invoice: completed when every piece is delivered (or returned, or cancelled).
-      const all = await tx.invoiceLineComponent.findMany({
-        where: { line: { invoiceId: d.invoiceId } },
-      });
-      const complete = all.every(
-        (c) => c.deliveredQty + c.returnedQty + c.cancelledQty >= c.quantity,
-      );
-      await tx.invoice.update({
-        where: { id: d.invoiceId },
-        data: { status: complete ? 'COMPLETED' : 'PARTIALLY_FULFILLED' },
-      });
+      // Each invoice with pieces on it: completed when every piece is delivered (or returned, or
+      // cancelled). The delivery's own invoice first.
+      const touched = [
+        ...new Set([
+          d.invoiceId,
+          ...input.items.map((i) => open.find((x) => x.c.id === i.componentId)!.c.line.invoiceId),
+        ]),
+      ];
+      let complete = false;
+      for (const invoiceId of touched) {
+        const all = await tx.invoiceLineComponent.findMany({ where: { line: { invoiceId } } });
+        const done = all.every(
+          (c) => c.deliveredQty + c.returnedQty + c.cancelledQty >= c.quantity,
+        );
+        const delivered = all.some((c) => c.deliveredQty > 0);
+        if (invoiceId === d.invoiceId) complete = done;
+        else if (!delivered) continue;
+        await tx.invoice.update({
+          where: { id: invoiceId },
+          data: { status: done ? 'COMPLETED' : 'PARTIALLY_FULFILLED' },
+        });
+      }
       await this.activity.log(
         {
           action: d.type === 'PICKUP' ? 'PICKED_UP' : 'DELIVERED',
@@ -766,10 +845,15 @@ export class DeliveriesService {
     }
   }
 
-  /** Close the open deliveries of a cancelled invoice (inside the cancellation). */
+  /**
+   * Close the open deliveries of a cancelled invoice (inside the cancellation). Its pieces on a
+   * delivery of another invoice of the order come off it; that delivery is cancelled only when
+   * nothing is left on it.
+   */
   async cancelOpen(tx: Tx, invoiceId: string, by: AuthContext) {
+    const OPEN = ['SCHEDULED', 'OUT_FOR_DELIVERY', 'FAILED'] as const;
     const open = await tx.delivery.findMany({
-      where: { invoiceId, status: { in: ['SCHEDULED', 'OUT_FOR_DELIVERY', 'FAILED'] } },
+      where: { invoiceId, status: { in: [...OPEN] } },
     });
     for (const d of open) {
       await tx.delivery.update({ where: { id: d.id }, data: { status: 'CANCELLED' } });
@@ -777,6 +861,62 @@ export class DeliveriesService {
         data: { deliveryId: d.id, status: 'CANCELLED', userId: by.userId, note: 'Order cancelled' },
       });
     }
+    const invoice = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+    const shared = await tx.deliveryItem.findMany({
+      where: {
+        component: { line: { invoiceId } },
+        delivery: { invoiceId: { not: invoiceId }, status: { in: [...OPEN] } },
+      },
+      include: { delivery: true },
+    });
+    const deliveries = new Map(shared.map((x) => [x.deliveryId, x.delivery]));
+    for (const x of shared)
+      await tx.deliveryItem.delete({
+        where: { deliveryId_componentId: { deliveryId: x.deliveryId, componentId: x.componentId } },
+      });
+    for (const [deliveryId, d] of deliveries) {
+      const left = await tx.deliveryItem.count({ where: { deliveryId } });
+      if (left === 0)
+        await tx.delivery.update({ where: { id: deliveryId }, data: { status: 'CANCELLED' } });
+      await tx.deliveryStatusHistory.create({
+        data: {
+          deliveryId,
+          status: left === 0 ? 'CANCELLED' : d.status,
+          userId: by.userId,
+          note:
+            left === 0
+              ? `Invoice #${invoice.number} cancelled: nothing left to deliver`
+              : `Invoice #${invoice.number} cancelled: its pieces removed from it`,
+        },
+      });
+    }
+  }
+
+  /**
+   * "Edit order" (owner 2026-12-29): the new invoice's pieces join the order's scheduled delivery
+   * (or pickup) — same note, day, time, address and driver — instead of a new one.
+   */
+  async addItemsInTx(
+    tx: Tx,
+    deliveryId: string,
+    items: { componentId: string; quantity: number }[],
+    note: string,
+    by: AuthContext,
+  ) {
+    await tx.$queryRaw`SELECT id FROM "Delivery" WHERE id = ${deliveryId}::uuid FOR UPDATE`;
+    const d = await tx.delivery.findUniqueOrThrow({ where: { id: deliveryId } });
+    if (d.status !== 'SCHEDULED')
+      throw refuse('CLOSED', `DN-${d.number} is ${STATUS_LABEL[d.status]!.toLowerCase()}.`);
+    for (const it of items)
+      await tx.deliveryItem.upsert({
+        where: { deliveryId_componentId: { deliveryId, componentId: it.componentId } },
+        create: { deliveryId, ...it },
+        update: { quantity: { increment: it.quantity } },
+      });
+    await tx.deliveryStatusHistory.create({
+      data: { deliveryId, status: 'SCHEDULED', userId: by.userId, note },
+    });
+    return { id: d.id, number: d.number, label: `DN-${d.number}` };
   }
 
   async people() {

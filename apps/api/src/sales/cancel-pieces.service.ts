@@ -481,6 +481,8 @@ export class CancelPiecesService {
       approvedBy: string;
       by: AuthContext;
       orderEditId?: string;
+      /** Deliveries not to cancel when left empty: an edit's new items join them (owner 2026-12-29). */
+      keepOpen?: ReadonlySet<string>;
     },
   ) {
     const { note, back, components } = r;
@@ -596,6 +598,17 @@ export class CancelPiecesService {
     for (const [deliveryId, d] of touched) {
       const left = await tx.deliveryItem.count({ where: { deliveryId } });
       const note = `${o.historyNote}${creditNoteLabel ? ` (${creditNoteLabel})` : ''}`;
+      if (left === 0 && o.keepOpen?.has(deliveryId)) {
+        await tx.deliveryStatusHistory.create({
+          data: {
+            deliveryId,
+            status: 'SCHEDULED',
+            userId: o.by.userId,
+            note: `${note}: removed from it`,
+          },
+        });
+        continue;
+      }
       if (left === 0) {
         await tx.delivery.update({ where: { id: deliveryId }, data: { status: 'CANCELLED' } });
         deliveriesCancelled.push(`DN-${d.number}`);

@@ -500,6 +500,8 @@ export interface DeliveryRow {
   driverPay: string | null;
   fromLocationId: string;
   balanceDue: string;
+  /** Other invoices of the same edited order with pieces on this delivery (owner 2026-12-29). */
+  alsoInvoices?: { invoiceId: string; invoiceNumber: number; balanceDue: string }[];
   items: { componentId: string; quantity: number; name: string; code: string }[];
   doneAt: string | null;
   receivedByName: string | null;

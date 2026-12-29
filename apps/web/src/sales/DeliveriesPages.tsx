@@ -103,6 +103,12 @@ export function DeliveriesPage() {
           <td className="nowrap">{d.type === 'PICKUP' ? 'Pickup' : timeWindow(d)}</td>
           <td>
             <Link to={`/sales/invoices/${d.invoiceId}`}>#{d.invoiceNumber}</Link>
+            {d.alsoInvoices?.map((x) => (
+              <span key={x.invoiceId}>
+                {', '}
+                <Link to={`/sales/invoices/${x.invoiceId}`}>#{x.invoiceNumber}</Link>
+              </span>
+            ))}
             <span className="muted small block">{d.label}</span>
           </td>
           <td>
@@ -308,7 +314,8 @@ function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: bool
     <section className="card stack" style={{ maxWidth: 760 }}>
       <h2 className="card__title">Mark as {pickup ? 'picked up' : 'delivered'}</h2>
       <p className="muted" style={{ margin: 0 }}>
-        #{d.invoiceNumber} · {d.customer} · {d.label}
+        #{d.invoiceNumber}
+        {d.alsoInvoices?.map((x) => `, #${x.invoiceNumber}`).join('')} · {d.customer} · {d.label}
       </p>
       <span className="label strong">Which items were {pickup ? 'picked up' : 'delivered'}?</span>
       {d.items.map((i) => (
@@ -348,9 +355,17 @@ function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: bool
         </div>
       </div>
       <div className="sum-row strong">
-        <span>Balance due</span>
+        <span>Balance due{d.alsoInvoices?.length ? ` (invoice #${d.invoiceNumber})` : ''}</span>
         <span>{formatMoney(d.balanceDue)}</span>
       </div>
+      {d.alsoInvoices
+        ?.filter((x) => money(x.balanceDue).greaterThan(0))
+        .map((x) => (
+          <p key={x.invoiceId} className="alert alert--warn small" data-testid="md-also-owing">
+            Invoice #{x.invoiceNumber} (same order) still owes {formatMoney(x.balanceDue)}: take it
+            on <Link to={`/sales/invoices/${x.invoiceId}/pay`}>its payment page</Link>.
+          </p>
+        ))}
       {balance.greaterThan(0) && (
         <>
           <span className="label strong">Balance collected by</span>

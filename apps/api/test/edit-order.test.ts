@@ -314,18 +314,105 @@ describe('§23 Edit order', () => {
       lines: [oak()],
     });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    const made = await t.prisma.delivery.findFirstOrThrow({
-      where: { invoiceId: r.body.newInvoice.id },
+    // Owner 2026-12-29: the Oak joins DN-x (the Oslo came off it) — no new delivery, not cancelled.
+    expect(await t.prisma.delivery.count({ where: { invoiceId: r.body.newInvoice.id } })).toBe(0);
+    const dn = await t.prisma.delivery.findUniqueOrThrow({
+      where: { id: delivery.id },
+      include: { items: { include: { component: { include: { line: true } } } } },
+    });
+    expect(dn.status).toBe('SCHEDULED');
+    expect(dn.scheduledDate?.toISOString().slice(0, 10)).toBe('2027-01-15');
+    expect(dn.deliveryPersonId).toBe(ids.driver);
+    expect(dn.items.map((i) => [i.component.line.invoiceId, i.quantity])).toEqual([
+      [r.body.newInvoice.id, 1],
+    ]);
+    expect(r.body.newDeliveries).toEqual([
+      `DN-${dn.number} (invoice #${r.body.newInvoice.number} added)`,
+    ]);
+  });
+
+  it('owner 2026-12-29: two edits → still one delivery; Mark delivered hands over both invoices; the note lists both', async () => {
+    const a = await sale31();
+    const booked = await post(owner, `/api/invoices/${a.id}/deliveries`, {
+      type: 'DELIVERY',
+      date: '2027-01-20',
+      deliveryPersonId: ids.driver,
+      items: [
+        { componentId: a.milano, quantity: 1 },
+        { componentId: a.oslo, quantity: 1 },
+      ],
+    });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const dnId = booked.body.id as string;
+    await pay(a.id, [{ method: 'CARD', amount: '1776.71' }]);
+    const e1 = await save(owner, a.id, {
+      pieces: [{ componentId: a.oslo, keep: 0 }],
+      lines: [oak()],
+    });
+    expect(e1.status, JSON.stringify(e1.body)).toBe(200);
+    const b = e1.body.newInvoice as { id: string; number: number };
+    const options = await owner.get(`/api/invoices/${b.id}/edit-order`);
+    const bOak = (
+      options.body.lines as { invoiceId: string; pieces: { componentId: string }[] }[]
+    ).find((l) => l.invoiceId === b.id)!.pieces[0]!.componentId;
+    const e2 = await save(owner, b.id, { pieces: [{ componentId: bOak, keep: 2 }] });
+    expect(e2.status, JSON.stringify(e2.body)).toBe(200);
+    const c = e2.body.newInvoice as { id: string; number: number };
+    // One delivery for the whole order: DN of invoice A carries Milano (A), Oak (B), extra Oak (C).
+    const open = await t.prisma.delivery.findMany({
+      where: { invoiceId: { in: [a.id, b.id, c.id] }, status: { not: 'CANCELLED' } },
+    });
+    expect(open.map((d) => d.id)).toEqual([dnId]);
+    const items = await t.prisma.deliveryItem.findMany({
+      where: { deliveryId: dnId },
+      include: { component: { include: { line: true } } },
+    });
+    expect(items.map((i) => i.component.line.invoiceId).sort()).toEqual([a.id, b.id, c.id].sort());
+    // Each invoice page shows that delivery.
+    for (const id of [b.id, c.id]) {
+      const detail = await owner.get(`/api/invoices/${id}`);
+      expect(detail.body.deliveries).toEqual([expect.objectContaining({ id: dnId, items: 1 })]);
+    }
+    // The delivery lists the other invoices and their balance; the note prints them all.
+    const row = await owner.get(`/api/deliveries/${dnId}`);
+    const also = (row.body as { alsoInvoices: { invoiceNumber: number }[] }).alsoInvoices;
+    expect(also.map((x) => x.invoiceNumber)).toEqual([b.number, c.number]);
+    const docs = t.app.get(DocumentsService);
+    const note = await docs.html('delivery-note', dnId);
+    expect(note.html).toContain(`Invoices: #${a.number}, #${b.number}, #${c.number}`);
+    // Mark delivered: every piece, of all three invoices, in one go.
+    const done = await post(owner, `/api/deliveries/${dnId}/done`, {
+      items: items.map((i) => ({ componentId: i.componentId, quantity: i.quantity })),
+      receivedByName: 'Sarah',
+      fromLocationId: ids.showroom,
+    });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    for (const id of [a.id, c.id]) expect((await invoice(id)).status).toBe('COMPLETED');
+    expect((await invoice(b.id)).status).toBe('COMPLETED');
+  });
+
+  it('cancelling an edit invoice takes its pieces off the order delivery; the delivery stays for the rest', async () => {
+    const a = await sale31();
+    const booked = await post(owner, `/api/invoices/${a.id}/deliveries`, {
+      type: 'DELIVERY',
+      date: '2027-01-22',
+      items: [{ componentId: a.milano, quantity: 1 }],
+    });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    const e1 = await save(owner, a.id, { lines: [oak()] });
+    expect(e1.status, JSON.stringify(e1.body)).toBe(200);
+    const b = e1.body.newInvoice as { id: string };
+    const cancel = await post(owner, `/api/invoices/${b.id}/cancel`, {
+      reason: 'Customer changed mind',
+      ...MARIA(),
+    });
+    expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+    const dn = await t.prisma.delivery.findUniqueOrThrow({
+      where: { id: booked.body.id as string },
       include: { items: true },
     });
-    expect(made.scheduledDate?.toISOString().slice(0, 10)).toBe('2027-01-15');
-    expect(made.deliveryPersonId).toBe(ids.driver);
-    expect(made.driverPay?.toFixed(2)).toBe('0.00');
-    expect(made.items).toHaveLength(1);
-    // Oslo came off DN-x; nothing was left on it, so it is cancelled.
-    expect((await t.prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })).status).toBe(
-      'CANCELLED',
-    );
+    expect(dn.status).toBe('SCHEDULED');
+    expect(dn.items.map((i) => i.componentId)).toEqual([a.milano]);
   });
 
   it('the ORDER: three chained edits; an edit started from the oldest invoice sees pieces of all of them', async () => {

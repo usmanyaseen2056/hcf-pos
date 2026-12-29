@@ -77,7 +77,21 @@ export function historyDetails(h: HistoryLine, timeZone?: string): string {
       : text;
   }
   if (h.action === 'REFUND_GIVEN') return typeof d.refund === 'string' ? d.refund : '';
+  // Edit order (owner 2026-12-29): the changes as plain lines, not "0: — → …".
+  if (h.action === 'ORDER_EDITED') return orderEditedLines(d).join(' · ');
   return describeDetails(d, timeZone);
+}
+
+/** "Removed 1 × Oslo Coffee Table — Oak (invoice #196)", "Added 1 × Accent Cushion Set", … */
+export function orderEditedLines(d: Record<string, unknown>): string[] {
+  const list = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  return [
+    ...list(d.changes),
+    ...(list(d.creditNotes).length ? [`Credit note ${list(d.creditNotes).join(', ')}`] : []),
+    ...(typeof d.newInvoice === 'string' ? [`New invoice ${d.newInvoice}`] : []),
+    ...(typeof d.reason === 'string' ? [d.reason] : []),
+  ];
 }
 
 /** Order / invoice detail (docs/screens/OrderDetail.dc.html). */
@@ -335,8 +349,18 @@ export function InvoicePage({ me }: { me: Me }) {
                   <span className="muted small block">
                     {shopDateTime(new Date(h.at), timeZone)}
                     {historyWho(h)}
-                    {historyDetails(h, timeZone) ? ` · ${historyDetails(h, timeZone)}` : ''}
+                    {h.action !== 'ORDER_EDITED' && historyDetails(h, timeZone)
+                      ? ` · ${historyDetails(h, timeZone)}`
+                      : ''}
                   </span>
+                  {h.action === 'ORDER_EDITED' &&
+                    h.details !== null &&
+                    typeof h.details === 'object' &&
+                    orderEditedLines(h.details as Record<string, unknown>).map((line, k) => (
+                      <span key={k} className="small block" data-testid="history-edit-line">
+                        {line}
+                      </span>
+                    ))}
                 </li>
               ))}
             </ul>
