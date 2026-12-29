@@ -118,6 +118,13 @@ test('23.1 swap Walnut → Oak: credit note pays the new invoice, 68.14 to pay, 
   await expect(history.getByTestId('order-history-entry')).toHaveCount(2);
   await expect(history.getByRole('link', { name: `Invoice #${invoice.number}` })).toBeVisible();
   await expect(history).toContainText('latest');
+  // History: plain lines (owner 2026-12-29), never "0: — → …".
+  const lines = page.getByTestId('history-edit-line');
+  await expect(lines.nth(0)).toHaveText(
+    new RegExp(`^Removed 1 × Oslo Coffee Table.* \\(invoice #${invoice.number}\\)$`),
+  );
+  await expect(lines.nth(1)).toHaveText(/^Added 1 × Oslo Coffee Table/);
+  await expect(page.getByText(/\d: — →/)).toHaveCount(0);
   if (dir) await page.screenshot({ path: `${dir}/edit-order-new-invoice.png` });
 
   // The old invoice: its credit note and the same history.

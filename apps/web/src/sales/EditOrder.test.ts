@@ -160,3 +160,31 @@ describe('Edit order: what the screen sends and shows (client 2026-12-29, calcul
     expect(creditReason('ORDER_EDITED')).toBe('order changed');
   });
 });
+
+describe('Edit order on the invoice history (owner 2026-12-29: plain lines)', () => {
+  it('shows the changes as lines, not "0: — → …"', async () => {
+    const { orderEditedLines } = await import('./InvoicePage');
+    const { describeDetails } = await import('../settings/ActivityTab');
+    const details = {
+      changes: [
+        'Removed 1 × Oslo Coffee Table — Oak (invoice #196)',
+        'Added 1 × Accent Cushion Set',
+      ],
+      creditNotes: ['CN-15 (invoice #196)'],
+      newInvoice: '#205',
+      reason: 'Customer changed the order',
+    };
+    expect(orderEditedLines(details)).toEqual([
+      'Removed 1 × Oslo Coffee Table — Oak (invoice #196)',
+      'Added 1 × Accent Cushion Set',
+      'Credit note CN-15 (invoice #196)',
+      'New invoice #205',
+      'Customer changed the order',
+    ]);
+    const text = describeDetails(details);
+    expect(text).toContain(
+      'Removed 1 × Oslo Coffee Table — Oak (invoice #196) · Added 1 × Accent Cushion Set',
+    );
+    expect(text).not.toContain('0:');
+  });
+});

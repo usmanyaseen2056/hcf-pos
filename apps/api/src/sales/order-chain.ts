@@ -50,6 +50,21 @@ export async function orderChain(db: Db, invoiceId: string) {
   return { orderInvoiceId, edits, ids };
 }
 
+/** The ids of every invoice of the order an invoice belongs to (the original first). */
+export async function orderInvoiceIds(db: Db, invoiceId: string): Promise<string[]> {
+  const made = await db.orderEdit.findUnique({
+    where: { newInvoiceId: invoiceId },
+    select: { orderInvoiceId: true },
+  });
+  const orderInvoiceId = made?.orderInvoiceId ?? invoiceId;
+  const edits = await db.orderEdit.findMany({
+    where: { orderInvoiceId, newInvoiceId: { not: null } },
+    orderBy: { at: 'asc' },
+    select: { newInvoiceId: true },
+  });
+  return [orderInvoiceId, ...edits.map((e) => e.newInvoiceId!)];
+}
+
 /** The "Order history" box: each invoice of the order in turn, what changed, its credit notes. */
 export async function orderHistory(db: Db, invoiceId: string) {
   const chain = await orderChain(db, invoiceId);

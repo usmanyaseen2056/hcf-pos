@@ -1,5 +1,22 @@
 # Changelog
 
+## Fix: Edit order keeps one delivery; plain history lines (owner 2026-12-29)
+
+- New items of an edit now **join the order's scheduled delivery** (e.g. DN-73) instead of making a
+  new one each time (DN-76, DN-77). Two or three edits → still one delivery. The delivery stays even
+  when the pieces on it are taken off in the same edit; with no scheduled delivery, the new invoice
+  is scheduled from its own page as usual.
+- That delivery shows on every invoice whose pieces are on it; the Deliveries list shows "#196, #204";
+  **Mark delivered** hands over the pieces of all of them and completes each invoice. The delivery
+  note prints "Invoices: #196, #204" and the balance still owed on all of them; Mark delivered
+  collects for the delivery's own invoice and points to the other invoice's payment page when it
+  still owes something.
+- Cancelling an edit invoice takes its pieces off the order's delivery (cancelled only when nothing
+  is left on it). The Dashboard no longer counts an edit invoice as "not scheduled".
+- Invoice history and Activity log show the edit as plain lines: "Removed 1 × Oslo Coffee Table —
+  Oak (invoice #196)", "Added 1 × Accent Cushion Set", the credit note and the new invoice — instead
+  of "0: — → …".
+
 ## Edit order (client 2026-12-29, calculations §23)
 
 - **Invoice page → "Edit order"**: opens the sale screen with the order's pieces not delivered or

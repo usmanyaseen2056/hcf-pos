@@ -723,7 +723,7 @@ export class DocumentsService {
                         product: { include: { category: true } },
                       },
                     },
-                    line: true,
+                    line: { include: { invoice: true } },
                   },
                 },
               },
@@ -731,6 +731,15 @@ export class DocumentsService {
           },
         });
         if (!d) throw notFound('Delivery');
+        // An edited order's pieces of other invoices on this note (owner 2026-12-29).
+        const others = [
+          ...new Map(
+            d.items
+              .map((i) => i.component.line.invoice)
+              .filter((x) => x.id !== d.invoiceId)
+              .map((x) => [x.id, x]),
+          ).values(),
+        ].sort((a, b) => a.number - b.number);
         return {
           paper: 'Letter',
           fileName: `delivery-note-DN-${d.number}.pdf`,
@@ -742,6 +751,7 @@ export class DocumentsService {
               ? `${columnDay(d.scheduledDate)}${d.windowStart ? `, ${d.windowStart}–${d.windowEnd ?? ''}` : ''}`
               : 'to be arranged',
             invoiceNumber: d.invoice.number,
+            ...(others.length ? { alsoInvoices: others.map((x) => x.number) } : {}),
             customer: { name: customerName(d.invoice.customer), phone: d.invoice.customer.phone },
             address: d.addressText,
             instructions: d.instructions,
@@ -750,7 +760,9 @@ export class DocumentsService {
               code: i.component.sku.code,
               quantity: i.quantity,
             })),
-            balance: invoiceOwing(d.invoice).toFixed(2),
+            balance: others
+              .reduce((t, x) => t.plus(invoiceOwing(x)), invoiceOwing(d.invoice))
+              .toFixed(2),
             deliveredBy: deliveredBy(d.deliveryPerson),
           }),
         };

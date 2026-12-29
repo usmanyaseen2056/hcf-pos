@@ -580,8 +580,11 @@ Finance (Q5)     : an invoice paid by Finance, or paid with value from one (Exch
 ```
 The credit used is recorded as store credit from the credit note and, in the same transaction, a
 `STORE_CREDIT` payment on the new invoice ("Credit from invoice #184 (CN-15)"). Reservations of the
-units taken off are released; the new invoice reserves its own. New items get their own delivery,
-copying the order's scheduled delivery (date, window, address, driver; driver pay 0). Permission
+units taken off are released; the new invoice reserves its own. New items **join the order's
+scheduled delivery** (or pickup) — the same DN-…, however many edits (owner 2026-12-29); it stays
+open even when the pieces on it come off in the same edit. With none scheduled, the new invoice is
+scheduled from its own page. That delivery's note lists every invoice on it and the balance still
+owed on all of them; Mark delivered hands over the pieces of each invoice. Permission
 `EDIT_ORDER` (default Owner + Manager) and a PIN of someone with it, always; a reason. Activity log
 `ORDER_EDITED`. Printed: new invoice "Order Change For: Invoice #184 (credit note CN-15)"; old
 invoice "Order changed on December 29, 2026: credit note CN-15, new invoice #210"; credit note

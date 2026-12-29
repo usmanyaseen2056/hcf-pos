@@ -651,10 +651,13 @@ export interface DeliveryNoteDoc {
   pickup: boolean;
   when: string;
   invoiceNumber: number;
+  /** Other invoices of the same edited order with pieces on this note (owner 2026-12-29). */
+  alsoInvoices?: number[];
   customer: { name: string; phone: string | null };
   address: string | null;
   instructions: string | null;
   items: { name: string; code: string; quantity: number }[];
+  /** Still owed on every invoice with pieces on this note. */
   balance: string;
   deliveredBy: string | null;
 }
@@ -665,7 +668,9 @@ export function deliveryNoteHtml(b: Business, d: DeliveryNoteDoc): string {
     `${header(b, d.pickup ? 'PICKUP NOTE' : 'DELIVERY NOTE', [
       `<p>No.</p><p class="no">${esc(d.label)}</p>`,
       `<p>${d.pickup ? 'Pickup' : 'Delivery'} date: ${esc(d.when)}</p>`,
-      `<p>Invoice: #${d.invoiceNumber}</p>`,
+      d.alsoInvoices?.length
+        ? `<p>Invoices: ${[d.invoiceNumber, ...d.alsoInvoices].map((n) => `#${n}`).join(', ')}</p>`
+        : `<p>Invoice: #${d.invoiceNumber}</p>`,
     ])}
     <div class="parties">
       <div><p class="label">${d.pickup ? 'CUSTOMER' : 'DELIVER TO'}</p><p><strong>${esc(d.customer.name)}</strong></p>${d.address ? `<p>${esc(d.address)}</p>` : ''}<p>${esc(d.customer.phone ?? '')}</p></div>

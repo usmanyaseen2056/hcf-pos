@@ -148,12 +148,26 @@ export class InvoicesService {
         skip: query.filter === 'balance' ? 0 : skip,
         take: query.filter === 'balance' ? 2000 : PAGE + 1,
       });
+      // An edited order's pieces on a delivery of another invoice of the order (owner 2026-12-29).
+      const sharedItems = await this.prisma.deliveryItem.findMany({
+        where: {
+          component: { line: { invoiceId: { in: invoices.map((x) => x.id) } } },
+          delivery: { status: { in: ['SCHEDULED', 'OUT_FOR_DELIVERY'] } },
+        },
+        select: {
+          delivery: true,
+          component: { select: { line: { select: { invoiceId: true } } } },
+        },
+      });
       for (const i of invoices) {
         const owing = invoiceOwing(i);
         if (query.filter === 'balance' && (i.status === 'CANCELLED' || owing.isZero())) continue;
-        const open = i.deliveries.filter((d) =>
-          ['SCHEDULED', 'OUT_FOR_DELIVERY'].includes(d.status),
-        );
+        const open = [
+          ...i.deliveries,
+          ...sharedItems
+            .filter((x) => x.component.line.invoiceId === i.id && x.delivery.invoiceId !== i.id)
+            .map((x) => x.delivery),
+        ].filter((d) => ['SCHEDULED', 'OUT_FOR_DELIVERY'].includes(d.status));
         const next = open.sort(
           (a, b) => (a.scheduledDate?.getTime() ?? 0) - (b.scheduledDate?.getTime() ?? 0),
         )[0];
@@ -294,6 +308,20 @@ export class InvoicesService {
       },
     });
     if (!i) throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
+    // An edited order's pieces may ride on a delivery of another invoice of the order
+    // (owner 2026-12-29): it is listed here too, with only this invoice's pieces counted.
+    const shared = await this.prisma.delivery.findMany({
+      where: {
+        invoiceId: { not: id },
+        items: { some: { component: { line: { invoiceId: id } } } },
+      },
+      include: {
+        deliveryPerson: true,
+        items: { where: { component: { line: { invoiceId: id } } } },
+      },
+      orderBy: { number: 'asc' },
+    });
+    i.deliveries = [...i.deliveries, ...shared].sort((a, b) => a.number - b.number);
     const pending = await this.prisma.payment.findMany({
       where: { forInvoiceId: id, status: { in: ['PENDING_VERIFICATION', 'VOID'] } },
       include: {
