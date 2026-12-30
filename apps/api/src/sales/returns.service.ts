@@ -44,6 +44,7 @@ import { ConfirmSchema, SalesService, type ConfirmInput } from './sales.service.
 import { isFinanceLocked } from './finance-lock.js';
 import { invoiceServices } from './services.service.js';
 import { requireBusiness } from '../settings/require-business.js';
+import { LIVE } from './invoice-version.js';
 
 export const RETURN_REASONS = ['Changed mind', 'Wrong size / color', 'Defect', 'Other'] as const;
 
@@ -119,9 +120,11 @@ export class ReturnsService {
       include: {
         customer: true,
         lines: {
+          where: LIVE,
           orderBy: { lineNo: 'asc' },
           include: {
             components: {
+              where: LIVE,
               include: {
                 sku: { include: { variant: true } },
                 creditLines: true,

@@ -24,7 +24,7 @@ the API is bypassed (run SQL directly in the test).
 | CreditNote | `total = subtotal + "taxTotal"`, `total > 0` |
 | Payment | `amount > 0`; `"cashRounding" = 0 OR method = 'CASH'`; `abs("cashRounding") <= 0.02` |
 | Payment *(2026-12-11)* | `"financeCompanyId" IS NOT NULL` exactly when `method = 'FINANCE'`; a FINANCE payment is never `PENDING_VERIFICATION` (no cash rounding: rule above); `"financeReceivedAt"` only on FINANCE payments |
-| PaymentAllocation, SupplierPaymentAllocation | `amount > 0` |
+| PaymentAllocation, SupplierPaymentAllocation | `amount > 0` (PaymentAllocation *2026-12-30*: a new row `amount > 0`, same error name `PaymentAllocation_amount_pos`; the column `>= 0`, because an Edit order revision may lower an allocation — rule 3b) |
 | Expense | `"amountTotal" > 0`, `"gstAmount" >= 0 AND "gstAmount" <= "amountTotal"` |
 | Delivery | `"driverPay" IS NULL OR "driverPay" >= 0`; `status <> 'DONE' OR "doneAt" IS NOT NULL` |
 | User | `"discountLimitPct" BETWEEN 0 AND 100` |
@@ -44,6 +44,9 @@ the API is bypassed (run SQL directly in the test).
 1. **Append-only tables** — `ActivityLog`, `StockMovement`: `BEFORE UPDATE OR DELETE` → raise exception.
 2. **No deletes on money/stock documents** — `Invoice`, `InvoiceLine`, `InvoiceLineComponent`, `CreditNote`, `CreditNoteLine`, `Payment`, `PaymentAllocation`, `Refund`, `ReturnRecord`, `ReturnRecordLine`, `StoreCreditTransaction`, `Expense`, `GoodsReceipt`, `GoodsReceiptLine`, `SupplierBill`, `SupplierPayment`: `BEFORE DELETE` → raise exception.
 3. **Issued invoices are frozen** — `BEFORE UPDATE` on `Invoice`: only `status`, `amountPaid`, `amountCredited`, `notes` may change. Same idea for `InvoiceLine` (nothing may change) and `InvoiceLineComponent` (only `deliveredQty`, `returnedQty`, `cancelledQty`).
+3a. **Exception: an Edit order revision** *(client decision 2026-12-30, calculations §25)* — inside a transaction that first inserts an `InvoiceRevision` for the invoice and sets `set_config('hcf.revision', <revision id>, true)` (`hcf_revising(invoice id)`), the invoice's totals, `revisionNo`, `revisedAt` and its lines and pieces may change, and new lines may be added. Still never: the number, customer, `issuedAt`, `taxRatePct`, `deliveryCharge`; a line's invoice, `lineNo` or `lineType`; a piece's line, SKU or `unitCost`; a piece below its delivered + returned + cancelled units; anything on a row already removed. Rows taken off are never deleted: `removedInRevisionId` is set (readers use only rows where it is null).
+3b. **Payments are lowered only by a revision** *(2026-12-30)* — `BEFORE UPDATE` on `PaymentAllocation`: lowering an amount (money back on a revision) outside 3a → `ALLOCATION_FROZEN`; the allocation limits (4) are not re-checked when an amount goes down.
+3c. **Invoice revisions are append-only** *(2026-12-30)* — `InvoiceRevision`: `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE` → raise exception. One row per revision (unique invoice + revision number) with the version it replaced and the version it made (JSON), the totals and the money back per payment.
 4. **Allocation limits** — after insert on `PaymentAllocation`: Σ allocations of the payment ≤ payment.amount; Σ allocations of the invoice ≤ invoice.total − invoice.amountCredited.
 4b. **Supplier allocation limits** *(Phase 08)* — after insert/update on `SupplierPaymentAllocation`: Σ allocations of the payment ≤ payment.amount; on `SupplierCreditAllocation`: Σ allocations of the supplier return ≤ its `creditAmount`.
 4c. **Supplier bills are entered once** *(Phase 08)* — `BEFORE UPDATE` on `SupplierBill`: only `status`, `amountPaid`, `amountCredited`, `dueDate` may change (void and enter again). `GoodsReceipt` and `GoodsReceiptLine` never change (append-only).

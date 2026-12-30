@@ -1216,9 +1216,9 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
             clear();
             await Promise.all(SALE_LISTS.map((queryKey) => qc.invalidateQueries({ queryKey })));
             await qc.invalidateQueries({ queryKey: ['edit-order'] });
-            if (r.newInvoice && money(r.toPay).greaterThan(0))
-              void navigate(`/sales/invoices/${r.newInvoice.id}/pay`);
-            else void navigate(`/sales/invoices/${r.newInvoice?.id ?? back}`);
+            // §25: the same invoice, revised; more to pay → Take payment on it.
+            if (money(r.toPay).greaterThan(0)) void navigate(`/sales/invoices/${r.invoice.id}/pay`);
+            else void navigate(`/sales/invoices/${r.invoice.id || back}`);
           }}
         />
       )}

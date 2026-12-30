@@ -31,6 +31,7 @@ import type { PurchaseOrderStatus } from '../generated/prisma/enums.js';
 import { RestockService } from '../inventory/restock.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { StockService, type StockChange } from '../stock/stock.service.js';
+import { LIVE } from '../sales/invoice-version.js';
 
 export const costText = z
   .string()
@@ -329,7 +330,8 @@ export class OrdersService {
     const comps = await this.prisma.invoiceLineComponent.findMany({
       where: {
         skuId,
-        line: { invoice: { status: { notIn: ['CANCELLED', 'COMPLETED'] } } },
+        ...LIVE,
+        line: { ...LIVE, invoice: { status: { notIn: ['CANCELLED', 'COMPLETED'] } } },
       },
       include: { line: { include: { invoice: { include: { customer: true } } } } },
       orderBy: { line: { invoice: { number: 'desc' } } },

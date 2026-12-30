@@ -38,9 +38,12 @@ import {
   type ItemRow,
 } from './templates.js';
 import { requireBusiness } from '../../settings/require-business.js';
+import { LIVE, type InvoiceVersion } from '../invoice-version.js';
+import { Prisma } from '../../generated/prisma/client.js';
 
 export type DocumentKind =
   | 'invoice'
+  | 'invoice-version'
   | 'receipt'
   | 'thermal'
   | 'estimate'
@@ -150,133 +153,67 @@ export class DocumentsService {
   }> {
     const { b, tz } = await this.business();
     switch (kind) {
-      case 'invoice': {
-        const i = await this.invoice(id);
-        // An edited order's pieces may ride on a delivery of another invoice of the order (owner
-        // 2026-12-30): its day and driver count for this invoice too.
-        const shared = await this.prisma.delivery.findMany({
-          where: {
-            invoiceId: { not: i.id },
-            items: { some: { component: { line: { invoiceId: i.id } } } },
-          },
-          include: { deliveryPerson: true },
-          orderBy: { number: 'asc' },
-        });
-        const deliveries = [...i.deliveries, ...shared];
-        const delivery = deliveries.find((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY');
-        // Header "Delivery date" (client 2026-12-20): the first booked delivery day; a sale with
-        // nothing to deliver is "Pickup"; a delivery without a day yet is "To be scheduled".
-        const deliveryDays = deliveries
-          .filter((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY' && d.scheduledDate)
-          .map((d) => d.scheduledDate!)
-          .sort((a, c) => a.getTime() - c.getTime());
-        const delivers =
-          deliveries.some((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY') ||
-          i.lines.some((l) => l.fulfilment === 'DELIVERY');
-        const deliveryDate = deliveryDays[0]
-          ? longDate(deliveryDays[0], 'UTC')
-          : delivers
-            ? 'To be scheduled'
-            : 'Pickup';
-        const address = i.customer.addresses.find((a) => a.isDefault) ?? i.customer.addresses[0];
-        const allocations = [...i.allocations].sort((a, c) => a.payment.number - c.payment.number);
-        const allocated = allocations.reduce((t, a) => t.plus(a.amount.toString()), money('0'));
-        const notes = [...i.creditNotes].sort((a, c) => a.number - c.number);
-        const noteSum = notes.reduce((t, c) => t.plus(c.total.toString()), money('0'));
-        // Each credit note on its own line when they add up to what the invoice was credited;
-        // otherwise one "Credits" line, so the totals always add up.
-        const credits = i.amountCredited.greaterThan(0)
-          ? noteSum.equals(i.amountCredited.toString())
-            ? notes.map((c) => ({
-                label:
-                  c.reason === 'PIECES_CANCELLED'
-                    ? `Credit note CN-${c.number} (pieces cancelled)`
-                    : c.reason === 'ORDER_EDITED'
-                      ? `Credit note CN-${c.number} (order changed)`
-                      : `Credit note CN-${c.number} on ${longDate(c.issuedAt, tz)}`,
-                amount: c.total.toFixed(2),
-              }))
-            : [{ label: 'Credits', amount: i.amountCredited.toFixed(2) }]
-          : [];
-        const refunded = round2(allocated.minus(i.amountPaid.toString()));
-        // Edit order (client 2026-12-29, Q2): "Order change for invoice #184 (credit note CN-15)".
-        const edit = i.madeByEdit;
-        const editSources = edit?.creditNotes.length
-          ? edit.creditNotes.map((c) => ({ invoice: c.invoice.number, note: `CN-${c.number}` }))
-          : [];
-        const orderChange = edit
-          ? editSources.length
-            ? editSources.length === 1
-              ? `Invoice #${editSources[0]!.invoice} (credit note ${editSources[0]!.note})`
-              : `Invoices ${editSources.map((x) => `#${x.invoice} (${x.note})`).join(', ')}`
-            : `Invoice #${edit.startedFrom.number}`
-          : null;
-        const creditFrom = `${editSources.length > 1 ? 'invoices' : 'invoice'} ${editSources
-          .map((x) => `#${x.invoice} (${x.note})`)
-          .join(', ')}`;
-        const changed = notes
-          .filter((c) => c.orderEdit)
-          .map(
-            (c) =>
-              `Order changed on ${longDate(c.orderEdit!.at, tz)}: credit note CN-${c.number}, ${
-                c.orderEdit!.newInvoice
-                  ? `new invoice #${c.orderEdit!.newInvoice.number}`
-                  : 'no new invoice'
-              }`,
-          );
-        return {
-          paper: 'Letter',
-          fileName: `invoice-${i.number}.pdf`,
-          title: `Invoice #${i.number}`,
-          footer: `INVOICE #${i.number}`,
-          html: invoiceHtml(b, {
-            number: i.number,
-            date: longDate(i.issuedAt, tz),
-            deliveryDate,
-            // Due the day of the invoice = "On receipt": not printed (client 2026-12-27).
-            paymentDue:
-              columnDay(i.paymentDueDate) === shopDate(i.issuedAt, tz)
-                ? null
-                : longDate(i.paymentDueDate, 'UTC'),
-            fromEstimate: i.quotation ? quoteLabel(i.quotation) : null,
-            deliveredBy: deliveredBy(delivery?.deliveryPerson),
-            note: i.invoiceNote,
-            customer: {
-              name: customerName(i.customer),
-              addressLines: address
-                ? [
-                    address.line1,
-                    address.line2,
-                    `${address.city}, ${provinceName(address.province)} ${address.postalCode}`,
-                  ].filter((x): x is string => !!x)
-                : [],
-              phone: i.customer.phone,
+      case 'invoice':
+        return this.invoiceDocument(await this.invoice(id), b, tz, null);
+      case 'invoice-version': {
+        // §25: an earlier version of a revised invoice, printed again (the revision that replaced it).
+        const rev = await this.prisma.invoiceRevision.findUnique({ where: { id } });
+        if (!rev) throw new AppError('NOT_FOUND', 'Version not found.', HttpStatus.NOT_FOUND);
+        const live = await this.invoice(rev.invoiceId);
+        const v = rev.previous as unknown as InvoiceVersion;
+        const rows = await this.prisma.invoiceLine.findMany({
+          where: { id: { in: v.lines.map((l) => l.id) } },
+          include: {
+            approvedBy: { select: { fullName: true } },
+            components: {
+              include: {
+                sku: {
+                  include: { variant: true, piece: true, product: { include: { category: true } } },
+                },
+              },
             },
-            lines: i.lines.map((l) => this.invoiceRow(l)),
-            itemsTotal: i.itemsTotal.toFixed(2),
-            discountTotal: i.discountTotal.toFixed(2),
-            deliveryCharge: i.deliveryCharge.toFixed(2),
-            taxRatePct: pct(i.taxRatePct),
-            taxTotal: i.taxTotal.toFixed(2),
-            total: i.total.toFixed(2),
-            orderChange,
-            changed,
-            payments: allocations.map((a) => ({
-              // A Finance payment keeps its reference (client 2026-12-11); an order edit's credit
-              // says where it came from (Q2).
-              label:
-                edit?.creditPaymentId === a.payment.id
-                  ? `Credit from ${creditFrom}`
-                  : `Payment on ${longDate(a.payment.receivedAt, tz)} using ${paymentWord(a.payment)}${a.payment.method === 'FINANCE' && a.payment.reference ? `, ref ${a.payment.reference}` : ''}`,
-              amount: a.amount.toFixed(2),
-              cashRounding: a.payment.cashRounding.toFixed(2),
-            })),
-            credits,
-            refunded: refunded.greaterThan(0) ? refunded.toFixed(2) : '0.00',
-            amountDue: i.status === 'CANCELLED' ? '0.00' : invoiceOwing(i).toFixed(2),
-            cancelled: i.status === 'CANCELLED',
+          },
+        });
+        const dec = (x: string) => new Prisma.Decimal(x);
+        const lines = v.lines.map((vl) => {
+          const row = rows.find((r) => r.id === vl.id)!;
+          return {
+            ...row,
+            quantity: vl.quantity,
+            unitPrice: dec(vl.unitPrice),
+            discountType: vl.discountType,
+            discountValue: vl.discountValue ? dec(vl.discountValue) : null,
+            discountAmount: dec(vl.discountAmount),
+            lineTotal: dec(vl.lineTotal),
+            components: vl.components.map((vc) => {
+              const c = row.components.find((x) => x.id === vc.id)!;
+              return { ...c, quantity: vc.quantity, allocatedAmount: dec(vc.allocatedAmount) };
+            }),
+          };
+        });
+        const i = {
+          ...live,
+          itemsTotal: dec(v.itemsTotal),
+          discountTotal: dec(v.discountTotal),
+          deliveryCharge: dec(v.deliveryCharge),
+          subtotal: dec(v.subtotal),
+          taxTotal: dec(v.taxTotal),
+          total: dec(v.total),
+          amountPaid: dec(v.amountPaid),
+          amountCredited: dec(v.amountCredited),
+          revisionNo: v.revisionNo,
+          revisedAt: v.revisionNo > 0 ? new Date(v.at) : null,
+          lines,
+          allocations: v.payments.flatMap((vp) => {
+            const a = live.allocations.find((x) => x.paymentId === vp.paymentId);
+            return a ? [{ ...a, amount: dec(vp.amount) }] : [];
           }),
+          creditNotes: live.creditNotes.filter((c) => c.issuedAt < rev.at),
         };
+        return this.invoiceDocument(i, b, tz, {
+          supersededBy: rev.revisionNo,
+          at: rev.at,
+        });
       }
       case 'thermal': {
         const i = await this.invoice(id);
@@ -594,7 +531,11 @@ export class DocumentsService {
             invoice: {
               include: {
                 customer: true,
-                lines: { orderBy: { lineNo: 'asc' }, include: { components: true } },
+                lines: {
+                  where: LIVE,
+                  orderBy: { lineNo: 'asc' },
+                  include: { components: { where: LIVE } },
+                },
               },
             },
             createdBy: { select: { fullName: true } },
@@ -866,6 +807,162 @@ export class DocumentsService {
     }
   }
 
+  /** The invoice PDF — the current version, or an earlier one of a revised invoice (§25). */
+  private async invoiceDocument(
+    i: Awaited<ReturnType<DocumentsService['invoice']>>,
+    b: Awaited<ReturnType<DocumentsService['business']>>['b'],
+    tz: string,
+    old: { supersededBy: number; at: Date } | null,
+  ): Promise<{ html: string; fileName: string; paper: 'Letter'; title: string; footer: string }> {
+    // An edited order's pieces may ride on a delivery of another invoice of the order (owner
+    // 2026-12-30): its day and driver count for this invoice too.
+    const shared = await this.prisma.delivery.findMany({
+      where: {
+        invoiceId: { not: i.id },
+        items: { some: { component: { line: { invoiceId: i.id } } } },
+      },
+      include: { deliveryPerson: true },
+      orderBy: { number: 'asc' },
+    });
+    const deliveries = [...i.deliveries, ...shared];
+    const delivery = deliveries.find((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY');
+    // Header "Delivery date" (client 2026-12-20): the first booked delivery day; a sale with
+    // nothing to deliver is "Pickup"; a delivery without a day yet is "To be scheduled".
+    const deliveryDays = deliveries
+      .filter((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY' && d.scheduledDate)
+      .map((d) => d.scheduledDate!)
+      .sort((a, c) => a.getTime() - c.getTime());
+    const delivers =
+      deliveries.some((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY') ||
+      i.lines.some((l) => l.fulfilment === 'DELIVERY');
+    const deliveryDate = deliveryDays[0]
+      ? longDate(deliveryDays[0], 'UTC')
+      : delivers
+        ? 'To be scheduled'
+        : 'Pickup';
+    const address = i.customer.addresses.find((a) => a.isDefault) ?? i.customer.addresses[0];
+    // §25: money back on a revision lowered the payments on the invoice; each payment still prints
+    // what was paid, and what went back shows as "Refunded to the customer".
+    const revisions = await this.prisma.invoiceRevision.findMany({
+      where: { invoiceId: i.id, revisionNo: { lte: i.revisionNo } },
+      select: { unallocated: true },
+    });
+    const lowered = (paymentId: string) =>
+      revisions
+        .flatMap((r) => r.unallocated as { paymentId: string; amount: string }[])
+        .filter((u) => u.paymentId === paymentId)
+        .reduce((t, u) => t.plus(u.amount), money('0'));
+    const allocations = [...i.allocations]
+      .sort((a, c) => a.payment.number - c.payment.number)
+      .map((a) => ({ ...a, shown: money(a.amount.toString()).plus(lowered(a.paymentId)) }))
+      .filter((a) => a.shown.greaterThan(0));
+    const allocated = allocations.reduce((t, a) => t.plus(a.shown), money('0'));
+    const notes = [...i.creditNotes].sort((a, c) => a.number - c.number);
+    const noteSum = notes.reduce((t, c) => t.plus(c.total.toString()), money('0'));
+    // Each credit note on its own line when they add up to what the invoice was credited;
+    // otherwise one "Credits" line, so the totals always add up.
+    const credits = i.amountCredited.greaterThan(0)
+      ? noteSum.equals(i.amountCredited.toString())
+        ? notes.map((c) => ({
+            label:
+              c.reason === 'PIECES_CANCELLED'
+                ? `Credit note CN-${c.number} (pieces cancelled)`
+                : c.reason === 'ORDER_EDITED'
+                  ? `Credit note CN-${c.number} (order changed)`
+                  : `Credit note CN-${c.number} on ${longDate(c.issuedAt, tz)}`,
+            amount: c.total.toFixed(2),
+          }))
+        : [{ label: 'Credits', amount: i.amountCredited.toFixed(2) }]
+      : [];
+    const refunded = round2(allocated.minus(i.amountPaid.toString()));
+    // Edit order (client 2026-12-29, Q2): "Order change for invoice #184 (credit note CN-15)".
+    const edit = i.madeByEdit;
+    const editSources = edit?.creditNotes.length
+      ? edit.creditNotes.map((c) => ({ invoice: c.invoice.number, note: `CN-${c.number}` }))
+      : [];
+    const orderChange = edit
+      ? editSources.length
+        ? editSources.length === 1
+          ? `Invoice #${editSources[0]!.invoice} (credit note ${editSources[0]!.note})`
+          : `Invoices ${editSources.map((x) => `#${x.invoice} (${x.note})`).join(', ')}`
+        : `Invoice #${edit.startedFrom.number}`
+      : null;
+    const creditFrom = `${editSources.length > 1 ? 'invoices' : 'invoice'} ${editSources
+      .map((x) => `#${x.invoice} (${x.note})`)
+      .join(', ')}`;
+    const changed = notes
+      .filter((c) => c.orderEdit)
+      .map(
+        (c) =>
+          `Order changed on ${longDate(c.orderEdit!.at, tz)}: credit note CN-${c.number}, ${
+            c.orderEdit!.newInvoice
+              ? `new invoice #${c.orderEdit!.newInvoice.number}`
+              : 'no new invoice'
+          }`,
+      );
+    const revised =
+      i.revisionNo > 0 && i.revisedAt
+        ? `${longDate(i.revisedAt, tz)} (revision ${i.revisionNo})`
+        : null;
+    return {
+      paper: 'Letter',
+      fileName: old ? `invoice-${i.number}-version-${i.revisionNo}.pdf` : `invoice-${i.number}.pdf`,
+      title: `Invoice #${i.number}${old ? ` — superseded` : ''}`,
+      footer: `INVOICE #${i.number}${old ? ' — SUPERSEDED' : ''}`,
+      html: invoiceHtml(b, {
+        number: i.number,
+        revised,
+        superseded: old
+          ? `replaced by revision ${old.supersededBy} on ${longDate(old.at, tz)}`
+          : null,
+        date: longDate(i.issuedAt, tz),
+        deliveryDate,
+        // Due the day of the invoice = "On receipt": not printed (client 2026-12-27).
+        paymentDue:
+          columnDay(i.paymentDueDate) === shopDate(i.issuedAt, tz)
+            ? null
+            : longDate(i.paymentDueDate, 'UTC'),
+        fromEstimate: i.quotation ? quoteLabel(i.quotation) : null,
+        deliveredBy: deliveredBy(delivery?.deliveryPerson),
+        note: i.invoiceNote,
+        customer: {
+          name: customerName(i.customer),
+          addressLines: address
+            ? [
+                address.line1,
+                address.line2,
+                `${address.city}, ${provinceName(address.province)} ${address.postalCode}`,
+              ].filter((x): x is string => !!x)
+            : [],
+          phone: i.customer.phone,
+        },
+        lines: i.lines.map((l) => this.invoiceRow(l)),
+        itemsTotal: i.itemsTotal.toFixed(2),
+        discountTotal: i.discountTotal.toFixed(2),
+        deliveryCharge: i.deliveryCharge.toFixed(2),
+        taxRatePct: pct(i.taxRatePct),
+        taxTotal: i.taxTotal.toFixed(2),
+        total: i.total.toFixed(2),
+        orderChange,
+        changed,
+        payments: allocations.map((a) => ({
+          // A Finance payment keeps its reference (client 2026-12-11); an order edit's credit
+          // says where it came from (Q2).
+          label:
+            edit?.creditPaymentId === a.payment.id
+              ? `Credit from ${creditFrom}`
+              : `Payment on ${longDate(a.payment.receivedAt, tz)} using ${paymentWord(a.payment)}${a.payment.method === 'FINANCE' && a.payment.reference ? `, ref ${a.payment.reference}` : ''}`,
+          amount: round2(a.shown).toFixed(2),
+          cashRounding: a.payment.cashRounding.toFixed(2),
+        })),
+        credits,
+        refunded: refunded.greaterThan(0) ? refunded.toFixed(2) : '0.00',
+        amountDue: i.status === 'CANCELLED' ? '0.00' : invoiceOwing(i).toFixed(2),
+        cancelled: i.status === 'CANCELLED',
+      }),
+    };
+  }
+
   private async invoice(id: string) {
     const i = await this.prisma.invoice.findUnique({
       where: { id },
@@ -874,9 +971,11 @@ export class DocumentsService {
         createdBy: { select: { fullName: true } },
         workstation: { select: { name: true } },
         lines: {
+          where: LIVE,
           orderBy: { lineNo: 'asc' },
           include: {
             components: {
+              where: LIVE,
               include: {
                 sku: {
                   include: { variant: true, piece: true, product: { include: { category: true } } },

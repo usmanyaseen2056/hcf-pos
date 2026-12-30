@@ -31,6 +31,8 @@ interface Row {
   delivery: string;
   /** Edit order (owner 2026-12-29): the order was edited N times. */
   editedTimes?: number;
+  /** §25: revised N times by Edit order, same number. */
+  revisionNo?: number;
   status: string;
 }
 
@@ -154,6 +156,12 @@ export function SalesListPage() {
                     <span className="pill pill--info" data-testid="edited-badge">
                       {' '}
                       edited ×{r.editedTimes}
+                    </span>
+                  ) : null}
+                  {r.revisionNo ? (
+                    <span className="pill pill--info" data-testid="revised-badge">
+                      {' '}
+                      revised ×{r.revisionNo}
                     </span>
                   ) : null}
                 </td>

@@ -565,7 +565,7 @@ interface GstReport {
   paid: string;
   net: string;
   lines: Record<
-    'invoices' | 'creditNotes' | 'supplierBills' | 'supplierCredits' | 'expenses',
+    'invoices' | 'revisions' | 'creditNotes' | 'supplierBills' | 'supplierCredits' | 'expenses',
     { count: number; base: string; gst: string }
   >;
 }
@@ -628,6 +628,14 @@ export function GstReportPage() {
                   <td className="num">{formatMoney(r.lines.invoices.base)}</td>
                   <td className="num">{formatMoney(r.lines.invoices.gst)}</td>
                 </tr>
+                {/* §25: invoices revised by Edit order in the period: the difference on that day. */}
+                {r.lines.revisions && r.lines.revisions.count > 0 && (
+                  <tr data-testid="gst-revisions">
+                    <td>Invoice revisions ({r.lines.revisions.count})</td>
+                    <td className="num">{formatMoney(r.lines.revisions.base)}</td>
+                    <td className="num">{formatMoney(r.lines.revisions.gst)}</td>
+                  </tr>
+                )}
                 <tr>
                   <td>Credit notes / returns ({r.lines.creditNotes.count})</td>
                   <td className="num">{minus(r.lines.creditNotes.base)}</td>

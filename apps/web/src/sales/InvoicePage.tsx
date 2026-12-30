@@ -16,6 +16,7 @@ import {
   useInvoice,
   type CancelSplit,
   type InvoiceDetail,
+  type InvoiceRevisionRow,
 } from './api';
 import { amountText } from '../numbers';
 import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
@@ -27,6 +28,7 @@ import {
   deliveredText,
 } from './CancelPiecesDialog';
 import { OrderHistoryBox } from './EditOrder';
+import { formatLongDate } from '../time';
 
 const ACTION: Record<string, string> = {
   SALE_CREATED: 'Order confirmed & invoice issued',
@@ -87,6 +89,56 @@ export function historyDetails(h: HistoryLine, timeZone?: string): string {
   return describeDetails(d, timeZone);
 }
 
+/** §25: every version of a revised invoice; earlier versions open and print as "Superseded". */
+export function RevisionsBox({
+  revisions,
+  timeZone,
+}: {
+  revisions: InvoiceRevisionRow[];
+  timeZone: string | undefined;
+}) {
+  return (
+    <section className="card" data-testid="invoice-revisions">
+      <h3 className="card__title">Revisions</h3>
+      <ol className="stack" style={{ margin: 0, paddingLeft: 20, gap: 6 }} start={0}>
+        {revisions.map((r) => (
+          <li key={r.revisionNo} data-testid="invoice-revision">
+            <span className="strong">
+              {r.revisionNo === 0 ? 'As issued' : `Revision ${r.revisionNo}`}
+            </span>
+            <span className="muted small"> · {shopDateTime(new Date(r.at), timeZone)}</span>
+            <span className="small"> · {formatMoney(r.total)}</span>{' '}
+            {r.superseded ? (
+              <span className="pill pill--muted">Superseded</span>
+            ) : (
+              <span className="pill pill--ok">Current</span>
+            )}
+            {r.superseded && r.documentId && (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => openPdf('invoice-version', r.documentId!)}
+                >
+                  Open / print
+                </button>
+              </>
+            )}
+            {r.changes.length > 0 && <span className="small block">{r.changes.join(' · ')}</span>}
+            {r.by && (
+              <span className="small block muted">
+                {r.reason} · by {r.by}
+                {r.approvedBy ? `, approved by ${r.approvedBy}` : ''}
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 /** "Removed 1 × Oslo Coffee Table — Oak (invoice #196)", "Added 1 × Accent Cushion Set", … */
 export function orderEditedLines(d: Record<string, unknown>): string[] {
   const list = (v: unknown) =>
@@ -95,6 +147,14 @@ export function orderEditedLines(d: Record<string, unknown>): string[] {
     ...list(d.changes),
     ...(list(d.creditNotes).length ? [`Credit note ${list(d.creditNotes).join(', ')}`] : []),
     ...(typeof d.newInvoice === 'string' ? [`New invoice ${d.newInvoice}`] : []),
+    // §25: the invoice revised in place.
+    ...(typeof d.revision === 'number' &&
+    typeof d.totalBefore === 'string' &&
+    typeof d.totalAfter === 'string'
+      ? [
+          `Revision ${d.revision}: total ${formatMoney(d.totalBefore)} → ${formatMoney(d.totalAfter)}`,
+        ]
+      : []),
     ...(typeof d.reason === 'string' ? [d.reason] : []),
   ];
 }
@@ -148,6 +208,11 @@ export function InvoicePage({ me }: { me: Me }) {
           <h2 className="subhead" style={{ fontSize: 22 }}>
             Invoice #{i.number}
           </h2>
+          {i.revisionNo > 0 && i.revisedAt && (
+            <p className="strong" style={{ margin: 0 }} data-testid="invoice-revised">
+              Revised {formatLongDate(new Date(i.revisedAt), timeZone)} (revision {i.revisionNo})
+            </p>
+          )}
           <p className="muted" style={{ margin: 0 }}>
             {i.customer.name} · {shopDateTime(new Date(i.issuedAt), timeZone)} · served by{' '}
             {i.servedBy}
@@ -491,6 +556,7 @@ export function InvoicePage({ me }: { me: Me }) {
           </section>
 
           {i.orderHistory && <OrderHistoryBox history={i.orderHistory} />}
+          {i.revisions.length > 0 && <RevisionsBox revisions={i.revisions} timeZone={timeZone} />}
 
           {i.canEditOrder && (can('EDIT_ORDER') || can('SALE_CREATE')) && (
             <section className="card stack">

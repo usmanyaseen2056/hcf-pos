@@ -30,6 +30,9 @@ const options: EditOrderOptions = {
   orderInvoiceId: 'i1',
   customer: { id: 'c1', name: 'Sarah Thompson' },
   invoices: [{ id: 'i1', number: 184 }],
+  revisionNo: 0,
+  total: '1776.71',
+  paid: '1776.71',
   lines: [
     {
       invoiceId: 'i1',
@@ -58,19 +61,34 @@ const options: EditOrderOptions = {
 };
 
 const preview = (over: Partial<EditOrderPreview>): EditOrderPreview => ({
-  creditNotes: [],
-  newInvoice: null,
+  revisionNo: 1,
   changes: [],
-  creditTotal: '0.00',
-  creditUsed: '0.00',
+  before: { subtotal: '1692.10', taxTotal: '84.61', total: '1776.71' },
+  after: {
+    itemsTotal: '1757.00',
+    discountTotal: '0.00',
+    deliveryCharge: '79.00',
+    subtotal: '1757.00',
+    taxTotal: '87.85',
+    total: '1844.85',
+  },
+  difference: '68.14',
+  lines: [],
+  removed: [],
+  problems: [],
+  needsApproval: false,
+  ownerApprovalOnly: false,
+  paid: '1776.71',
   toPay: '0.00',
   back: '0.00',
+  refunds: [],
+  storeCredit: '0.00',
   financeSale: false,
   ownerChoiceMatters: false,
   ...over,
 });
 
-describe('Edit order: what the screen sends and shows (client 2026-12-29, calculations §23)', () => {
+describe('Edit order: what the screen sends and shows (client 2026-12-30, calculations §25)', () => {
   it('sends only what changed', () => {
     const none = editOrderBody(options, NO_CHANGES, []);
     expect(none.pieces).toEqual([]);
@@ -91,66 +109,38 @@ describe('Edit order: what the screen sends and shows (client 2026-12-29, calcul
     expect(keptOf(NO_CHANGES, options.lines[0]!.pieces[0]!)).toBe(1);
     expect(keptOf({ keeps: { p1: 3 }, discounts: {} }, options.lines[0]!.pieces[0]!)).toBe(3);
   });
-  it('23.1 the customer pays the difference', () => {
-    const p = preview({
-      toPay: '68.14',
-      creditNotes: [
-        {
-          invoiceId: 'i1',
-          invoiceNumber: 184,
-          lines: [],
-          subtotal: '314.10',
-          taxTotal: '15.71',
-          total: '329.81',
-          toBalance: '0.00',
-          used: '329.81',
-          refunds: [],
-          storeCredit: '0.00',
-        },
-      ],
-      newInvoice: {
-        lines: [],
-        totals: { subtotal: '379.00', taxTotal: '18.95', total: '397.95', deliveryCharge: '0.00' },
-        needsApproval: false,
-        ownerApprovalOnly: false,
-        problems: [],
-      },
-    });
+  it('25.1 same invoice, new total: the customer pays the difference', () => {
+    const p = preview({ toPay: '68.14' });
     expect(editOrderHeadline(p)).toBe('Customer pays $68.14');
     expect(editOrderMoneyLines(p)).toEqual([
-      'Credit note for invoice #184: $314.10 + GST $15.71 = $329.81',
-      '  $329.81 pays the new invoice',
-      'New invoice: $379.00 + GST $18.95 = $397.95',
+      'Invoice total: $1,776.71 → $1,844.85 (+$68.14)',
+      'New total: $1,757.00 + GST $87.85 = $1,844.85',
+      'Already paid: $1,776.71',
+      '  $68.14 still to pay on this invoice',
     ]);
   });
-  it('23.4 money back by cash, rounded', () => {
+  it('25.4 money back by cash, rounded', () => {
     const p = preview({
+      after: { ...preview({}).after, total: '1656.90' },
+      difference: '-119.81',
       back: '119.80',
-      creditNotes: [
+      refunds: [
         {
-          invoiceId: 'i1',
-          invoiceNumber: 184,
-          lines: [],
-          subtotal: '314.10',
-          taxTotal: '15.71',
-          total: '329.81',
-          toBalance: '0.00',
-          used: '210.00',
-          refunds: [
-            {
-              method: 'CASH',
-              label: 'Cash',
-              amount: '119.81',
-              cashRounding: '-0.01',
-              refund: '119.80',
-            },
-          ],
-          storeCredit: '0.00',
+          method: 'CASH',
+          label: 'Cash',
+          amount: '119.81',
+          cashRounding: '-0.01',
+          refund: '119.80',
         },
       ],
     });
     expect(editOrderHeadline(p)).toBe('Back to the customer $119.80');
+    expect(editOrderMoneyLines(p)[0]).toBe('Invoice total: $1,776.71 → $1,656.90 (−$119.81)');
     expect(editOrderMoneyLines(p)).toContain('  $119.80 back by Cash (cash rounding -$0.01)');
+  });
+  it('25.6 Finance: store credit', () => {
+    const p = preview({ back: '119.81', storeCredit: '119.81', financeSale: true });
+    expect(editOrderMoneyLines(p)).toContain("  $119.81 to the customer's store credit");
   });
   it('nothing to pay, nothing back; labels', () => {
     expect(editOrderHeadline(preview({}))).toBe('Nothing to pay, nothing back');
@@ -186,5 +176,22 @@ describe('Edit order on the invoice history (owner 2026-12-29: plain lines)', ()
       'Removed 1 × Oslo Coffee Table — Oak (invoice #196) · Added 1 × Accent Cushion Set',
     );
     expect(text).not.toContain('0:');
+  });
+  it('§25: a revision shows its totals', async () => {
+    const { orderEditedLines } = await import('./InvoicePage');
+    expect(
+      orderEditedLines({
+        changes: ['Removed 1 × Oslo Coffee Table — Walnut', 'Added 1 × Oslo Coffee Table — Oak'],
+        revision: 1,
+        totalBefore: '1776.71',
+        totalAfter: '1844.85',
+        reason: 'Customer changed the order',
+      }),
+    ).toEqual([
+      'Removed 1 × Oslo Coffee Table — Walnut',
+      'Added 1 × Oslo Coffee Table — Oak',
+      'Revision 1: total $1,776.71 → $1,844.85',
+      'Customer changed the order',
+    ]);
   });
 });

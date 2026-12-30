@@ -551,6 +551,10 @@ only offer `quantity − deliveredQty − cancelledQty`. Manager/Owner PIN and a
 
 ## 23. Edit order *(added 2026-12-29, client; owner approved the rules Q1–Q7)*
 
+> **Replaced by §25 on 2026-12-30** (client decision): Edit order now revises the same invoice. The
+> rules below stay for orders already edited this way (#185 → #186 → #187): their history, their one
+> delivery and §24 keep working; nothing of them is changed.
+
 "Edit order" on an invoice changes what is **not delivered or picked up yet**, like editing the
 cart. Issued invoices never change (rule 6): behind it there is one credit note (reason
 `ORDER_EDITED`) per invoice that pieces come off, and **one new invoice** with only what is new or
@@ -635,3 +639,51 @@ one invoice owing → an ordinary payment (§4)
 | 24.6 | card 1,100.00 on 1,015.04 | store credit **84.96** |
 | 24.7 | an invoice already paid | skipped; rounding on the last one that owes |
 
+## 25. Edit order revises the same invoice *(added 2026-12-30, client decision; owner approved Q1–Q7, accountant OK on the tax)*
+
+An edited order keeps **one invoice number**. "Edit order" revises the invoice in place — the one
+exception to rule 6, guarded by the database (database-rules §3): lines change only inside an
+`InvoiceRevision` of that invoice; number, customer, issue date, GST rate and delivery charge never
+change; nothing is deleted (a line or set piece taken off is kept, marked removed). Every revision
+stores the version it replaced and the version it made, so each version can be shown and printed
+again ("SUPERSEDED — replaced by revision 2 on December 30, 2026"). The invoice shows
+"Revised December 30, 2026 (revision 2)".
+
+```
+what can change   = only units not delivered, picked up or out for delivery (as §23)
+fewer / removed   → the line's quantity goes down (a set piece: its share, allocated × removed / qty;
+                    the set price follows, a cent difference on the biggest remaining piece)
+extra units       → same line, original unit price and discount (no new approval)
+new discount      → that line at the new discount (normal discount rules); a line with history
+                    (delivered / cancelled / returned units) keeps them and the rest moves to a new line
+new items         → new lines at today's price (normal discount rules)
+delivery charge   → stays (Q7); services stay
+new totals        = §1–§3 on the whole invoice, GST ONCE (Q3)
+difference        = new total − old total
+  > 0 → balance due on the same invoice (Take payment / Mark delivered)
+  < 0 → money back = min(paid, paid − new total) as §22: store credit, e-Transfer, card, cash last
+        (to 5¢, rounding recorded); Owner (PIN) may send it all to store credit; Finance sale →
+        store credit only, exact (§21). The payments on the invoice are lowered by the money back,
+        newest first per method (Q2) — old receipts never change; each refund links to the revision.
+reports           : the invoice counts as first issued, on its issue day; each revision books the
+                    difference (sales, GST, cost) on the revision day; not counted as an invoice
+```
+Reservations and the scheduled delivery follow the current version (new items join it, removed
+units come off it). One `ORDER_EDITED` activity row per revision. Same permission (`EDIT_ORDER`)
+and PIN as §23; refused when an e-Transfer on the invoice is still pending.
+
+| # | Case | Expected |
+|---|---|---|
+| 25.1 | 3.1 paid in full by card (1,776.71); Oslo Walnut → Oslo Oak (379.00) | same number; total **1,844.85**; customer pays **68.14** |
+| 25.2 | 25.1, but Oslo off and a 200.00 service on | total **1,656.90**; card **119.81** back (off the newest card payment) |
+| 25.3 | 3.1 with a card deposit 500.00; Walnut → Oak | total 1,844.85; **1,344.85** to pay |
+| 25.4 | 25.2 paid in cash (1,776.70) | cash **119.80** back, cashRounding **−0.01** |
+| 25.5 | 25.1 paid by Finance | Manager refused (nothing written); Owner: **68.14** to pay |
+| 25.6 | 25.2 paid by Finance | store credit **119.81**, exact |
+| 25.7 | one chair off the Bistro set (838.95, paid by card) | total **713.83**; card **125.12** back; chairs 3, share **357.47**; set line **679.84** |
+| 25.8 | one extra Oslo at the same price and 10% | subtotal **2,006.20**, GST **100.31**, total **2,106.51**; **329.80** to pay (GST once; §23 gave 329.81) |
+| 25.9 | Oslo 10% → 50.00 off | total **1,760.85**; card **15.86** back |
+| 25.10 | a delivered piece; new items with a delivery scheduled | locked; new items join the same DN (day, driver) |
+| 25.11 | two revisions: 25.1, then the Oak off (1,446.90) — **the 68.14 paid** | **397.95** back (1,844.85 − 1,446.90) |
+| 25.11b | the same, **the 68.14 not paid** | **329.81** back (1,776.71 paid − 1,446.90) |
+| 25.12 | sold Dec 20, revised (25.1) Jan 5 | December unchanged; January sales **+64.90**, GST **+3.24**, 0 invoices; GST report "Invoice revisions (1)" |

@@ -2,10 +2,10 @@ import { expect, request, test, type APIRequestContext } from '@playwright/test'
 import { MARIA, OWNER, signIn } from './helpers.js';
 
 /**
- * "Edit order" (client 2026-12-29, calculations §23.1), in the browser: Oslo Walnut 349.00 at 10%
- * (329.81 with GST) paid by card; the customer swaps it for the Oak (379.00 → 397.95). The old
- * invoice gets credit note 329.81, which pays the new invoice; 68.14 is left to pay. Both invoices
- * show the order history; the sales list shows "edited ×1".
+ * "Edit order" (client decision 2026-12-30, calculations §25), in the browser: Oslo Walnut 349.00 at
+ * 10% (329.81 with GST) paid by card; the customer swaps it for the Oak (379.00 → 397.95). The SAME
+ * invoice is revised in place (same number, "Revised … (revision 1)"), 68.14 is left to pay, the
+ * earlier version is listed as Superseded and the sales list shows "revised ×1". No new number.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -74,7 +74,7 @@ test.afterAll(async () => {
   await api.dispose();
 });
 
-test('23.1 swap Walnut → Oak: credit note pays the new invoice, 68.14 to pay, order history', async ({
+test('25.1 swap Walnut → Oak: the same invoice is revised, 68.14 to pay, the old version kept', async ({
   page,
 }) => {
   await signIn(page, OWNER);
@@ -94,11 +94,10 @@ test('23.1 swap Walnut → Oak: credit note pays the new invoice, 68.14 to pay, 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByTestId('eo-headline')).toHaveText('Customer pays $68.14');
   const moneyBox = dialog.getByTestId('eo-money');
-  await expect(moneyBox).toContainText(
-    `Credit note for invoice #${invoice.number}: $314.10 + GST $15.71 = $329.81`,
-  );
-  await expect(moneyBox).toContainText('$329.81 pays the new invoice');
-  await expect(moneyBox).toContainText('New invoice: $379.00 + GST $18.95 = $397.95');
+  await expect(moneyBox).toContainText('Invoice total: $329.81 → $397.95 (+$68.14)');
+  await expect(moneyBox).toContainText('New total: $379.00 + GST $18.95 = $397.95');
+  await expect(moneyBox).toContainText('$68.14 still to pay on this invoice');
+  await expect(dialog.getByTestId('eo-lines')).toContainText('taken off');
   await dialog.getByLabel('Reason').selectOption('Customer changed the order');
   await dialog.getByLabel(/^Approved by/).selectOption({ label: 'Maria S. (Manager)' });
   await dialog.getByLabel('PIN', { exact: true }).fill(MARIA.pin);
@@ -106,34 +105,42 @@ test('23.1 swap Walnut → Oak: credit note pays the new invoice, 68.14 to pay, 
   if (dir) await page.screenshot({ path: `${dir}/edit-order-review.png` });
   await dialog.getByTestId('edit-order-save').click();
 
-  // The new invoice's payment page: 68.14 left to pay.
-  await expect(page).toHaveURL(/\/sales\/invoices\/[0-9a-f-]+\/pay$/);
-  const newId = /\/sales\/invoices\/([0-9a-f-]+)\/pay$/.exec(page.url())![1]!;
-  expect(newId).not.toBe(invoice.id);
+  // The same invoice's payment page: 68.14 left to pay.
+  await expect(page).toHaveURL(new RegExp(`/sales/invoices/${invoice.id}/pay$`));
 
-  await page.goto(`/sales/invoices/${newId}`);
+  await page.goto(`/sales/invoices/${invoice.id}`);
+  await expect(page.getByRole('heading', { name: `Invoice #${invoice.number}` })).toBeVisible();
+  await expect(page.getByTestId('invoice-revised')).toHaveText(/^Revised .+ \(revision 1\)$/);
   await expect(page.getByTestId('invoice-balance')).toHaveText('$68.14');
-  const history = page.getByTestId('order-history');
-  await expect(history).toContainText('edited ×1');
-  await expect(history.getByTestId('order-history-entry')).toHaveCount(2);
-  await expect(history.getByRole('link', { name: `Invoice #${invoice.number}` })).toBeVisible();
-  await expect(history).toContainText('latest');
+  const revisions = page.getByTestId('invoice-revisions');
+  await expect(revisions.getByTestId('invoice-revision')).toHaveCount(2);
+  await expect(revisions.getByTestId('invoice-revision').nth(0)).toContainText('As issued');
+  await expect(revisions.getByTestId('invoice-revision').nth(0)).toContainText('$329.81');
+  await expect(revisions.getByTestId('invoice-revision').nth(0)).toContainText('Superseded');
+  await expect(revisions.getByTestId('invoice-revision').nth(1)).toContainText('$397.95');
+  await expect(revisions.getByTestId('invoice-revision').nth(1)).toContainText('Current');
+  await expect(revisions.getByRole('button', { name: 'Open / print' })).toHaveCount(1);
   // History: plain lines (owner 2026-12-29), never "0: — → …".
   const lines = page.getByTestId('history-edit-line');
-  await expect(lines.nth(0)).toHaveText(
-    new RegExp(`^Removed 1 × Oslo Coffee Table.* \\(invoice #${invoice.number}\\)$`),
-  );
+  await expect(lines.nth(0)).toHaveText(/^Removed 1 × Oslo Coffee Table/);
   await expect(lines.nth(1)).toHaveText(/^Added 1 × Oslo Coffee Table/);
   await expect(page.getByText(/\d: — →/)).toHaveCount(0);
-  if (dir) await page.screenshot({ path: `${dir}/edit-order-new-invoice.png` });
+  if (dir) await page.screenshot({ path: `${dir}/edit-order-revised-invoice.png` });
 
-  // The old invoice: its credit note and the same history.
-  await history.getByRole('link', { name: `Invoice #${invoice.number}` }).click();
-  await expect(page.getByText(/CN-\d+ · order changed · \$329\.81/)).toBeVisible();
-  await expect(page.getByTestId('order-history')).toContainText('edited ×1');
+  // The earlier version opens as its own PDF.
+  const old = await api.get(`/api/invoices/${invoice.id}`, { headers: H });
+  const detail = (await old.json()) as { revisions: { documentId: string | null }[] };
+  const pdf = await api.get(
+    `/api/documents/invoice-version/${detail.revisions[0]!.documentId}.pdf`,
+    {
+      headers: H,
+    },
+  );
+  expect(pdf.ok()).toBe(true);
+  expect(pdf.headers()['content-type']).toContain('application/pdf');
 
-  // Sales list: "edited ×1" on both invoices of the order.
+  // Sales list: "revised ×1", one row for the order (no new invoice).
   await page.goto('/sales');
   await page.getByRole('searchbox').first().fill(String(invoice.number));
-  await expect(page.getByTestId('edited-badge').first()).toHaveText(/edited ×1/);
+  await expect(page.getByTestId('revised-badge').first()).toHaveText(/revised ×1/);
 });
