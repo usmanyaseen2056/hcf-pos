@@ -22,6 +22,27 @@ export const CANCEL_PIECES_REASONS = [
   'Other',
 ] as const;
 
+/**
+ * The items table's "Delivered" cell (owner 2026-12-30): cancelled units say "Cancelled", never
+ * "Yes". Every unit cancelled → "Cancelled"; the rest delivered → "Yes · 1 cancelled".
+ */
+export function deliveredText(
+  components: { quantity: number; deliveredQty: number; cancelledQty: number }[],
+  invoiceCancelled: boolean,
+): string {
+  if (components.every((c) => c.cancelledQty >= c.quantity)) return 'Cancelled';
+  const done = components.every((c) => c.deliveredQty + c.cancelledQty >= c.quantity);
+  const cancelled = components.some((c) => c.cancelledQty > 0);
+  if (done) {
+    if (!cancelled) return 'Yes';
+    return components.length === 1
+      ? `Yes · ${components[0]!.cancelledQty} cancelled`
+      : 'Yes · some pieces cancelled';
+  }
+  if (components.some((c) => c.deliveredQty > 0)) return 'Partly';
+  return invoiceCancelled ? '—' : 'Not yet';
+}
+
 /** "1 cancelled" / "Chair: 1 cancelled" under an invoice line. */
 export function cancelledText(l: InvoiceDetail['lines'][number]): string {
   const done = l.components.filter((c) => c.cancelledQty > 0);

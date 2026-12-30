@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cancelPiecesLines, cancelledText, creditReason, shownPieces } from './CancelPiecesDialog';
+import {
+  cancelPiecesLines,
+  cancelledText,
+  creditReason,
+  deliveredText,
+  shownPieces,
+} from './CancelPiecesDialog';
 import type { CancelPiecesPreview, InvoiceDetail } from './api';
 
 const preview = (over: Partial<CancelPiecesPreview>): CancelPiecesPreview => ({
@@ -84,5 +90,25 @@ describe('Cancel some pieces: which pieces are listed (owner 2026-12-28)', () =>
       '1-0',
       '0-1',
     ]);
+  });
+});
+
+describe('the items table "Delivered" cell (owner 2026-12-30)', () => {
+  const c = (quantity: number, deliveredQty: number, cancelledQty: number) => ({
+    quantity,
+    deliveredQty,
+    cancelledQty,
+  });
+  it('a cancelled unit says "Cancelled", never "Yes"', () => {
+    expect(deliveredText([c(1, 0, 1)], false)).toBe('Cancelled');
+    expect(deliveredText([c(1, 0, 1), c(1, 0, 1)], false)).toBe('Cancelled');
+    expect(deliveredText([c(2, 1, 1)], false)).toBe('Yes · 1 cancelled');
+    expect(deliveredText([c(1, 1, 0), c(1, 0, 1)], false)).toBe('Yes · some pieces cancelled');
+  });
+  it('otherwise as before', () => {
+    expect(deliveredText([c(1, 1, 0)], false)).toBe('Yes');
+    expect(deliveredText([c(2, 1, 0)], false)).toBe('Partly');
+    expect(deliveredText([c(1, 0, 0)], false)).toBe('Not yet');
+    expect(deliveredText([c(1, 0, 0)], true)).toBe('—');
   });
 });
