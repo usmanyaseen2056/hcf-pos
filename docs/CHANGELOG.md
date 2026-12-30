@@ -1,5 +1,17 @@
 # Changelog
 
+## Fix: edited orders on one delivery — four small fixes (owner 2026-12-30)
+
+- Invoice items table: a cancelled unit shows **Cancelled** under Delivered (never "Yes"); a line
+  with some units delivered and the rest cancelled shows "Yes · 1 cancelled".
+- Mark delivered: the split lists **every** invoice on the delivery, also those the payment does
+  not reach ("Invoice #187: $0.00 — $156.45 still due") or that are already paid.
+- Payment receipt for an edited order: a **Still due on this order** box with each invoice still
+  owing right after this receipt and "Total still due on this order: $163.69", instead of the
+  balance of one invoice alone.
+- Invoice PDF of an edit invoice whose pieces ride on the order's delivery: **Delivery Date** and
+  **Delivered By** come from that delivery (no more "To be scheduled").
+
 ## Mark delivered: one payment for every invoice of the order on the delivery (owner 2026-12-30, calculations §24)
 
 - When a delivery carries pieces of several invoices of an edited order, **Mark delivered** shows

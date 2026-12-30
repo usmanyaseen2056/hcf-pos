@@ -22,7 +22,7 @@ import { serviceDetail } from '../sales.service.js';
 import { serviceRowsForPrint } from '../services.service.js';
 import { quoteLabel, quoteName } from '../doc-labels.js';
 import { addressText, customerName, invoiceOwing, methodLabel } from '../customers.service.js';
-import { editChanges } from '../order-chain.js';
+import { editChanges, orderInvoiceIds } from '../order-chain.js';
 import { PdfService } from './pdf.service.js';
 import {
   creditNoteHtml,
@@ -103,6 +103,34 @@ export class DocumentsService {
     };
   }
 
+  /**
+   * Owner 2026-12-30: a receipt for an invoice of an edited order shows what every invoice of the
+   * order still owed right after this receipt (payments up to its last R-number), and the total.
+   * Null for an order of one invoice.
+   */
+  private async orderDueAfter(invoiceId: string, upToReceipt: number) {
+    const ids = await orderInvoiceIds(this.prisma, invoiceId);
+    if (ids.length < 2) return null;
+    const invoices = await this.prisma.invoice.findMany({
+      where: { id: { in: ids }, status: { not: 'CANCELLED' } },
+      include: { allocations: { include: { payment: { select: { number: true } } } } },
+      orderBy: { number: 'asc' },
+    });
+    const lines = invoices.map((i) => {
+      const paid = i.allocations
+        .filter((a) => a.payment.number <= upToReceipt)
+        .reduce((t, a) => t.plus(a.amount.toString()), money('0'));
+      const due = round2(money(i.total.toString()).minus(i.amountCredited.toString()).minus(paid));
+      return {
+        invoiceId: i.id,
+        invoiceNumber: i.number,
+        due: (due.isNegative() ? round2('0') : due).toFixed(2),
+      };
+    });
+    const total = round2(lines.reduce((t, l) => t.plus(l.due), money('0')));
+    return { lines, total: total.toFixed(2) };
+  }
+
   /** The PDF of a document, with the file name to save it as. */
   async pdfOf(kind: DocumentKind, id: string): Promise<{ bytes: Buffer; fileName: string }> {
     const { html, fileName, paper, footer } = await this.html(kind, id);
@@ -124,17 +152,26 @@ export class DocumentsService {
     switch (kind) {
       case 'invoice': {
         const i = await this.invoice(id);
-        const delivery = i.deliveries.find(
-          (d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY',
-        );
+        // An edited order's pieces may ride on a delivery of another invoice of the order (owner
+        // 2026-12-30): its day and driver count for this invoice too.
+        const shared = await this.prisma.delivery.findMany({
+          where: {
+            invoiceId: { not: i.id },
+            items: { some: { component: { line: { invoiceId: i.id } } } },
+          },
+          include: { deliveryPerson: true },
+          orderBy: { number: 'asc' },
+        });
+        const deliveries = [...i.deliveries, ...shared];
+        const delivery = deliveries.find((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY');
         // Header "Delivery date" (client 2026-12-20): the first booked delivery day; a sale with
         // nothing to deliver is "Pickup"; a delivery without a day yet is "To be scheduled".
-        const deliveryDays = i.deliveries
+        const deliveryDays = deliveries
           .filter((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY' && d.scheduledDate)
           .map((d) => d.scheduledDate!)
           .sort((a, c) => a.getTime() - c.getTime());
         const delivers =
-          i.deliveries.some((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY') ||
+          deliveries.some((d) => d.status !== 'CANCELLED' && d.type === 'DELIVERY') ||
           i.lines.some((l) => l.fulfilment === 'DELIVERY');
         const deliveryDate = deliveryDays[0]
           ? longDate(deliveryDays[0], 'UTC')
@@ -310,11 +347,16 @@ export class DocumentsService {
         const invoiceIds = [
           ...new Set(parts.map((x) => x.forInvoiceId).filter((x): x is string => !!x)),
         ];
+        const lastNumber = Math.max(...parts.map((x) => x.number));
+        const order = p.forInvoiceId ? await this.orderDueAfter(p.forInvoiceId, lastNumber) : null;
         if (invoiceIds.length > 1) {
           const invoices = await this.prisma.invoice.findMany({
             where: { id: { in: invoiceIds } },
             orderBy: { number: 'asc' },
           });
+          const dueOf = (id: string) =>
+            order?.lines.find((l) => l.invoiceId === id)?.due ??
+            invoiceOwing(invoices.find((i) => i.id === id)!).toFixed(2);
           const cash = parts.find((x) => x.method === 'CASH' && x.tendered);
           const rounding = round2(
             parts.reduce((t, x) => t.plus(x.cashRounding.toString()), money('0')),
@@ -338,9 +380,7 @@ export class DocumentsService {
                 reference: x.reference,
                 amount: x.amount.toFixed(2),
                 invoiceNumber: invoices.find((i) => i.id === x.forInvoiceId)?.number,
-                balanceAfter: invoiceOwing(invoices.find((i) => i.id === x.forInvoiceId)!).toFixed(
-                  2,
-                ),
+                balanceAfter: dueOf(x.forInvoiceId!),
               })),
               amount: partsTotal.toFixed(2),
               pending: p.status === 'PENDING_VERIFICATION',
@@ -349,10 +389,15 @@ export class DocumentsService {
               change: cash?.changeGiven?.toFixed(2) ?? null,
               invoiceTotal: '0.00',
               paidBefore: '0.00',
-              balanceAfter: still.toFixed(2),
-              dueNote: still.greaterThan(0)
-                ? `Remaining balance of $${still.toFixed(2)} is due.`
-                : null,
+              balanceAfter: round2(
+                invoiceIds.reduce((t, id) => t.plus(dueOf(id)), money('0')),
+              ).toFixed(2),
+              // The whole order's balance is in the "still due on this order" box instead.
+              dueNote:
+                !order && still.greaterThan(0)
+                  ? `Remaining balance of $${still.toFixed(2)} is due.`
+                  : null,
+              ...(order ? { orderDue: order } : {}),
             }),
           };
         }
@@ -414,6 +459,7 @@ export class DocumentsService {
             dueNote: after.greaterThan(0)
               ? `Remaining balance of $${after.toFixed(2)} is due${next ? ` on delivery (${columnDay(next.scheduledDate!)})` : ''}.`
               : null,
+            ...(order ? { orderDue: order } : {}),
           }),
         };
       }
