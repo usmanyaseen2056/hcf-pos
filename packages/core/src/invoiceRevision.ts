@@ -5,6 +5,7 @@
  */
 import { Decimal } from 'decimal.js';
 import { CalculationError } from './errors.js';
+import { roundToNickel } from './cash.js';
 import { lineAmounts, type Discount } from './lines.js';
 import { money, round2, sum, type MoneyInput } from './money.js';
 
@@ -182,4 +183,64 @@ export function revisionUnallocate(input: {
   return input.allocations
     .filter((a) => lowered.has(a.key))
     .map((a) => ({ key: a.key, amount: lowered.get(a.key)! }));
+}
+
+/** The ways money can go back on a revision (client 2026-12-30, "Give refund"). */
+export type RevisionRefundMethod = 'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT';
+
+/**
+ * "Give refund" after an Edit order (client 2026-12-30, calculations §25): the person chooses how the
+ * money back goes — one method or a split. `suggested` is the §22 split (the way the customer paid).
+ * Each row's amount is what comes off the invoice; cash is handed out rounded to 5¢ (card and
+ * e-Transfer never rounded). Rows must add up to exactly the money back. Choosing more by a method
+ * than the §22 split gives it (another method than the one paid, or store credit) needs the Owner.
+ * A Finance sale: store credit only.
+ */
+export function chosenRevisionRefund(input: {
+  back: MoneyInput;
+  rows: readonly { method: RevisionRefundMethod; amount: MoneyInput }[];
+  suggested: { refunds: readonly { method: string; paid: MoneyInput }[]; storeCredit: MoneyInput };
+  finance: boolean;
+}) {
+  const back = round2(input.back);
+  check(input.rows.length > 0, 'Choose how the money goes back.');
+  check(
+    new Set(input.rows.map((r) => r.method)).size === input.rows.length,
+    'Each method only once.',
+  );
+  check(
+    input.rows.every((r) => round2(r.amount).greaterThan(0)),
+    'Each amount must be more than 0.',
+  );
+  check(
+    round2(sum(input.rows.map((r) => r.amount))).equals(back),
+    `The amounts must add up to ${back.toFixed(2)}.`,
+  );
+  check(
+    !input.finance || input.rows.every((r) => r.method === 'STORE_CREDIT'),
+    'Finance sale — money back is store credit only.',
+  );
+  const suggestedOf = (method: RevisionRefundMethod) =>
+    method === 'STORE_CREDIT'
+      ? round2(input.suggested.storeCredit)
+      : round2(sum(input.suggested.refunds.filter((r) => r.method === method).map((r) => r.paid)));
+  const refunds = input.rows
+    .filter((r) => r.method !== 'STORE_CREDIT')
+    .map((r) => {
+      const paid = round2(r.amount);
+      const refund = r.method === 'CASH' ? roundToNickel(paid) : paid;
+      check(refund.greaterThan(0), 'Cash under 3¢ rounds to nothing: give it as store credit.');
+      return {
+        method: r.method as Exclude<RevisionRefundMethod, 'STORE_CREDIT'>,
+        paid,
+        cashRounding: refund.minus(paid),
+        refund,
+      };
+    });
+  const store = input.rows.find((r) => r.method === 'STORE_CREDIT');
+  return {
+    refunds,
+    storeCredit: store ? round2(store.amount) : round2('0'),
+    ownerNeeded: input.rows.some((r) => round2(r.amount).greaterThan(suggestedOf(r.method))),
+  };
 }

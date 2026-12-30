@@ -26,6 +26,7 @@ import {
   revisedSetLine,
   revisionMoney,
   revisionUnallocate,
+  chosenRevisionRefund,
   round2,
 } from '@hcf/core';
 import { z } from 'zod';
@@ -94,6 +95,26 @@ export const EditOrderPreviewSchema = z.object({
   deliveryCharge: CartSchema.shape.deliveryCharge,
   /** The Owner's choice: what goes back stays as store credit. */
   allToStoreCredit: z.boolean().default(false),
+  /**
+   * "Give refund" (client 2026-12-30): how the money back goes, chosen on the refund screen. Left
+   * out → the §22 split (the way the customer paid).
+   */
+  refunds: z
+    .array(
+      z.object({
+        method: z.enum(['CARD', 'ETRANSFER', 'CASH', 'STORE_CREDIT']),
+        amount: z.string().regex(/^\d{1,10}\.\d{2}$/),
+        reference: z
+          .string()
+          .trim()
+          .max(100)
+          .nullish()
+          .transform((v) => v || null),
+      }),
+    )
+    .min(1)
+    .max(4)
+    .nullish(),
 });
 export type EditOrderPreviewInput = z.output<typeof EditOrderPreviewSchema>;
 
@@ -264,6 +285,9 @@ export class EditOrderService {
       customer: { id: i.customerId, name: customerName(i.customer) },
       invoices: [{ id: i.id, number: i.number }],
       revisionNo: i.revisionNo,
+      subtotal: i.subtotal.toFixed(2),
+      taxTotal: i.taxTotal.toFixed(2),
+      taxRatePct: money(i.taxRatePct.toString()).toString(),
       total: i.total.toFixed(2),
       paid: money(i.amountPaid.toString()).plus(i.amountCredited.toString()).toFixed(2),
       lines,
@@ -581,7 +605,17 @@ export class EditOrderService {
         allToStoreCredit: allToStoreCredit || finance,
       });
     const normal = split(false);
-    const chosen = split(input.allToStoreCredit);
+    // "Give refund": the rows chosen on the refund screen (checked against the §22 split).
+    const picked =
+      input.refunds && m.back.greaterThan(0)
+        ? chosenRevisionRefund({
+            back: m.back,
+            rows: input.refunds,
+            suggested: normal,
+            finance,
+          })
+        : null;
+    const chosen = picked ?? split(input.allToStoreCredit);
     const unallocated = m.back.greaterThan(0)
       ? revisionUnallocate({
           allocations: i.allocations
@@ -592,8 +626,13 @@ export class EditOrderService {
               number: a.payment.number,
               amount: a.amount.toString(),
             })),
-          refunds: chosen.refunds.map((r) => ({ method: r.method, paid: r.paid })),
-          storeCredit: chosen.storeCredit,
+          // The payments come off the way they were paid (§22), whatever method the money goes
+          // back by; with the Owner's "all to store credit", store credit first (Q2).
+          refunds: (picked ? normal : chosen).refunds.map((r) => ({
+            method: r.method,
+            paid: r.paid,
+          })),
+          storeCredit: (picked ? normal : chosen).storeCredit,
         })
       : [];
     next.amountPaid = round2(money(i.amountPaid.toString()).minus(m.back)).toFixed(2);
@@ -615,6 +654,7 @@ export class EditOrderService {
       m,
       finance,
       split: chosen,
+      refundOwnerNeeded: picked?.ownerNeeded ?? false,
       unallocated,
       changes,
       ownerChoiceMatters: !finance && normal.refunds.length > 0,
@@ -739,6 +779,8 @@ export class EditOrderService {
       },
       difference: delta(c.before.total, c.next.total).toFixed(2),
       lines: c.next.lines.map((l) => ({
+        /** The invoice line it is (a new line: a new id). */
+        lineId: l.id,
         description: l.description,
         detail:
           l.lineType === 'SET'
@@ -768,6 +810,7 @@ export class EditOrderService {
       ...CancelPiecesService.splitOut(c.split),
       financeSale: c.finance,
       ownerChoiceMatters: c.ownerChoiceMatters,
+      refundOwnerNeeded: c.refundOwnerNeeded,
     };
   }
 
@@ -816,6 +859,13 @@ export class EditOrderService {
           'FINANCE_NO_RETURNS',
           'Finance sale — only the Owner (PIN) can edit this order, and money back is store credit only.',
         );
+      if (c.refundOwnerNeeded && !isOwner)
+        throw forbid(
+          'OWNER_ONLY_REFUND_METHOD',
+          'Another way than the customer paid, or store credit, needs the Owner (PIN).',
+        );
+      if (input.refunds && m.back.isZero())
+        throw refuse('NOTHING_BACK', 'Nothing goes back to the customer on this change.');
       if (input.allToStoreCredit && c.ownerChoiceMatters && !isOwner)
         throw forbid(
           'OWNER_ONLY_STORE_CREDIT',
@@ -1006,6 +1056,7 @@ export class EditOrderService {
             method: f.method,
             amount: f.refund.toFixed(2),
             cashRounding: f.cashRounding.toFixed(2),
+            reference: input.refunds?.find((r) => r.method === f.method)?.reference ?? null,
             processedById: by.userId,
           },
         });
@@ -1051,6 +1102,7 @@ export class EditOrderService {
             ...(input.allToStoreCredit && c.ownerChoiceMatters
               ? { ownerChose: 'All to store credit' }
               : {}),
+            ...(c.refundOwnerNeeded ? { ownerChose: `Refund: ${backText}` } : {}),
             ...(taken.removed.length ? { removedFromDeliveries: taken.removed } : {}),
             ...(taken.deliveriesCancelled.length
               ? { deliveriesCancelled: taken.deliveriesCancelled.join(', ') }

@@ -349,6 +349,9 @@ export interface EditOrderOptions {
   invoices: { id: string; number: number }[];
   /** §25: times revised so far, the total now and what was paid (and credited). */
   revisionNo: number;
+  subtotal: string;
+  taxTotal: string;
+  taxRatePct: string;
   total: string;
   paid: string;
   lines: {
@@ -404,6 +407,7 @@ export interface EditOrderPreview {
   };
   difference: string;
   lines: {
+    lineId: string;
     description: string;
     detail: string;
     quantity: number;
@@ -429,6 +433,7 @@ export interface EditOrderPreview {
   storeCredit: string;
   financeSale: boolean;
   ownerChoiceMatters: boolean;
+  refundOwnerNeeded?: boolean;
 }
 
 /** POST /invoices/:id/edit-order: the invoice revised in place (§25). */
@@ -703,6 +708,7 @@ export function openPdf(
   kind:
     | 'invoice'
     | 'invoice-version'
+    | 'refund'
     | 'receipt'
     | 'thermal'
     | 'estimate'

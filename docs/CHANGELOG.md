@@ -1,5 +1,22 @@
 # Changelog
 
+## Edit order: POS-style cart and a Give refund screen (client 2026-12-30)
+
+- The Edit order screen looks and works like the POS cart: every line (on the order or new) is one
+  compact row — description | −qty+ | price | amount — under the same headings. New lines have a
+  "New" tag; lowered or removed lines show the old quantity struck through. Tap a line for its
+  Discount. No more "· invoice #…" on each line, one Cancel edit (at the bottom), and the item count
+  is every item on the order.
+- New top note: "Change items not delivered yet. The invoice keeps its number (#192) and becomes a
+  new revision."
+- Live summary at the bottom: Subtotal, GST 5%, New total, Already paid and one bold line
+  "Customer pays $X", "Back to customer $X" or "No change".
+- Money back → **Give refund** screen, like Take payment: Card · e-Transfer · Cash (rounded to 5¢)
+  · Store credit, or "Split (2 methods)", a reference, "Remaining to refund". It starts with the way
+  the customer paid; another method, or store credit, needs the Owner's PIN; a Finance sale gets
+  store credit only. The change and the refund are saved together on "Confirm refund & print
+  receipt" (closing the screen saves nothing), and a **refund receipt** prints.
+
 ## Edit order keeps ONE invoice number (client decision 2026-12-30, calculations §25)
 
 - **Edit order now revises the same invoice** (#185 stays #185): lines change in place, totals are

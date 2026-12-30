@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  chosenRevisionRefund,
+  type RevisionRefundMethod,
   revisedItemLine,
   revisedSetLine,
   revisionMoney,
@@ -266,5 +268,100 @@ describe('§25 money back lowers the payments on the invoice (Q2)', () => {
         storeCredit: '0',
       }),
     ).toThrow(/than was paid/);
+  });
+});
+
+describe('§25 Give refund: how the money back goes (client 2026-12-30)', () => {
+  // 25.2: card 119.81 back.
+  const card = { refunds: [{ method: 'CARD', paid: '119.81' }], storeCredit: '0.00' };
+  it('the way it was paid: no Owner needed', () => {
+    const r = chosenRevisionRefund({
+      back: '119.81',
+      rows: [{ method: 'CARD', amount: '119.81' }],
+      suggested: card,
+      finance: false,
+    });
+    expect(r.ownerNeeded).toBe(false);
+    expect(r.refunds.map((x) => [x.method, x.refund.toFixed(2)])).toEqual([['CARD', '119.81']]);
+    expect(r.storeCredit.toFixed(2)).toBe('0.00');
+  });
+  it('cash instead of card: rounded to 5¢ (119.80, −0.01), Owner needed', () => {
+    const r = chosenRevisionRefund({
+      back: '119.81',
+      rows: [{ method: 'CASH', amount: '119.81' }],
+      suggested: card,
+      finance: false,
+    });
+    expect(r.ownerNeeded).toBe(true);
+    expect(r.refunds[0]!.refund.toFixed(2)).toBe('119.80');
+    expect(r.refunds[0]!.cashRounding.toFixed(2)).toBe('-0.01');
+  });
+  it('store credit, or a split with store credit: Owner needed', () => {
+    const all = chosenRevisionRefund({
+      back: '119.81',
+      rows: [{ method: 'STORE_CREDIT', amount: '119.81' }],
+      suggested: card,
+      finance: false,
+    });
+    expect(all.ownerNeeded).toBe(true);
+    expect(all.storeCredit.toFixed(2)).toBe('119.81');
+    const split = chosenRevisionRefund({
+      back: '119.81',
+      rows: [
+        { method: 'CARD', amount: '100.00' },
+        { method: 'STORE_CREDIT', amount: '19.81' },
+      ],
+      suggested: card,
+      finance: false,
+    });
+    expect(split.ownerNeeded).toBe(true);
+  });
+  it('split the way it was paid (e-Transfer 50.00 + card 69.81): no Owner', () => {
+    const r = chosenRevisionRefund({
+      back: '119.81',
+      rows: [
+        { method: 'ETRANSFER', amount: '50.00' },
+        { method: 'CARD', amount: '69.81' },
+      ],
+      suggested: {
+        refunds: [
+          { method: 'ETRANSFER', paid: '50.00' },
+          { method: 'CARD', paid: '69.81' },
+        ],
+        storeCredit: '0',
+      },
+      finance: false,
+    });
+    expect(r.ownerNeeded).toBe(false);
+  });
+  it('refused: wrong total, a method twice, 0.00, nothing, Finance not store credit, 2¢ cash', () => {
+    const go = (rows: { method: RevisionRefundMethod; amount: string }[], finance = false) =>
+      chosenRevisionRefund({ back: '119.81', rows, suggested: card, finance });
+    expect(() => go([{ method: 'CARD', amount: '100.00' }])).toThrow(/add up to 119.81/);
+    expect(() =>
+      go([
+        { method: 'CARD', amount: '100.00' },
+        { method: 'CARD', amount: '19.81' },
+      ]),
+    ).toThrow(/only once/);
+    expect(() =>
+      go([
+        { method: 'CARD', amount: '119.81' },
+        { method: 'CASH', amount: '0.00' },
+      ]),
+    ).toThrow(/more than 0/);
+    expect(() => go([])).toThrow(/Choose how/);
+    expect(() => go([{ method: 'CARD', amount: '119.81' }], true)).toThrow(/store credit only/);
+    expect(go([{ method: 'STORE_CREDIT', amount: '119.81' }], true).storeCredit.toFixed(2)).toBe(
+      '119.81',
+    );
+    expect(() =>
+      chosenRevisionRefund({
+        back: '0.02',
+        rows: [{ method: 'CASH', amount: '0.02' }],
+        suggested: card,
+        finance: false,
+      }),
+    ).toThrow(/rounds to nothing/);
   });
 });

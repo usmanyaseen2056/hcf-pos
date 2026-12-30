@@ -525,6 +525,54 @@ function receiptByMethod(r: ReceiptDoc): string {
     <div class="foot"><p>Thank you. Please keep this receipt with your invoice.</p></div>`;
 }
 
+// ── Refund receipt: money back on an Edit order revision (client 2026-12-30, §25) ─────
+
+export interface RefundReceiptDoc {
+  invoiceNumber: number;
+  revisionNo: number;
+  dateTime: string;
+  processedBy: string;
+  approvedBy: string;
+  customer: { name: string; phone: string | null };
+  changes: string[];
+  totalBefore: string;
+  totalAfter: string;
+  paid: string;
+  back: string;
+  rows: { method: string; reference: string | null; amount: string; cashRounding: string }[];
+}
+
+export function refundReceiptHtml(b: Business, d: RefundReceiptDoc): string {
+  return page(
+    `Refund — invoice #${d.invoiceNumber}`,
+    `${header(b, 'REFUND RECEIPT', [
+      `<p>Invoice</p><p class="no">#${d.invoiceNumber}</p>`,
+      `<p>Date: ${esc(d.dateTime)}</p>`,
+      `<p>Order changed — revision ${d.revisionNo}</p>`,
+      `<p>Processed by: ${esc(d.processedBy)} · Approved: ${esc(d.approvedBy)}</p>`,
+    ])}
+    <div class="parties">
+      <div><p class="label">REFUNDED TO</p><p><strong>${esc(d.customer.name)}</strong></p><p>${esc(d.customer.phone ?? '')}</p></div>
+      <div><p class="label">WHAT CHANGED</p>${d.changes.map((c) => `<p>${esc(c)}</p>`).join('')}</div>
+    </div>
+    <table><thead><tr><th>Refunded by</th><th>Reference</th><th class="num">Amount</th></tr></thead>
+      <tbody>${d.rows
+        .map(
+          (x) =>
+            `<tr><td>${esc(x.method)}${x.cashRounding !== '0.00' ? ` (cash rounding ${x.cashRounding.startsWith('-') ? x.cashRounding : `+${x.cashRounding}`})` : ''}</td><td>${esc(x.reference ?? '—')}</td><td class="num">${$(x.amount)}</td></tr>`,
+        )
+        .join('')}</tbody></table>
+    ${totalsTable([
+      ['Invoice total before', $(d.totalBefore)],
+      ['Invoice total now', $(d.totalAfter)],
+      ['Paid', $(d.paid)],
+      ['Back to the customer', $(d.back), 'grand'],
+    ])}
+    <div class="sign"><div>Customer signature</div><div>Staff signature</div></div>
+    <div class="foot"><p>Invoice #${d.invoiceNumber} keeps its number; the earlier version is kept.</p></div>`,
+  );
+}
+
 // ── 80 mm receipt (optional printer) ─────────────────────────────────────────
 
 export interface ThermalDoc {
