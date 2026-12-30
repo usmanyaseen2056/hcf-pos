@@ -6,8 +6,13 @@ import {
   editOrderBody,
   editOrderHeadline,
   editOrderMoneyLines,
+  editOrderSummary,
   hasChanges,
   keptOf,
+  lineUnits,
+  orderItemCount,
+  refundCheck,
+  suggestedRefundRows,
 } from './EditOrder';
 import type { EditOrderOptions, EditOrderPreview } from './api';
 
@@ -31,6 +36,9 @@ const options: EditOrderOptions = {
   customer: { id: 'c1', name: 'Sarah Thompson' },
   invoices: [{ id: 'i1', number: 184 }],
   revisionNo: 0,
+  subtotal: '1692.10',
+  taxTotal: '84.61',
+  taxRatePct: '5',
   total: '1776.71',
   paid: '1776.71',
   lines: [
@@ -134,7 +142,7 @@ describe('Edit order: what the screen sends and shows (client 2026-12-30, calcul
         },
       ],
     });
-    expect(editOrderHeadline(p)).toBe('Back to the customer $119.80');
+    expect(editOrderHeadline(p)).toBe('Back to customer $119.80');
     expect(editOrderMoneyLines(p)[0]).toBe('Invoice total: $1,776.71 → $1,656.90 (−$119.81)');
     expect(editOrderMoneyLines(p)).toContain('  $119.80 back by Cash (cash rounding -$0.01)');
   });
@@ -143,11 +151,94 @@ describe('Edit order: what the screen sends and shows (client 2026-12-30, calcul
     expect(editOrderMoneyLines(p)).toContain("  $119.81 to the customer's store credit");
   });
   it('nothing to pay, nothing back; labels', () => {
-    expect(editOrderHeadline(preview({}))).toBe('Nothing to pay, nothing back');
+    expect(editOrderHeadline(preview({}))).toBe('No change');
     expect(discountLabel(null)).toBe('No discount');
     expect(discountLabel({ type: 'PERCENT', value: '10.00' })).toBe('10% off');
     expect(discountLabel({ type: 'AMOUNT', value: '50' })).toBe('$50.00 off');
     expect(creditReason('ORDER_EDITED')).toBe('order changed');
+  });
+});
+
+describe('Edit order screen like the POS cart (client 2026-12-30)', () => {
+  it('item count = every item on the order after the edit, plus new items', () => {
+    expect(orderItemCount(options, NO_CHANGES, 0)).toBe(1);
+    expect(orderItemCount(options, { keeps: { p1: 0 }, discounts: {} }, 1)).toBe(1);
+    expect(orderItemCount(options, { keeps: { p1: 3 }, discounts: {} }, 2)).toBe(5);
+    expect(lineUnits({ keeps: { p1: 0 }, discounts: {} }, options.lines[0]!)).toEqual({
+      before: 1,
+      now: 0,
+    });
+  });
+  it('live summary: before any change the invoice as it is; then the new total and who pays', () => {
+    expect(editOrderSummary(options, null)).toEqual({
+      subtotal: '1692.10',
+      taxTotal: '84.61',
+      taxRatePct: '5',
+      total: '1776.71',
+      paid: '1776.71',
+      headline: 'No change',
+    });
+    expect(editOrderSummary(options, preview({ toPay: '68.14' }))).toMatchObject({
+      subtotal: '1757.00',
+      taxTotal: '87.85',
+      total: '1844.85',
+      headline: 'Customer pays $68.14',
+    });
+    expect(editOrderSummary(options, preview({ back: '119.81' })).headline).toBe(
+      'Back to customer $119.81',
+    );
+  });
+});
+
+describe('Give refund (client 2026-12-30)', () => {
+  const back = preview({
+    back: '119.81',
+    refunds: [
+      { method: 'CARD', label: 'Card', amount: '119.81', cashRounding: '0.00', refund: '119.81' },
+    ],
+  });
+  const row = (method: 'CARD' | 'ETRANSFER' | 'CASH' | 'STORE_CREDIT', amount: string) => ({
+    method,
+    amount,
+    reference: '',
+  });
+  it('starts with the way the customer paid', () => {
+    expect(suggestedRefundRows(back)).toEqual([row('CARD', '119.81')]);
+    expect(
+      suggestedRefundRows(preview({ back: '119.81', storeCredit: '119.81', financeSale: true })),
+    ).toEqual([row('STORE_CREDIT', '119.81')]);
+  });
+  it('as paid: no Owner; another method or store credit: Owner PIN; cash rounded', () => {
+    expect(refundCheck(back, [row('CARD', '119.81')])).toMatchObject({
+      ok: true,
+      ownerNeeded: false,
+      remaining: '0.00',
+    });
+    expect(refundCheck(back, [row('CASH', '119.81')])).toMatchObject({
+      ok: true,
+      ownerNeeded: true,
+      cash: { handed: '119.80', rounding: '-0.01' },
+    });
+    expect(refundCheck(back, [row('STORE_CREDIT', '119.81')]).ownerNeeded).toBe(true);
+  });
+  it('split: remaining to refund, and why it cannot be saved yet', () => {
+    const r = refundCheck(back, [row('CARD', '100.00'), row('CASH', '')]);
+    expect(r).toMatchObject({ ok: false, remaining: '19.81' });
+    expect(r.problem).toContain('add up to 119.81');
+    expect(refundCheck(back, [row('CARD', '100.00'), row('CASH', '19.81')])).toMatchObject({
+      ok: true,
+      ownerNeeded: true,
+      remaining: '0.00',
+      cash: { handed: '19.80', rounding: '-0.01' },
+    });
+  });
+  it('Finance sale: store credit only', () => {
+    const f = preview({ back: '119.81', storeCredit: '119.81', financeSale: true });
+    expect(refundCheck(f, [row('CARD', '119.81')]).problem).toContain('store credit only');
+    expect(refundCheck(f, [row('STORE_CREDIT', '119.81')])).toMatchObject({
+      ok: true,
+      ownerNeeded: false,
+    });
   });
 });
 

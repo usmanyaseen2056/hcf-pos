@@ -569,3 +569,67 @@
   color: var(--danger);
   font-weight: 600;
 }
+
+/* Edit order (client 2026-12-30): the same rows, with −qty+ in a wider Qty column. */
+.sale-cart--edit .sale-cart__grid {
+  grid-template-columns: minmax(0, 1fr) 96px 80px 90px 26px;
+}
+.eo-qty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.eo-qty__step {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+.eo-qty__step:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.eo-qty__n {
+  min-width: 22px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 15px;
+}
+.eo-qty__old {
+  margin-right: 3px;
+  font-weight: 400;
+  opacity: 0.6;
+}
+.eo-new {
+  margin-left: 6px;
+  font-size: 11px;
+  padding: 1px 6px;
+}
+.cart-row--removed .cart-row__name,
+.cart-row--removed .cart-row__price {
+  opacity: 0.6;
+}
+.cart-row--locked .cart-row__name {
+  opacity: 0.75;
+}
+@media (max-width: 1499px) {
+  .sale-cart--edit .sale-cart__grid {
+    grid-template-columns: minmax(0, 1fr) 90px 72px 80px 24px;
+  }
+}
+
+.sale-cart__totals .eo-summary__wide {
+  grid-column: 1 / -1;
+}
+.sale-cart__totals .eo-summary__pays > span:first-child {
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 17px;
+}

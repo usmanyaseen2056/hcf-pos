@@ -371,7 +371,9 @@ stopped database does.
   invoice. More to pay is a balance due; money back goes off the payments (store credit / e-Transfer
   / card / cash last; Finance → store credit). The invoice page lists every version under
   "Revisions" (earlier ones print as SUPERSEDED); the sales list shows "revised ×N"; reports book
-  the difference on the revision day. Orders edited the old way keep their chain.
+  the difference on the revision day. Orders edited the old way keep their chain. Money back opens
+  a **Give refund** screen (like Take payment; another method than paid, or store credit, needs the
+  Owner's PIN) and prints a refund receipt.
 - **Email** (optional): set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` in `.env` (see
   `.env.example`). Emails wait in a queue and go out by themselves when the internet works; without
   the settings they stay "Queued — email is not set up". Never blocks a sale.

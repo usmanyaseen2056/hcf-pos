@@ -441,6 +441,107 @@ describe('§25 Edit order revises the invoice in place', () => {
   });
 });
 
+describe('§25 Give refund: the money back chosen on the refund screen (client 2026-12-30)', () => {
+  const off = (inv: { oslo: string }) => ({
+    pieces: [{ componentId: inv.oslo, keep: 0 }],
+    lines: [service200],
+  });
+  async function paidByCard() {
+    const inv = await sale31();
+    await pay(inv.id, [{ method: 'CARD', amount: '1776.71' }]);
+    return inv;
+  }
+
+  it('the way it was paid (card 119.81, with reference): a Manager PIN is enough; refund receipt', async () => {
+    const inv = await paidByCard();
+    const r = await revise(inv.id, {
+      ...off(inv),
+      refunds: [{ method: 'CARD', amount: '119.81', reference: 'VISA 4242' }],
+    });
+    expect(r.back).toBe('119.81');
+    const refunds = await t.prisma.refund.findMany({
+      where: { invoiceRevision: { invoiceId: inv.id } },
+    });
+    expect(refunds.map((x) => [x.method, x.amount.toFixed(2), x.reference])).toEqual([
+      ['CARD', '119.81', 'VISA 4242'],
+    ]);
+    const rev = await t.prisma.invoiceRevision.findFirstOrThrow({ where: { invoiceId: inv.id } });
+    const doc = await t.app.get(DocumentsService).html('refund', rev.id);
+    expect(doc.html).toContain('REFUND RECEIPT');
+    expect(doc.html).toContain('VISA 4242');
+    expect(doc.html).toContain('$119.81');
+    expect(doc.html).toContain('$1,656.90');
+    const log = await t.prisma.activityLog.findFirstOrThrow({
+      where: { action: 'ORDER_EDITED', entityId: inv.id },
+    });
+    expect((log.details as { back: string }).back).toBe('Card 119.81');
+  });
+
+  it('cash instead of card: a Manager is refused (nothing written); the Owner: cash 119.80, −0.01', async () => {
+    const inv = await paidByCard();
+    const body = { ...off(inv), refunds: [{ method: 'CASH', amount: '119.81' }] };
+    const manager = await save(owner, inv.id, body);
+    expect(manager.status).toBe(403);
+    expect(manager.body.code).toBe('OWNER_ONLY_REFUND_METHOD');
+    expect(await t.prisma.invoiceRevision.count({ where: { invoiceId: inv.id } })).toBe(0);
+    expect((await invoice(inv.id)).total.toFixed(2)).toBe('1776.71');
+    await revise(inv.id, { ...body, ...OWNER() });
+    expect(await refundsOf(inv.id)).toEqual([['CASH', '119.80', '-0.01']]);
+    // The card payment is what comes off the invoice.
+    const a = await t.prisma.paymentAllocation.findFirstOrThrow({ where: { invoiceId: inv.id } });
+    expect(a.amount.toFixed(2)).toBe('1656.90');
+  });
+
+  it('store credit, or a split card 100.00 + store credit 19.81: Owner only', async () => {
+    const inv = await paidByCard();
+    const split = {
+      ...off(inv),
+      refunds: [
+        { method: 'CARD', amount: '100.00' },
+        { method: 'STORE_CREDIT', amount: '19.81' },
+      ],
+    };
+    expect((await save(owner, inv.id, split)).body.code).toBe('OWNER_ONLY_REFUND_METHOD');
+    await revise(inv.id, { ...split, ...OWNER() });
+    expect(await refundsOf(inv.id)).toEqual([['CARD', '100.00', '0.00']]);
+    const rev = await t.prisma.invoiceRevision.findFirstOrThrow({ where: { invoiceId: inv.id } });
+    const credit = await t.prisma.storeCreditTransaction.findFirstOrThrow({
+      where: { source: 'INVOICE_REVISED', sourceId: rev.id },
+    });
+    expect(credit.amount.toFixed(2)).toBe('19.81');
+  });
+
+  it('refused: amounts not adding up; a Finance sale by card; rows with nothing to give back', async () => {
+    const inv = await paidByCard();
+    const short = await save(owner, inv.id, {
+      ...off(inv),
+      refunds: [{ method: 'CARD', amount: '100.00' }],
+    });
+    expect(short.status).toBe(409);
+    expect(JSON.stringify(short.body)).toContain('add up to 119.81');
+    const more = await save(owner, inv.id, {
+      pieces: [{ componentId: inv.oslo, keep: 0 }],
+      lines: [oak()],
+      refunds: [{ method: 'CARD', amount: '10.00' }],
+    });
+    expect(more.body.code).toBe('NOTHING_BACK');
+    const fin = await sale31();
+    await pay(fin.id, [{ method: 'FINANCE', amount: '1776.71', financeCompanyId: ids.prairie }]);
+    const card = await save(owner, fin.id, {
+      ...off(fin),
+      ...OWNER(),
+      refunds: [{ method: 'CARD', amount: '119.81' }],
+    });
+    expect(JSON.stringify(card.body)).toContain('store credit only');
+    expect(await t.prisma.invoiceRevision.count({ where: { invoiceId: fin.id } })).toBe(0);
+    await revise(fin.id, {
+      ...off(fin),
+      ...OWNER(),
+      refunds: [{ method: 'STORE_CREDIT', amount: '119.81' }],
+    });
+  });
+});
+
 describe('§25 the rules around it', () => {
   it('the delivery charge stays; nothing changed; nothing left; a pending e-Transfer', async () => {
     const inv = await sale31();

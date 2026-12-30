@@ -32,6 +32,7 @@ import {
   purchaseOrderHtml,
   quotationHtml,
   receiptHtml,
+  refundReceiptHtml,
   thermalHtml,
   type Business,
   type DocLine,
@@ -44,6 +45,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 export type DocumentKind =
   | 'invoice'
   | 'invoice-version'
+  | 'refund'
   | 'receipt'
   | 'thermal'
   | 'estimate'
@@ -256,6 +258,57 @@ export class DocumentsService {
               : null,
             paid: i.amountPaid.toFixed(2),
             balance: invoiceOwing(i).toFixed(2),
+          }),
+        };
+      }
+      case 'refund': {
+        // Money back on an Edit order revision (client 2026-12-30): id = the revision.
+        const rev = await this.prisma.invoiceRevision.findUnique({
+          where: { id },
+          include: {
+            invoice: { include: { customer: true } },
+            createdBy: { select: { fullName: true } },
+            approvedBy: { select: { fullName: true } },
+            refunds: { orderBy: { at: 'asc' } },
+          },
+        });
+        if (!rev) throw notFound('Refund');
+        const credit = await this.prisma.storeCreditTransaction.findMany({
+          where: { source: 'INVOICE_REVISED', sourceId: rev.id },
+        });
+        const prev = rev.previous as unknown as InvoiceVersion;
+        const i = rev.invoice;
+        return {
+          paper: 'Letter',
+          fileName: `refund-invoice-${i.number}-revision-${rev.revisionNo}.pdf`,
+          title: `Refund — invoice #${i.number}`,
+          footer: `REFUND — INVOICE #${i.number}`,
+          html: refundReceiptHtml(b, {
+            invoiceNumber: i.number,
+            revisionNo: rev.revisionNo,
+            dateTime: shopDateTime(rev.at, tz),
+            processedBy: rev.createdBy.fullName,
+            approvedBy: rev.approvedBy.fullName,
+            customer: { name: customerName(i.customer), phone: i.customer.phone },
+            changes: Array.isArray(rev.changes) ? (rev.changes as string[]) : [],
+            totalBefore: rev.previousTotal.toFixed(2),
+            totalAfter: rev.newTotal.toFixed(2),
+            paid: money(prev.amountPaid).plus(prev.amountCredited).toFixed(2),
+            back: rev.back.toFixed(2),
+            rows: [
+              ...rev.refunds.map((r) => ({
+                method: methodLabel(r.method),
+                reference: r.reference,
+                amount: r.amount.toFixed(2),
+                cashRounding: r.cashRounding.toFixed(2),
+              })),
+              ...credit.map((c) => ({
+                method: 'Store credit',
+                reference: null,
+                amount: c.amount.toFixed(2),
+                cashRounding: '0.00',
+              })),
+            ],
           }),
         };
       }

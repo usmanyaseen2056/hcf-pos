@@ -672,6 +672,24 @@ Reservations and the scheduled delivery follow the current version (new items jo
 units come off it). One `ORDER_EDITED` activity row per revision. Same permission (`EDIT_ORDER`)
 and PIN as §23; refused when an e-Transfer on the invoice is still pending.
 
+**Give refund** *(client 2026-12-30)*: when money goes back, saving opens a "Give refund" screen
+(like Take payment); the revision and the refund are saved together when it is confirmed (closing
+it saves nothing). It starts with the §22 split (the way the customer paid).
+```
+rows      = one method, or a split; each amount comes off the invoice; Σ rows = money back exactly
+methods   = Card · e-Transfer · Cash (handed out rounded to 5¢, rounding recorded) · Store credit
+Owner PIN = a method gets more than the §22 split gives it (another method than paid, or store credit)
+Finance   = store credit only (Owner, as above)
+payments  = still lowered the way they were paid (§22 / Q2), whatever method the money goes back by
+```
+
+| # | Case | Expected |
+|---|---|---|
+| 25.13 | 25.2 (card 119.81 back), refunded by card with a reference | Manager PIN enough; refund receipt |
+| 25.14 | 25.2 refunded in cash | Owner PIN; cash **119.80**, rounding **−0.01**; the card payment still comes off (1,656.90) |
+| 25.15 | 25.2 as card 100.00 + store credit 19.81 | Owner PIN |
+| 25.16 | amounts not adding up; Finance by card | refused, nothing saved |
+
 | # | Case | Expected |
 |---|---|---|
 | 25.1 | 3.1 paid in full by card (1,776.71); Oslo Walnut → Oslo Oak (379.00) | same number; total **1,844.85**; customer pays **68.14** |

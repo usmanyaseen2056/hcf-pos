@@ -1,5 +1,5 @@
 import { formatMoney, money, percentOf, addDays, shopDate } from '@hcf/core';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../api/client';
@@ -23,6 +23,7 @@ import {
   type CustomerSummary,
   type Discount,
   type EditOrderOptions,
+  type EditOrderPreview,
   type PricedCart,
   type PricedLine,
 } from './api';
@@ -30,8 +31,11 @@ import { AddDeliveryCompanyDialog } from './AddDeliveryCompanyDialog';
 import { CustomerDialog } from './CustomerDialog';
 import {
   EditOrderReview,
+  EditOrderSummary,
   NO_CHANGES,
+  MiniStepper,
   OrderPieces,
+  orderItemCount,
   editOrderBody,
   hasChanges,
   keptOf,
@@ -203,6 +207,8 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
     EditOrderOptions['lines'][number] | null
   >(null);
   const [reviewing, setReviewing] = useState(false);
+  /** The order line tapped (its Discount / set pieces show under it). */
+  const [orderSelected, setOrderSelected] = useState<string | null>(null);
   const [cart, setCart] = useState<Cart>(saved.cart);
   const [chosen, setCustomer] = useState<CustomerSummary | null>(saved.customer);
   const [search, setSearch] = useState('');
@@ -388,6 +394,19 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
   };
   const orderBody = eo ? editOrderBody(eo, order, cart.lines) : null;
   const orderChanged = !!orderBody && hasChanges(orderBody);
+  // The live summary (client 2026-12-30): the server works out the new total as the cart changes.
+  const live = useQuery({
+    queryKey: ['edit-order-live', editOrder, orderBody],
+    enabled: !!editOrder && orderChanged,
+    retry: false,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      api<EditOrderPreview>(`/invoices/${editOrder}/edit-order/preview`, {
+        method: 'POST',
+        body: orderBody,
+      }),
+  });
+  const livePreview = orderChanged ? (live.data ?? null) : null;
 
   const token = approval && p && approval.priceKey === p.priceKey ? approval.token : null;
   const needsPin = !!p?.needsApproval && !token;
@@ -642,15 +661,19 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
         )}
       </section>
 
-      <aside className="card cart sale-cart" aria-label="Current sale">
+      <aside
+        className={`card cart sale-cart${editOrder ? ' sale-cart--edit' : ''}`}
+        aria-label="Current sale"
+      >
         <div className="sale-cart__head">
           <div className="sale-cart__title">
             <h2 className="card__title" style={{ margin: 0 }}>
               {editOrder ? `Edit order #${eo?.startedFrom.number ?? ''}` : 'Current sale'}
             </h2>
-            {units > 0 && (
+            {(eo ? orderItemCount(eo, order, units) : units) > 0 && (
               <span className="sale-cart__count" data-testid="cart-count">
-                {units} {units === 1 ? 'item' : 'items'}
+                {eo ? orderItemCount(eo, order, units) : units}{' '}
+                {(eo ? orderItemCount(eo, order, units) : units) === 1 ? 'item' : 'items'}
               </span>
             )}
             {seeCost && (
@@ -666,11 +689,8 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
           </div>
           {editOrder && (
             <p className="alert alert--warn small" data-testid="pos-editing-order">
-              Change how many of each piece, a discount, or tap products to add new items. The
-              invoices already issued do not change: a credit note and a new invoice are made.{' '}
-              <button type="button" className="btn btn--small" onClick={stopEditingOrder}>
-                Cancel edit
-              </button>
+              Change items not delivered yet. The invoice keeps its number (#
+              {eo?.startedFrom.number ?? ''}) and becomes a new revision.
             </p>
           )}
           {editOrder && orderOptions.isError && (
@@ -727,7 +747,7 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
           </div>
         </div>
 
-        {cart.lines.length > 0 && (
+        {(cart.lines.length > 0 || !!eo) && (
           <div className="sale-cart__grid sale-cart__cols" aria-hidden="true">
             <span>Description</span>
             <span className="sale-cart__c">Qty</span>
@@ -741,16 +761,18 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
             <OrderPieces
               options={eo}
               changes={order}
+              amounts={
+                livePreview
+                  ? Object.fromEntries(livePreview.lines.map((l) => [l.lineId, l.lineTotal]))
+                  : null
+              }
+              selected={orderSelected}
+              onSelect={setOrderSelected}
               onKeep={(componentId, keep) =>
                 setOrder((o) => ({ ...o, keeps: { ...o.keeps, [componentId]: keep } }))
               }
               onDiscount={setOrderDiscountFor}
             />
-          )}
-          {eo && cart.lines.length > 0 && (
-            <p className="label" style={{ margin: '8px 0 0' }}>
-              New items
-            </p>
           )}
           {/* Problems first: on a small screen they are seen without scrolling the cart. */}
           {/* Editing an order: the review checks stock and prices with the pieces taken off. */}
@@ -815,6 +837,7 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
                 onService={() => setServiceFor(i)}
                 onNote={() => setNoteFor(i)}
                 onRemove={() => removeLine(i)}
+                isNew={!!editOrder}
               />
             );
           })}
@@ -927,6 +950,16 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
         <div className="cart__foot sale-cart__foot">
           {cart.lines.length > 0 && p && !editOrder && (
             <Totals p={p} units={units} hasDelivery={hasDelivery} showProfit={showProfit} />
+          )}
+          {eo && (
+            <>
+              {orderChanged && live.isError && (
+                <p className="alert alert--danger small" role="alert">
+                  {errorMessage(live.error)}
+                </p>
+              )}
+              <EditOrderSummary options={eo} preview={livePreview} />
+            </>
           )}
           {error && (
             <p className="alert alert--danger" role="alert">
@@ -1208,6 +1241,8 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
       {reviewing && editOrder && orderBody && (
         <EditOrderReview
           invoiceId={editOrder}
+          invoiceNumber={eo?.startedFrom.number ?? 0}
+          customerName={eo?.customer.name ?? ''}
           body={orderBody}
           onClose={() => setReviewing(false)}
           onSaved={async (r) => {
@@ -1264,7 +1299,10 @@ function CartRow({
   onService,
   onNote,
   onRemove,
+  isNew = false,
 }: {
+  /** Edit order (client 2026-12-30): a new line, tagged "New", with −qty+ in the Qty column. */
+  isNew?: boolean;
   line: CartLine;
   priced: PricedLine | undefined;
   /** The set's tile (its pieces), for set lines. */
@@ -1331,6 +1369,11 @@ function CartRow({
               </span>
             )}
             {label}
+            {isNew && (
+              <span className="pill pill--ok eo-new" data-testid="eo-new">
+                New
+              </span>
+            )}
             {!selected && disc && <span className="cart-row__inline"> · disc {disc}</span>}
           </button>
           {/* Client 2026-12-28: always visible, so a kept set discount is never missed. */}
@@ -1385,9 +1428,19 @@ function CartRow({
             </>
           )}
         </div>
-        <span className="cart-row__qty" aria-label={`Quantity ${label}`}>
-          {line.quantity}
-        </span>
+        {isNew ? (
+          <MiniStepper
+            label={label}
+            value={line.quantity}
+            min={0}
+            max={999}
+            onChange={(q) => onQty(q)}
+          />
+        ) : (
+          <span className="cart-row__qty" aria-label={`Quantity ${label}`}>
+            {line.quantity}
+          </span>
+        )}
         <span className="sale-cart__r cart-row__price">{unit}</span>
         <span className="sale-cart__r cart-row__amount">
           {priced ? formatMoney(priced.lineTotal) : ''}
@@ -1403,22 +1456,27 @@ function CartRow({
       </div>
       {selected && (
         <div className="cart-row__actions">
-          <button
-            type="button"
-            className="cart-row__step"
-            aria-label={`One less ${label}`}
-            onClick={() => onQty(line.quantity - 1)}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className="cart-row__step"
-            aria-label={`One more ${label}`}
-            onClick={() => onQty(line.quantity + 1)}
-          >
-            +
-          </button>
+          {/* Edit order: −qty+ is already in the Qty column. */}
+          {!isNew && (
+            <>
+              <button
+                type="button"
+                className="cart-row__step"
+                aria-label={`One less ${label}`}
+                onClick={() => onQty(line.quantity - 1)}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="cart-row__step"
+                aria-label={`One more ${label}`}
+                onClick={() => onQty(line.quantity + 1)}
+              >
+                +
+              </button>
+            </>
+          )}
           {line.kind === 'SERVICE' ? (
             <button type="button" className="cart-row__action" onClick={onService}>
               Edit price or note
