@@ -20,7 +20,12 @@ import {
 import { amountText } from '../numbers';
 import { DeliveryPeopleOptions } from './DeliveryPeopleOptions';
 import { DeliveryWhenFields, timeWindowProblem } from './DeliveryWhenFields';
-import { CancelPiecesDialog, cancelledText, creditReason } from './CancelPiecesDialog';
+import {
+  CancelPiecesDialog,
+  cancelledText,
+  creditReason,
+  deliveredText,
+} from './CancelPiecesDialog';
 import { OrderHistoryBox } from './EditOrder';
 
 const ACTION: Record<string, string> = {
@@ -209,10 +214,6 @@ export function InvoicePage({ me }: { me: Me }) {
               </thead>
               <tbody>
                 {i.lines.map((l) => {
-                  const done = l.components.every(
-                    (c) => c.deliveredQty + c.cancelledQty >= c.quantity,
-                  );
-                  const some = l.components.some((c) => c.deliveredQty > 0);
                   return (
                     <tr key={l.lineNo}>
                       <td>
@@ -245,13 +246,7 @@ export function InvoicePage({ me }: { me: Me }) {
                       <td>
                         {l.kind === 'SERVICE'
                           ? '—'
-                          : done
-                            ? 'Yes'
-                            : some
-                              ? 'Partly'
-                              : i.status === 'CANCELLED'
-                                ? '—'
-                                : 'Not yet'}
+                          : deliveredText(l.components, i.status === 'CANCELLED')}
                       </td>
                       <td className="num">{formatMoney(l.lineTotal)}</td>
                     </tr>

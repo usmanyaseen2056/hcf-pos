@@ -429,6 +429,19 @@ export interface ReceiptDoc {
   paidBefore: string;
   balanceAfter: string;
   dueNote: string | null;
+  /** An edited order (owner 2026-12-30): every invoice of it still owing, and the total. */
+  orderDue?: { lines: { invoiceNumber: number; due: string }[]; total: string };
+}
+
+/** "Still due on this order": a line per invoice still owing, then the total. */
+function orderDueBox(r: ReceiptDoc): string {
+  if (!r.orderDue) return '';
+  const owing = r.orderDue.lines.filter((l) => l.due !== '0.00');
+  return `<div class="order-due" style="margin-top:14px">
+    <p class="label">STILL DUE ON THIS ORDER</p>
+    ${owing.map((l) => `<p>Invoice #${l.invoiceNumber}: ${$(l.due)}</p>`).join('')}
+    <p><strong>Total still due on this order: ${$(r.orderDue.total)}</strong></p>
+  </div>`;
 }
 
 export function receiptHtml(b: Business, r: ReceiptDoc): string {
@@ -472,6 +485,7 @@ function receiptByInvoice(r: ReceiptDoc): string {
       ['Balance still due', $(r.balanceAfter), 'bal'],
     ])}
     ${r.dueNote ? `<p style="margin-top:14px">${esc(r.dueNote)}</p>` : ''}
+    ${orderDueBox(r)}
     <div class="foot"><p>Thank you. Please keep this receipt with your invoices.</p></div>`;
 }
 
@@ -500,6 +514,7 @@ function receiptByMethod(r: ReceiptDoc): string {
       ['Balance still due', $(r.balanceAfter), 'bal'],
     ])}
     ${r.dueNote ? `<p style="margin-top:14px">${esc(r.dueNote)}</p>` : ''}
+    ${orderDueBox(r)}
     <div class="foot"><p>Thank you. Please keep this receipt with your invoice.</p></div>`;
 }
 

@@ -594,6 +594,46 @@ describe('§24 one payment on Mark delivered, split across the order’s invoice
     expect(await owing(b.id)).toBe('344.85');
   });
 
+  it('owner 2026-12-30: the receipt lists every invoice of the order still owing and the order total', async () => {
+    const { a, b, done } = await order('500.00');
+    // 900.00 < A's 946.90: the payment stays on A, but B still owes 397.95.
+    const r = await done({ method: 'CARD', amount: '900.00' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    const docs = t.app.get(DocumentsService);
+    const one = (await docs.html('receipt', r.body.payment.id as string)).html;
+    expect(one).toContain('STILL DUE ON THIS ORDER');
+    expect(one).toContain(`Invoice #${a.number}: $46.90`);
+    expect(one).toContain(`Invoice #${b.number}: $397.95`);
+    expect(one).toContain('Total still due on this order: $444.85');
+    // The card deposit's receipt (before the edit) — as of then: A owed 1,276.71, B nothing yet.
+    const deposit = await t.prisma.payment.findFirstOrThrow({
+      where: { forInvoiceId: a.id, amount: '500.00' },
+    });
+    const old = (await docs.html('receipt', deposit.id)).html;
+    expect(old).toContain('Total still due on this order: $');
+  });
+
+  it('the split receipt: no "Remaining balance" of B alone; the order total instead', async () => {
+    const { b, done } = await order('500.00');
+    const r = await done({ method: 'CARD', amount: '1000.00' });
+    const html = (await t.app.get(DocumentsService).html('receipt', r.body.payment.id as string))
+      .html;
+    expect(html).not.toContain('Remaining balance');
+    expect(html).toContain(`Invoice #${b.number}: $344.85`);
+    expect(html).toContain('Total still due on this order: $344.85');
+  });
+
+  it('owner 2026-12-30: the edit invoice PDF takes the day and driver of the order delivery', async () => {
+    const { b, dnId } = await order('500.00');
+    const driver = await t.prisma.deliveryPerson.findUniqueOrThrow({ where: { id: ids.driver } });
+    await t.prisma.delivery.update({ where: { id: dnId }, data: { deliveryPersonId: ids.driver } });
+    const html = (await t.app.get(DocumentsService).html('invoice', b.id)).html;
+    expect(html).not.toContain('To be scheduled');
+    expect(html).toContain('February 1, 2027');
+    expect(html).toContain('Delivered By');
+    expect(html).toContain(driver.name.split(' ')[0]);
+  });
+
   it('a pending e-Transfer split over A and B is confirmed together', async () => {
     const { a, b, done } = await order('500.00');
     const r = await done({ method: 'ETRANSFER', amount: '1344.85', pending: true });

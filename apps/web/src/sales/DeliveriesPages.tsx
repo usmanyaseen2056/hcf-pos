@@ -267,8 +267,9 @@ export function deliverySplit(
     });
     return [
       ...owed.flatMap((x, k) => {
+        // Every invoice on the delivery is listed, also one this payment does not reach (owner
+        // 2026-12-30): "Invoice #187: $0.00 — $156.45 still due".
         const p = r.parts[k]!;
-        if (!p.applied.greaterThan(0)) return [];
         const left = money(x.balanceDue).minus(p.applied);
         const rounding = p.cashRounding.isZero()
           ? ''
