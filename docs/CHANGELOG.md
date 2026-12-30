@@ -1,5 +1,17 @@
 # Changelog
 
+## Mark delivered: one payment for every invoice of the order on the delivery (owner 2026-12-30, calculations §24)
+
+- When a delivery carries pieces of several invoices of an edited order, **Mark delivered** shows
+  each invoice's balance and the total, and takes **one payment** for all of them: oldest invoice
+  first, each up to its balance. The split is shown before confirming ("Invoice #196: $946.90 —
+  paid in full", "Invoice #204: $53.10 — $344.85 still due").
+- Cash is rounded to 5¢ only when it pays everything, and only once — on the last invoice it
+  settles. Card / e-Transfer above the total becomes store credit. A smaller payment fills the
+  oldest invoices first.
+- **One receipt** (the first R-number) lists each invoice, what it got and what is still due. A
+  pending e-Transfer is confirmed — or marked not received — for all its invoices at once.
+
 ## Fix: Edit order keeps one delivery; plain history lines (owner 2026-12-29)
 
 - New items of an edit now **join the order's scheduled delivery** (e.g. DN-73) instead of making a

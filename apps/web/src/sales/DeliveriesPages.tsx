@@ -1,6 +1,7 @@
 import {
   formatMoney,
   money,
+  orderPayment,
   roundToNickel,
   addDays,
   dayColumn,
@@ -248,6 +249,45 @@ export function MarkDeliveredPage({ me }: { me: Me }) {
 }
 
 /**
+ * §24 (owner 2026-12-30): how one payment on a delivery is split across the order's invoices,
+ * oldest first — shown before confirming; the server works it out again. Null when not valid yet.
+ */
+export function deliverySplit(
+  owed: { invoiceNumber: number; balanceDue: string }[],
+  method: 'CARD' | 'ETRANSFER' | 'CASH' | 'NONE',
+  amount: string,
+): string[] | null {
+  if (method === 'NONE') return null;
+  try {
+    const r = orderPayment({
+      method,
+      balances: owed.map((x) => x.balanceDue),
+      amount,
+      tendered: method === 'CASH' ? amount : null,
+    });
+    return [
+      ...owed.flatMap((x, k) => {
+        const p = r.parts[k]!;
+        if (!p.applied.greaterThan(0)) return [];
+        const left = money(x.balanceDue).minus(p.applied);
+        const rounding = p.cashRounding.isZero()
+          ? ''
+          : ` (cash rounding ${p.cashRounding.isNegative() ? '−' : '+'}${formatMoney(p.cashRounding.abs())})`;
+        return [
+          `Invoice #${x.invoiceNumber}: ${formatMoney(p.applied)}${rounding}${left.greaterThan(0) ? ` — ${formatMoney(left)} still due` : ' — paid in full'}`,
+        ];
+      }),
+      ...(r.overpayment.greaterThan(0)
+        ? [`${formatMoney(r.overpayment)} to the customer's store credit`]
+        : []),
+      ...(r.change.greaterThan(0) ? [`Change ${formatMoney(r.change)}`] : []),
+    ];
+  } catch {
+    return null;
+  }
+}
+
+/**
  * An e-Transfer collected at the door is "not in the bank yet" by default for people who cannot
  * confirm it (Cashiers): it counts once the Owner or a Manager confirms it (owner testing B1).
  */
@@ -262,10 +302,16 @@ function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: bool
     Object.fromEntries(d.items.map((i) => [i.componentId, true])),
   );
   const [receivedBy, setReceivedBy] = useState('');
+  // Every invoice of the order on this delivery, oldest first (§24, owner 2026-12-30).
+  const owed = [
+    { invoiceNumber: d.invoiceNumber, balanceDue: d.balanceDue },
+    ...(d.alsoInvoices ?? []),
+  ];
+  const totalDue = owed.reduce((t, x) => t.plus(x.balanceDue), money('0')).toFixed(2);
   const [method, setMethod] = useState<'CARD' | 'ETRANSFER' | 'CASH' | 'NONE'>(
-    money(d.balanceDue).greaterThan(0) ? 'CARD' : 'NONE',
+    money(totalDue).greaterThan(0) ? 'CARD' : 'NONE',
   );
-  const [amount, setAmount] = useState(d.balanceDue);
+  const [amount, setAmount] = useState(totalDue);
   const [pending, setPending] = useState(pendingByDefault(canConfirm));
   const [personId, setPersonId] = useState(d.deliveryPerson?.id ?? '');
   const [pay, setPay] = useState(d.driverPay ?? '');
@@ -274,8 +320,10 @@ function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: bool
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pickup = d.type === 'PICKUP';
-  const balance = money(d.balanceDue);
-  const cashDue = roundToNickel(d.balanceDue).toFixed(2);
+  const balance = money(totalDue);
+  const cashDue = roundToNickel(totalDue).toFixed(2);
+  const sent = method === 'CASH' && amount === totalDue ? cashDue : amount;
+  const split = deliverySplit(owed, method, sent);
   const submit = async () => {
     setError(null);
     setBusy(true);
@@ -296,8 +344,8 @@ function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: bool
               ? null
               : {
                   method,
-                  amount: method === 'CASH' && amount === d.balanceDue ? cashDue : amount,
-                  tendered: method === 'CASH' ? (amount === d.balanceDue ? cashDue : amount) : null,
+                  amount: sent,
+                  tendered: method === 'CASH' ? sent : null,
                   pending: method === 'ETRANSFER' && pending,
                 },
         },
@@ -354,18 +402,17 @@ function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: bool
           </select>
         </div>
       </div>
-      <div className="sum-row strong">
-        <span>Balance due{d.alsoInvoices?.length ? ` (invoice #${d.invoiceNumber})` : ''}</span>
-        <span>{formatMoney(d.balanceDue)}</span>
-      </div>
-      {d.alsoInvoices
-        ?.filter((x) => money(x.balanceDue).greaterThan(0))
-        .map((x) => (
-          <p key={x.invoiceId} className="alert alert--warn small" data-testid="md-also-owing">
-            Invoice #{x.invoiceNumber} (same order) still owes {formatMoney(x.balanceDue)}: take it
-            on <Link to={`/sales/invoices/${x.invoiceId}/pay`}>its payment page</Link>.
-          </p>
+      {owed.length > 1 &&
+        owed.map((x) => (
+          <div key={x.invoiceNumber} className="sum-row small">
+            <span>Invoice #{x.invoiceNumber}</span>
+            <span>{formatMoney(x.balanceDue)}</span>
+          </div>
         ))}
+      <div className="sum-row strong">
+        <span>Balance due{owed.length > 1 ? ' (all invoices on this delivery)' : ''}</span>
+        <span data-testid="md-balance">{formatMoney(totalDue)}</span>
+      </div>
       {balance.greaterThan(0) && (
         <>
           <span className="label strong">Balance collected by</span>
@@ -404,6 +451,18 @@ function MarkDeliveredForm({ d, canConfirm }: { d: DeliveryRow; canConfirm: bool
               />
               {moneyProblem(amount) && <span className="field__error">{moneyProblem(amount)}</span>}
             </div>
+          )}
+          {owed.length > 1 && method !== 'NONE' && split && (
+            <ul
+              className="small"
+              style={{ margin: 0 }}
+              aria-label="How the payment is split"
+              data-testid="md-split"
+            >
+              {split.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
           )}
           {method === 'ETRANSFER' && (
             <label className="checkbox">

@@ -506,3 +506,102 @@ describe('§23 Edit order', () => {
     expect(owing.toFixed(2)).toBe((1446.9 + 795.9 - 1776.71).toFixed(2));
   });
 });
+
+describe('§24 one payment on Mark delivered, split across the order’s invoices (owner 2026-12-30)', () => {
+  /** 3.1 with a card deposit; Oslo → Oak: A owes 1,276.71 − deposit − 329.81, B owes 397.95. */
+  async function order(deposit: string) {
+    const a = await sale31();
+    const booked = await post(owner, `/api/invoices/${a.id}/deliveries`, {
+      type: 'DELIVERY',
+      date: '2027-02-01',
+      items: [
+        { componentId: a.milano, quantity: 1 },
+        { componentId: a.oslo, quantity: 1 },
+      ],
+    });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(201);
+    await pay(a.id, [{ method: 'CARD', amount: deposit }]);
+    const e = await save(owner, a.id, {
+      pieces: [{ componentId: a.oslo, keep: 0 }],
+      lines: [oak()],
+    });
+    expect(e.status, JSON.stringify(e.body)).toBe(200);
+    const b = e.body.newInvoice as { id: string; number: number };
+    const dnId = booked.body.id as string;
+    const items = await t.prisma.deliveryItem.findMany({ where: { deliveryId: dnId } });
+    const done = (payment: object) =>
+      post(owner, `/api/deliveries/${dnId}/done`, {
+        items: items.map((i) => ({ componentId: i.componentId, quantity: i.quantity })),
+        receivedByName: 'Sarah',
+        fromLocationId: ids.showroom,
+        payDriver: false,
+        payment,
+      });
+    return { a, b, dnId, done };
+  }
+  const owing = async (id: string) => {
+    const i = await invoice(id);
+    return i.total.minus(i.amountPaid).minus(i.amountCredited).toFixed(2);
+  };
+
+  it('24.1 card 1,344.85 pays 946.90 on A and 397.95 on B; one receipt lists both', async () => {
+    const { a, b, dnId, done } = await order('500.00');
+    const row = await owner.get(`/api/deliveries/${dnId}`);
+    expect(row.body.balanceDue).toBe('946.90');
+    expect(row.body.alsoInvoices).toEqual([
+      expect.objectContaining({ invoiceNumber: b.number, balanceDue: '397.95' }),
+    ]);
+    const r = await done({ method: 'CARD', amount: '1344.85' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await owing(a.id)).toBe('0.00');
+    expect(await owing(b.id)).toBe('0.00');
+    const parts = await t.prisma.payment.findMany({
+      where: { splitId: r.body.payment.id as string },
+      orderBy: { number: 'asc' },
+    });
+    expect(parts.map((p) => [p.forInvoiceId, p.amount.toFixed(2)])).toEqual([
+      [a.id, '946.90'],
+      [b.id, '397.95'],
+    ]);
+    const receipt = (await t.app.get(DocumentsService).html('receipt', parts[0]!.id)).html;
+    expect(receipt).toContain(`Invoices #${a.number}, #${b.number}`);
+    expect(receipt).toContain('$1,344.85');
+  });
+
+  it('24.2 cash: 946.87 + 397.95 = 1,344.82 → cash 1,344.80, −0.02 once on B; 1,350.00 handed, change 5.20', async () => {
+    const { a, b, done } = await order('500.03');
+    const r = await done({ method: 'CASH', amount: '1344.80', tendered: '1350.00' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.payment).toMatchObject({ cashRounding: '-0.02', change: '5.20' });
+    expect(await owing(a.id)).toBe('0.00');
+    expect(await owing(b.id)).toBe('0.00');
+    const parts = await t.prisma.payment.findMany({
+      where: { splitId: r.body.payment.id as string },
+      orderBy: { number: 'asc' },
+    });
+    expect(parts.map((p) => [p.amount.toFixed(2), p.cashRounding.toFixed(2)])).toEqual([
+      ['946.87', '0.00'],
+      ['397.95', '-0.02'],
+    ]);
+  });
+
+  it('24.4 less than the total: card 1,000.00 → A paid, B 53.10 (344.85 still due)', async () => {
+    const { a, b, done } = await order('500.00');
+    const r = await done({ method: 'CARD', amount: '1000.00' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.payment.balanceAfter).toBe('344.85');
+    expect(await owing(a.id)).toBe('0.00');
+    expect(await owing(b.id)).toBe('344.85');
+  });
+
+  it('a pending e-Transfer split over A and B is confirmed together', async () => {
+    const { a, b, done } = await order('500.00');
+    const r = await done({ method: 'ETRANSFER', amount: '1344.85', pending: true });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await owing(b.id)).toBe('397.95');
+    const ok = await post(owner, `/api/payments/${r.body.payment.id as string}/confirm`, {});
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(await owing(a.id)).toBe('0.00');
+    expect(await owing(b.id)).toBe('0.00');
+  });
+});

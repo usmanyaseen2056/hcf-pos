@@ -408,8 +408,17 @@ export interface ReceiptDoc {
   receivedBy: string;
   customer: { name: string; phone: string | null };
   invoiceNumber: number | null;
-  /** One row per method: a split payment lists every one (client 2026-12-11). */
-  rows: { receipt: string; method: string; reference: string | null; amount: string }[];
+  /** One payment for several invoices of an edited order, collected on its delivery (§24). */
+  invoiceNumbers?: number[];
+  /** One row per method: a split payment lists every one (client 2026-12-11); per invoice (§24). */
+  rows: {
+    receipt: string;
+    method: string;
+    reference: string | null;
+    amount: string;
+    invoiceNumber?: number;
+    balanceAfter?: string;
+  }[];
   /** Total of this receipt. */
   amount: string;
   pending: boolean;
@@ -433,9 +442,41 @@ export function receiptHtml(b: Business, r: ReceiptDoc): string {
     ${r.pending ? '<div class="notice"><strong>e-Transfer pending</strong> — this payment counts once the money has arrived in the bank.</div>' : ''}
     <div class="parties">
       <div><p class="label">RECEIVED FROM</p><p><strong>${esc(r.customer.name)}</strong></p><p>${esc(r.customer.phone ?? '')}</p></div>
-      <div><p class="label">FOR</p><p>${r.invoiceNumber ? `Invoice #${r.invoiceNumber}` : '—'}</p></div>
+      <div><p class="label">FOR</p><p>${r.invoiceNumbers?.length ? `Invoices ${r.invoiceNumbers.map((n) => `#${n}`).join(', ')}` : r.invoiceNumber ? `Invoice #${r.invoiceNumber}` : '—'}</p></div>
     </div>
-    <table><thead><tr><th>Date</th><th>Method</th><th>Reference</th><th class="num">Amount</th></tr></thead>
+    ${r.invoiceNumbers?.length ? receiptByInvoice(r) : receiptByMethod(r)}`,
+  );
+}
+
+/** §24: one payment split across the invoices of an order, oldest first. */
+function receiptByInvoice(r: ReceiptDoc): string {
+  return `<table><thead><tr><th>Invoice</th><th>Method</th><th>Reference</th><th class="num">Paid now</th><th class="num">Balance still due</th></tr></thead>
+      <tbody>${r.rows
+        .map(
+          (x) =>
+            `<tr><td>#${x.invoiceNumber ?? ''} (${esc(x.receipt)})</td><td>${esc(x.method)}</td><td>${esc(x.reference ?? '—')}</td><td class="num">${$(x.amount)}</td><td class="num">${$(x.balanceAfter ?? '0.00')}</td></tr>`,
+        )
+        .join('')}</tbody></table>
+    ${totalsTable([
+      ['This payment', $(r.amount)],
+      ...(r.cashRounding !== '0.00'
+        ? ([
+            [
+              'Cash rounding',
+              r.cashRounding.startsWith('-') ? r.cashRounding : `+${r.cashRounding}`,
+            ],
+          ] as [string, string][])
+        : []),
+      ...(r.tendered ? ([['Cash tendered', $(r.tendered)]] as [string, string][]) : []),
+      ...(r.change && r.change !== '0.00' ? ([['Change', $(r.change)]] as [string, string][]) : []),
+      ['Balance still due', $(r.balanceAfter), 'bal'],
+    ])}
+    ${r.dueNote ? `<p style="margin-top:14px">${esc(r.dueNote)}</p>` : ''}
+    <div class="foot"><p>Thank you. Please keep this receipt with your invoices.</p></div>`;
+}
+
+function receiptByMethod(r: ReceiptDoc): string {
+  return `<table><thead><tr><th>Date</th><th>Method</th><th>Reference</th><th class="num">Amount</th></tr></thead>
       <tbody>${r.rows
         .map(
           (x) =>
@@ -459,8 +500,7 @@ export function receiptHtml(b: Business, r: ReceiptDoc): string {
       ['Balance still due', $(r.balanceAfter), 'bal'],
     ])}
     ${r.dueNote ? `<p style="margin-top:14px">${esc(r.dueNote)}</p>` : ''}
-    <div class="foot"><p>Thank you. Please keep this receipt with your invoice.</p></div>`,
-  );
+    <div class="foot"><p>Thank you. Please keep this receipt with your invoice.</p></div>`;
 }
 
 // ── 80 mm receipt (optional printer) ─────────────────────────────────────────

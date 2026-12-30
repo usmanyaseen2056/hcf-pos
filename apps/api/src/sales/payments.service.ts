@@ -11,6 +11,7 @@ import {
   CalculationError,
   formatMoney,
   money,
+  orderPayment,
   round2,
   roundToNickel,
   splitPayment,
@@ -82,7 +83,7 @@ export interface PaymentResult {
   number: number;
   receipt: string;
   /** Split payment: every payment of the confirm (the receipt lists them all). */
-  parts?: { receipt: string; method: string; amount: string }[];
+  parts?: { receipt: string; method: string; amount: string; invoiceNumber?: number }[];
   amount: string;
   cashRounding: string;
   change: string;
@@ -404,6 +405,140 @@ export class PaymentsService {
     };
   }
 
+  /**
+   * One payment collected on a delivery that carries pieces of several invoices of the same order
+   * (calculations §24, owner 2026-12-30): split oldest first, each invoice up to its balance; cash
+   * rounded once, on the last invoice it settles; card / e-Transfer above the total → store credit.
+   * One payment row (R-number) per invoice, linked as one receipt (the first number lists all).
+   * With only one invoice owing it is an ordinary payment.
+   */
+  async takeForInvoicesInTx(
+    tx: Tx,
+    invoiceIds: string[],
+    input: PaymentInput,
+    by: AuthContext,
+  ): Promise<PaymentResult> {
+    const all = await tx.invoice.findMany({
+      where: { id: { in: invoiceIds } },
+      orderBy: { number: 'asc' },
+    });
+    for (const i of all)
+      await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${i.id}::uuid FOR UPDATE`;
+    const fresh = await tx.invoice.findMany({
+      where: { id: { in: invoiceIds } },
+      include: { customer: true },
+      orderBy: { number: 'asc' },
+    });
+    const owing = fresh.filter((i) => i.status !== 'CANCELLED' && invoiceOwing(i).greaterThan(0));
+    if (owing.length <= 1) return this.takeInTx(tx, owing[0]?.id ?? invoiceIds[0]!, input, by);
+    if (!['CARD', 'ETRANSFER', 'CASH'].includes(input.method))
+      throw refuse('METHOD_NOT_HERE', 'Collect by card, e-Transfer or cash here.');
+    if (input.pending && input.method !== 'ETRANSFER')
+      throw refuse('PENDING_ETRANSFER_ONLY', 'Only an e-Transfer can wait for confirmation.');
+    const settings = await requireBusiness(tx);
+    let plan: ReturnType<typeof orderPayment>;
+    try {
+      plan = orderPayment({
+        method: input.method,
+        balances: owing.map((i) => invoiceOwing(i).toFixed(2)),
+        amount: input.amount,
+        tendered: input.method === 'CASH' ? (input.tendered ?? input.amount) : null,
+        cashRoundingEnabled: settings.cashRoundingEnabled,
+      });
+    } catch (e) {
+      if (e instanceof CalculationError)
+        throw refuse(
+          input.method === 'CASH' ? 'NOT_ENOUGH_CASH' : 'BAD_AMOUNT',
+          e.message.replace(/is (\d)/, 'is $$$1').replace(/gave (\d)/, 'gave $$$1'),
+        );
+      throw e;
+    }
+    const used = owing
+      .map((i, k) => ({ i, part: plan.parts[k]! }))
+      .filter((x) => x.part.applied.greaterThan(0));
+    const lastIndex = used.length - 1;
+    let splitId: string | null = null;
+    let first: { id: string; number: number; label: string } | null = null;
+    const parts: NonNullable<PaymentResult['parts']> = [];
+    let creditAdded = round2('0');
+    for (const [k, { i, part }] of used.entries()) {
+      const last = k === lastIndex;
+      const extra = last ? plan.overpayment : round2('0');
+      const num = await nextNumber(tx, 'RECEIPT');
+      const payment: { id: string; amount: { toFixed: (n: number) => string } } =
+        await tx.payment.create({
+          data: {
+            number: num.number,
+            customerId: i.customerId,
+            method: input.method,
+            amount: part.applied.plus(extra).toFixed(2),
+            cashRounding: part.cashRounding.toFixed(2),
+            tendered:
+              input.method === 'CASH' && last
+                ? round2(input.tendered ?? input.amount).toFixed(2)
+                : null,
+            changeGiven:
+              input.method === 'CASH' ? (last ? plan.change : round2('0')).toFixed(2) : null,
+            reference: input.reference,
+            forInvoiceId: i.id,
+            status: input.pending ? 'PENDING_VERIFICATION' : 'CONFIRMED',
+            receivedById: by.userId,
+            workstationId: by.workstationId,
+            splitId,
+          },
+        });
+      if (!splitId) {
+        splitId = payment.id;
+        first = { id: payment.id, number: num.number, label: num.label };
+        await tx.payment.update({ where: { id: payment.id }, data: { splitId } });
+      }
+      if (!input.pending)
+        creditAdded = creditAdded.plus(
+          await this.apply(tx, payment.id, i.id, i.customerId, part.applied, extra),
+        );
+      parts.push({
+        receipt: num.label,
+        method: input.method,
+        amount: payment.amount.toFixed(2),
+        invoiceNumber: i.number,
+      });
+      await this.activity.log(
+        {
+          action: 'PAYMENT_RECEIVED',
+          userId: by.userId,
+          workstationId: by.workstationId,
+          entityType: 'Payment',
+          entityId: payment.id,
+          details: {
+            receipt: num.label,
+            invoice: i.number,
+            method: methodLabel(input.method),
+            amount: payment.amount.toFixed(2),
+            split: first!.label,
+            invoices: used.map((x) => `#${x.i.number}`).join(', '),
+            ...(input.pending ? { pending: true } : {}),
+            ...(part.cashRounding.isZero() ? {} : { cashRounding: part.cashRounding.toFixed(2) }),
+            ...(extra.greaterThan(0) && !input.pending ? { storeCredit: extra.toFixed(2) } : {}),
+          },
+        },
+        tx,
+      );
+    }
+    const after = await tx.invoice.findMany({ where: { id: { in: owing.map((i) => i.id) } } });
+    return {
+      id: first!.id,
+      number: first!.number,
+      receipt: first!.label,
+      parts,
+      amount: round2(parts.reduce((t, x) => t.plus(x.amount), money('0'))).toFixed(2),
+      cashRounding: plan.cashRounding.toFixed(2),
+      change: plan.change.toFixed(2),
+      storeCreditAdded: creditAdded.toFixed(2),
+      pending: input.pending,
+      balanceAfter: round2(after.reduce((t, i) => t.plus(invoiceOwing(i)), money('0'))).toFixed(2),
+    };
+  }
+
   /** Allocate a confirmed payment to the invoice; anything above the balance → store credit. */
   private async apply(
     tx: Tx,
@@ -439,6 +574,25 @@ export class PaymentsService {
   /** A pending e-Transfer arrived: count it now (calculations §13.3). Permission PAYMENT_CONFIRM. */
   async confirm(paymentId: string, by: AuthContext) {
     return runInTransaction(this.prisma, async (tx) => {
+      const first = await tx.payment.findUnique({ where: { id: paymentId } });
+      if (!first) throw new AppError('NOT_FOUND', 'Payment not found.', HttpStatus.NOT_FOUND);
+      if (first.status !== 'PENDING_VERIFICATION')
+        throw refuse('NOT_PENDING', 'This payment is not waiting for confirmation.');
+      // One e-Transfer collected on a delivery for several invoices (§24): confirmed together.
+      const group = first.splitId
+        ? await tx.payment.findMany({
+            where: { splitId: first.splitId, status: 'PENDING_VERIFICATION' },
+            orderBy: { number: 'asc' },
+          })
+        : [first];
+      let result = { balanceAfter: '0.00' };
+      for (const p of group) result = await this.confirmOne(tx, p.id, by);
+      return result;
+    });
+  }
+
+  private async confirmOne(tx: Tx, paymentId: string, by: AuthContext) {
+    {
       await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${paymentId}::uuid FOR UPDATE`;
       const payment = await tx.payment.findUnique({ where: { id: paymentId } });
       if (!payment) throw new AppError('NOT_FOUND', 'Payment not found.', HttpStatus.NOT_FOUND);
@@ -484,7 +638,7 @@ export class PaymentsService {
           await tx.invoice.findUniqueOrThrow({ where: { id: invoice.id } }),
         ).toFixed(2),
       };
-    });
+    }
   }
 
   /** A pending e-Transfer never arrived: void it (it never counted). Permission PAYMENT_CONFIRM. */
@@ -494,22 +648,34 @@ export class PaymentsService {
       if (!payment) throw new AppError('NOT_FOUND', 'Payment not found.', HttpStatus.NOT_FOUND);
       if (payment.status !== 'PENDING_VERIFICATION')
         throw refuse('NOT_PENDING', 'Only a pending e-Transfer can be marked as not received.');
-      await tx.payment.update({ where: { id: payment.id }, data: { status: 'VOID' } });
-      await this.activity.log(
-        {
-          action: 'PAYMENT_VOIDED',
-          userId: by.userId,
-          workstationId: by.workstationId,
-          entityType: 'Payment',
-          entityId: payment.id,
-          details: {
-            receipt: `R-${payment.number}`,
-            amount: payment.amount.toFixed(2),
-            reason: 'e-Transfer not received',
+      // The other parts of one e-Transfer collected for several invoices (§24) go with it.
+      const others = payment.splitId
+        ? await tx.payment.findMany({
+            where: {
+              splitId: payment.splitId,
+              status: 'PENDING_VERIFICATION',
+              id: { not: payment.id },
+            },
+          })
+        : [];
+      for (const o of [payment, ...others]) {
+        await tx.payment.update({ where: { id: o.id }, data: { status: 'VOID' } });
+        await this.activity.log(
+          {
+            action: 'PAYMENT_VOIDED',
+            userId: by.userId,
+            workstationId: by.workstationId,
+            entityType: 'Payment',
+            entityId: o.id,
+            details: {
+              receipt: `R-${o.number}`,
+              amount: o.amount.toFixed(2),
+              reason: 'e-Transfer not received',
+            },
           },
-        },
-        tx,
-      );
+          tx,
+        );
+      }
       return { ok: true };
     });
   }

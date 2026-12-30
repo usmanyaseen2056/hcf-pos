@@ -584,7 +584,8 @@ units taken off are released; the new invoice reserves its own. New items **join
 scheduled delivery** (or pickup) — the same DN-…, however many edits (owner 2026-12-29); it stays
 open even when the pieces on it come off in the same edit. With none scheduled, the new invoice is
 scheduled from its own page. That delivery's note lists every invoice on it and the balance still
-owed on all of them; Mark delivered hands over the pieces of each invoice. Permission
+owed on all of them; Mark delivered hands over the pieces of each invoice and takes one payment
+for all of them (§24). Permission
 `EDIT_ORDER` (default Owner + Manager) and a PIN of someone with it, always; a reason. Activity log
 `ORDER_EDITED`. Printed: new invoice "Order Change For: Invoice #184 (credit note CN-15)"; old
 invoice "Order changed on December 29, 2026: credit note CN-15, new invoice #210"; credit note
@@ -603,4 +604,34 @@ reason "Order changed (new invoice #210)".
 | 23.9 | Oslo discount 10% → AMOUNT 50.00 (299.00) | CN 329.81; new invoice **313.95**; card **15.86** back |
 | 23.10 | a delivered or out-for-delivery piece | locked ("use Return / Exchange" / "finish or fail the delivery first") |
 | 23.11 | two invoices of the order (329.81 paid; 397.95 with 68.14 owing); new invoice 500.00 | used **329.81** + **170.19**, 68.14 to the balance, store credit **159.62**; Owner's choice / Finance-paid: store credit **119.81** |
+
+## 24. One payment on a delivery of an edited order *(added 2026-12-30, owner)*
+
+When a delivery carries pieces of several invoices of the same order (§23), the balance collected
+on **Mark delivered** is one payment split across those invoices, **oldest first, each up to its
+balance**. The split is shown before confirming.
+
+```
+total        = Σ balance still owed on the invoices on the delivery
+card / e-Transfer: fill oldest first; above the total → store credit (on the last invoice's part)
+cash         : settles everything (amount ≥ cash due) → each invoice its balance; cash due =
+               roundToNickel(total); the rounding is recorded ONCE, on the last invoice it settles
+               (§4); change = handed − cash due
+               less than the total → oldest first, never rounded; change = handed − amount
+records      : one Payment (R-number) per invoice reached, linked as one split (splitId); the
+               printed receipt is the first number and lists each invoice, what it got and what is
+               still due; a pending e-Transfer is confirmed (or not received) for all parts at once
+one invoice owing → an ordinary payment (§4)
+```
+
+| # | Case | Expected |
+|---|---|---|
+| 24.1 | card 1,344.85 on A 946.90 + B 397.95 | A **946.90**, B **397.95** |
+| 24.2 | cash on A 946.90 + B 68.14 (1,015.04), 1,020.00 handed | cash due **1,015.05**; B rounding **+0.01**; change **4.95** |
+| 24.2b | cash on A 946.87 + B 397.95 (1,344.82), 1,350.00 handed | cash due **1,344.80**; B rounding **−0.02**; change **5.20** |
+| 24.3 | cash on 946.90 + 68.12 | cash due **1,015.00**; rounding **−0.02** on the last |
+| 24.4 | card 500.00 on 946.90 + 68.14 | A **500.00**, B 0.00 · (API: card 1,000.00 on 946.90 + 397.95 → B **53.10**, **344.85** still due) |
+| 24.5 | cash 1,000.00 on 946.90 + 68.14 | A **946.90**, B **53.10**, no rounding |
+| 24.6 | card 1,100.00 on 1,015.04 | store credit **84.96** |
+| 24.7 | an invoice already paid | skipped; rounding on the last one that owes |
 
