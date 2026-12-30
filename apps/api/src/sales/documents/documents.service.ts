@@ -305,8 +305,58 @@ export class DocumentsService {
           : [p];
         const first = parts[0]!;
         const partIds = new Set(parts.map((x) => x.id));
-        const cashPart = parts.find((x) => x.method === 'CASH');
         const partsTotal = round2(parts.reduce((t, x) => t.plus(x.amount.toString()), money('0')));
+        // One payment collected on a delivery for several invoices of an order (§24).
+        const invoiceIds = [
+          ...new Set(parts.map((x) => x.forInvoiceId).filter((x): x is string => !!x)),
+        ];
+        if (invoiceIds.length > 1) {
+          const invoices = await this.prisma.invoice.findMany({
+            where: { id: { in: invoiceIds } },
+            orderBy: { number: 'asc' },
+          });
+          const cash = parts.find((x) => x.method === 'CASH' && x.tendered);
+          const rounding = round2(
+            parts.reduce((t, x) => t.plus(x.cashRounding.toString()), money('0')),
+          );
+          const still = round2(invoices.reduce((t, i) => t.plus(invoiceOwing(i)), money('0')));
+          return {
+            paper: 'Letter',
+            fileName: `receipt-R-${first.number}.pdf`,
+            title: `Receipt R-${first.number}`,
+            html: receiptHtml(b, {
+              receipt: `R-${first.number}`,
+              dateTime: shopDateTime(first.receivedAt, tz),
+              date: shopDate(first.receivedAt, tz),
+              receivedBy: p.receivedBy.fullName,
+              customer: { name: customerName(p.customer), phone: p.customer.phone },
+              invoiceNumber: null,
+              invoiceNumbers: invoices.map((i) => i.number),
+              rows: parts.map((x) => ({
+                receipt: `R-${x.number}`,
+                method: paidByLabel(x),
+                reference: x.reference,
+                amount: x.amount.toFixed(2),
+                invoiceNumber: invoices.find((i) => i.id === x.forInvoiceId)?.number,
+                balanceAfter: invoiceOwing(invoices.find((i) => i.id === x.forInvoiceId)!).toFixed(
+                  2,
+                ),
+              })),
+              amount: partsTotal.toFixed(2),
+              pending: p.status === 'PENDING_VERIFICATION',
+              cashRounding: rounding.toFixed(2),
+              tendered: cash?.tendered?.toFixed(2) ?? null,
+              change: cash?.changeGiven?.toFixed(2) ?? null,
+              invoiceTotal: '0.00',
+              paidBefore: '0.00',
+              balanceAfter: still.toFixed(2),
+              dueNote: still.greaterThan(0)
+                ? `Remaining balance of $${still.toFixed(2)} is due.`
+                : null,
+            }),
+          };
+        }
+        const cashPart = parts.find((x) => x.method === 'CASH');
         const invoice = p.forInvoiceId
           ? await this.prisma.invoice.findUnique({
               where: { id: p.forInvoiceId },

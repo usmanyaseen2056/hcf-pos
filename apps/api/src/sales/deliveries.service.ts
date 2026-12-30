@@ -387,7 +387,7 @@ export class DeliveriesService {
               { invoiceId: x.id, invoiceNumber: x.number, balanceDue: invoiceOwing(x).toFixed(2) },
             ]),
         ).values(),
-      ],
+      ].sort((a, b) => a.invoiceNumber - b.invoiceNumber),
       items: d.items.map((i) => ({
         componentId: i.componentId,
         quantity: i.quantity,
@@ -742,7 +742,24 @@ export class DeliveriesService {
 
       // 3. Balance collected.
       let payment = null;
-      if (input.payment) payment = await this.payments.takeInTx(tx, d.invoiceId, input.payment, by);
+      // One payment for every invoice of the order on this delivery, oldest first (§24).
+      if (input.payment)
+        payment = await this.payments.takeForInvoicesInTx(
+          tx,
+          [
+            ...new Set([
+              d.invoiceId,
+              ...d.items
+                .map((x) => open.find((o) => o.c.id === x.componentId)?.c.line.invoiceId)
+                .filter((x): x is string => !!x),
+              ...input.items.map(
+                (x) => open.find((o) => o.c.id === x.componentId)!.c.line.invoiceId,
+              ),
+            ]),
+          ],
+          input.payment,
+          by,
+        );
 
       // 4. Driver pay → "Delivery payment" expense, linked to the invoice.
       const person = input.deliveryPersonId
