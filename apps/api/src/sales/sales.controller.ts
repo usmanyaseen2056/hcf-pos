@@ -118,6 +118,7 @@ const FILTERS: ListFilter[] = [
 ];
 const DOCS: DocumentKind[] = [
   'invoice',
+  'invoice-version',
   'receipt',
   'thermal',
   'estimate',

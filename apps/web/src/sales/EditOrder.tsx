@@ -1,7 +1,8 @@
 /**
- * "Edit order" (client 2026-12-29, calculations §23): the POS cart loaded with the order's pieces
- * not delivered yet. It feels like editing; behind it the server makes a credit note per invoice
- * pieces came off and ONE new invoice for the new and changed items (issued invoices never change).
+ * "Edit order" (client decision 2026-12-30, calculations §25): the POS cart loaded with the
+ * invoice's pieces not delivered yet. Saving revises the SAME invoice in place — same number,
+ * totals worked out again with GST once — and keeps the earlier version (printable as
+ * "Superseded"). Money back goes off the payments (§22/§23 order); more to pay is a balance due.
  * The server works everything out and checks every rule again.
  */
 import { formatMoney, money } from '@hcf/core';
@@ -16,6 +17,7 @@ import {
   useApprovers,
   type EditOrderOptions,
   type EditOrderPreview,
+  type EditOrderSaved,
   type OrderHistory,
 } from './api';
 
@@ -71,27 +73,22 @@ export function editOrderBody(
 export const hasChanges = (body: ReturnType<typeof editOrderBody>) =>
   body.pieces.length > 0 || body.discounts.length > 0 || body.lines.length > 0;
 
-/** Where the money goes, line by line, as shown before saving. */
+/** Where the money goes, line by line, as shown before saving (§25). */
 export function editOrderMoneyLines(p: EditOrderPreview): string[] {
-  const out: string[] = [];
-  for (const cn of p.creditNotes) {
+  const d = money(p.difference);
+  const out = [
+    `Invoice total: ${formatMoney(p.before.total)} → ${formatMoney(p.after.total)} (${d.isNegative() ? '−' : '+'}${formatMoney(d.abs().toFixed(2))})`,
+    `New total: ${formatMoney(p.after.subtotal)} + GST ${formatMoney(p.after.taxTotal)} = ${formatMoney(p.after.total)}`,
+    `Already paid: ${formatMoney(p.paid)}`,
+  ];
+  if (money(p.toPay).greaterThan(0))
+    out.push(`  ${formatMoney(p.toPay)} still to pay on this invoice`);
+  for (const r of p.refunds)
     out.push(
-      `Credit note for invoice #${cn.invoiceNumber}: ${formatMoney(cn.subtotal)} + GST ${formatMoney(cn.taxTotal)} = ${formatMoney(cn.total)}`,
+      `  ${formatMoney(r.refund)} back by ${r.label}${money(r.cashRounding).isZero() ? '' : ` (cash rounding ${formatMoney(r.cashRounding)})`}`,
     );
-    if (money(cn.toBalance).greaterThan(0))
-      out.push(`  ${formatMoney(cn.toBalance)} off the balance of invoice #${cn.invoiceNumber}`);
-    if (money(cn.used).greaterThan(0)) out.push(`  ${formatMoney(cn.used)} pays the new invoice`);
-    for (const r of cn.refunds)
-      out.push(
-        `  ${formatMoney(r.refund)} back by ${r.label}${money(r.cashRounding).isZero() ? '' : ` (cash rounding ${formatMoney(r.cashRounding)})`}`,
-      );
-    if (money(cn.storeCredit).greaterThan(0))
-      out.push(`  ${formatMoney(cn.storeCredit)} to the customer's store credit`);
-  }
-  if (p.newInvoice)
-    out.push(
-      `New invoice: ${formatMoney(p.newInvoice.totals.subtotal)} + GST ${formatMoney(p.newInvoice.totals.taxTotal)} = ${formatMoney(p.newInvoice.totals.total)}`,
-    );
+  if (money(p.storeCredit).greaterThan(0))
+    out.push(`  ${formatMoney(p.storeCredit)} to the customer's store credit`);
   return out;
 }
 
@@ -276,10 +273,7 @@ export function EditOrderReview({
   invoiceId: string;
   body: Omit<ReturnType<typeof editOrderBody>, 'allToStoreCredit'>;
   onClose: () => void;
-  onSaved: (r: {
-    newInvoice: { id: string; number: number } | null;
-    toPay: string;
-  }) => void | Promise<void>;
+  onSaved: (r: EditOrderSaved) => void | Promise<void>;
 }) {
   const [allToStoreCredit, setAllToStoreCredit] = useState(false);
   const [reason, setReason] = useState<string>(EDIT_ORDER_REASONS[0]);
@@ -307,20 +301,17 @@ export function EditOrderReview({
     if (!p) return;
     setSaving(true);
     try {
-      const r = await api<{ newInvoice: { id: string; number: number } | null; toPay: string }>(
-        `/invoices/${invoiceId}/edit-order`,
-        {
-          method: 'POST',
-          body: {
-            ...full,
-            reason,
-            note: note || null,
-            shown: { toPay: p.toPay, back: p.back },
-            approverId: approverId || null,
-            pin: pin || null,
-          },
+      const r = await api<EditOrderSaved>(`/invoices/${invoiceId}/edit-order`, {
+        method: 'POST',
+        body: {
+          ...full,
+          reason,
+          note: note || null,
+          shown: { toPay: p.toPay, back: p.back },
+          approverId: approverId || null,
+          pin: pin || null,
         },
-      );
+      });
       await onSaved(r);
     } catch (e) {
       setError(errorMessage(e));
@@ -355,6 +346,42 @@ export function EditOrderReview({
           </div>
           <div>
             <p className="label" style={{ margin: 0 }}>
+              The invoice after the change (revision {p.revisionNo})
+            </p>
+            <table className="table small" data-testid="eo-lines">
+              <tbody>
+                {p.lines.map((l, k) => (
+                  <tr key={k}>
+                    <td>
+                      {l.quantity} × {l.description}
+                      {l.detail && <span className="muted"> · {l.detail}</span>}{' '}
+                      {l.status !== 'same' && (
+                        <span className={`pill ${l.status === 'new' ? 'pill--ok' : 'pill--info'}`}>
+                          {l.status}
+                        </span>
+                      )}
+                    </td>
+                    <td className="num">{formatMoney(l.lineTotal)}</td>
+                  </tr>
+                ))}
+                {p.removed.map((l, k) => (
+                  <tr key={`r${k}`} className="muted">
+                    <td>
+                      <s>
+                        {l.quantity} × {l.description}
+                      </s>{' '}
+                      <span className="pill pill--muted">taken off</span>
+                    </td>
+                    <td className="num">
+                      <s>{formatMoney(l.lineTotal)}</s>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div>
+            <p className="label" style={{ margin: 0 }}>
               Money
             </p>
             <ul style={{ margin: 0 }} aria-label="Where the money goes" data-testid="eo-money">
@@ -365,15 +392,15 @@ export function EditOrderReview({
               ))}
             </ul>
           </div>
-          {p.newInvoice?.problems.map((x) => (
+          {p.problems.map((x) => (
             <p key={x} className="alert alert--danger small" role="alert">
               {x}
             </p>
           ))}
-          {p.newInvoice?.needsApproval && (
+          {p.needsApproval && (
             <p className="alert alert--warn small">
               A new price or discount needs approval: the PIN below must be of someone who can
-              approve discounts{p.newInvoice.ownerApprovalOnly ? ' (the Owner)' : ''}.
+              approve discounts{p.ownerApprovalOnly ? ' (the Owner)' : ''}.
             </p>
           )}
           {p.financeSale && (
@@ -397,8 +424,8 @@ export function EditOrderReview({
             </label>
           )}
           <p className="muted small" style={{ margin: 0 }}>
-            The invoices already issued do not change: a credit note is made for what came off, and
-            a new invoice for what is new or changed. Nothing is deleted.
+            The invoice keeps its number and becomes revision {p.revisionNo}. The earlier version is
+            kept and can still be opened and printed (marked Superseded). Nothing is deleted.
           </p>
         </div>
       )}
@@ -471,7 +498,7 @@ export function EditOrderReview({
           type="button"
           className="btn btn--primary"
           data-testid="edit-order-save"
-          disabled={saving || !p || !!p.newInvoice?.problems.length}
+          disabled={saving || !p || p.problems.length > 0}
           onClick={() => void save()}
         >
           {saving ? 'Saving…' : 'Save changes'}

@@ -25,6 +25,7 @@ import {
 } from './payments.service.js';
 import { requireBusiness } from '../settings/require-business.js';
 import { orderInvoiceIds } from './order-chain.js';
+import { LIVE } from './invoice-version.js';
 
 const moneyText = z
   .string()
@@ -124,7 +125,7 @@ export class DeliveriesService {
    */
   private async openQuantities(tx: Tx, invoiceIds: string | string[], exceptDeliveryId?: string) {
     const components = await tx.invoiceLineComponent.findMany({
-      where: { line: { invoiceId: { in: [invoiceIds].flat() } } },
+      where: { ...LIVE, line: { ...LIVE, invoiceId: { in: [invoiceIds].flat() } } },
       include: {
         line: true,
         sku: { include: { variant: true } },
@@ -820,7 +821,9 @@ export class DeliveriesService {
       ];
       let complete = false;
       for (const invoiceId of touched) {
-        const all = await tx.invoiceLineComponent.findMany({ where: { line: { invoiceId } } });
+        const all = await tx.invoiceLineComponent.findMany({
+          where: { ...LIVE, line: { ...LIVE, invoiceId } },
+        });
         const done = all.every(
           (c) => c.deliveredQty + c.returnedQty + c.cancelledQty >= c.quantity,
         );

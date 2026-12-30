@@ -1,5 +1,24 @@
 # Changelog
 
+## Edit order keeps ONE invoice number (client decision 2026-12-30, calculations §25)
+
+- **Edit order now revises the same invoice** (#185 stays #185): lines change in place, totals are
+  worked out again with GST once on the whole invoice, and the invoice shows "Revised December 30,
+  2026 (revision 1)" on screen and on the PDF. No credit note, no new invoice number.
+- Every version is kept: the invoice page has a **Revisions** list; an earlier version opens and
+  prints as "SUPERSEDED — replaced by revision 1 on …". The sales list shows "revised ×N".
+- Money: more to pay → balance due on the same invoice (Take payment opens right after saving).
+  Less than paid → money back as §22 (store credit, e-Transfer, card, cash last to 5¢; Owner may
+  choose all to store credit; Finance sale → store credit only, Owner PIN), taken off the newest
+  payments on the invoice; old receipts never change.
+- Reports: a revised invoice counts as first issued on its own day; each revision adds the
+  difference (sales, GST, cost) on the revision day — not counted as an extra invoice. GST report:
+  new line "Invoice revisions (N)".
+- Database: new table `InvoiceRevision` (79 tables) — append-only, one row per revision with the old
+  and new version; lines taken off are kept and marked removed, never deleted. The "issued invoices
+  are frozen" triggers allow changes only inside a revision (number, customer, date, GST rate and
+  delivery charge never change). Orders edited the old way (#185 → #186 → #187) stay as they are.
+
 ## Fix: edited orders on one delivery — four small fixes (owner 2026-12-30)
 
 - Invoice items table: a cancelled unit shows **Cancelled** under Delivered (never "Yes"); a line

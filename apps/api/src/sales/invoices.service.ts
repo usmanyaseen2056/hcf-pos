@@ -32,6 +32,7 @@ import { serviceDetail } from './sales.service.js';
 import { isFinanceLocked } from './finance-lock.js';
 import { editCounts, orderChain, orderHistory } from './order-chain.js';
 import { invoiceServices, serviceCreditLines } from './services.service.js';
+import { LIVE } from './invoice-version.js';
 
 export const CancelSchema = z.object({
   reason: z.enum(['Customer changed mind', 'Item not available', 'Price disagreement', 'Other']),
@@ -122,6 +123,8 @@ export class InvoicesService {
       status: string;
       /** Edit order (owner 2026-12-29): the order was edited N times ("edited ×N"). */
       editedTimes?: number;
+      /** §25: revised by Edit order N times, same number ("revised ×N"). */
+      revisionNo?: number;
     }[] = [];
     const skip = (query.page - 1) * PAGE;
     const wantInvoices = !['estimates', 'older'].includes(query.filter);
@@ -196,6 +199,7 @@ export class InvoicesService {
                   : owing.isZero()
                     ? 'Paid · waiting'
                     : 'Open',
+          ...(i.revisionNo > 0 ? { revisionNo: i.revisionNo } : {}),
         });
       }
     }
@@ -285,9 +289,10 @@ export class InvoicesService {
         createdBy: { select: { fullName: true } },
         workstation: { select: { name: true } },
         lines: {
+          where: LIVE,
           orderBy: { lineNo: 'asc' },
           include: {
-            components: { include: { sku: { include: { variant: true } } } },
+            components: { where: LIVE, include: { sku: { include: { variant: true } } } },
             approvedBy: { select: { fullName: true } },
           },
         },
@@ -363,7 +368,8 @@ export class InvoicesService {
     // Refunds (cancellations and returns) as their own lines, right after the line of their
     // credit note, and in the payment summary (owner testing B5).
     const refunds = await this.prisma.refund.findMany({
-      where: { creditNote: { invoiceId: id } },
+      // …and money back on an invoice revision (§25).
+      where: { OR: [{ creditNote: { invoiceId: id } }, { invoiceRevision: { invoiceId: id } }] },
       include: { creditNote: true, processedBy: { select: { fullName: true } } },
       orderBy: { at: 'asc' },
     });
@@ -435,7 +441,9 @@ export class InvoicesService {
         (
           await this.prisma.invoiceLineComponent.findMany({
             where: {
+              ...LIVE,
               line: {
+                ...LIVE,
                 invoiceId: { in: chain.ids.filter((x) => x !== i.id) },
                 invoice: { status: { not: 'CANCELLED' } },
               },
@@ -452,6 +460,42 @@ export class InvoicesService {
                 .reduce((t, d) => t + d.quantity, 0) >
             0,
         ));
+    // §25: every version of a revised invoice (0 = as issued), the current one last.
+    const revisionRows = await this.prisma.invoiceRevision.findMany({
+      where: { invoiceId: id },
+      orderBy: { revisionNo: 'asc' },
+      include: {
+        createdBy: { select: { fullName: true } },
+        approvedBy: { select: { fullName: true } },
+      },
+    });
+    const revisions = revisionRows.length
+      ? [
+          {
+            revisionNo: 0,
+            at: i.issuedAt.toISOString(),
+            total: revisionRows[0]!.previousTotal.toFixed(2),
+            superseded: true,
+            /** The revision that replaced this version: its print is /documents/invoice-version/<id>. */
+            documentId: revisionRows[0]!.id as string | null,
+            reason: null as string | null,
+            changes: [] as string[],
+            by: null as string | null,
+            approvedBy: null as string | null,
+          },
+          ...revisionRows.map((r) => ({
+            revisionNo: r.revisionNo,
+            at: r.at.toISOString(),
+            total: r.newTotal.toFixed(2),
+            superseded: r.revisionNo < i.revisionNo,
+            documentId: revisionRows.find((x) => x.revisionNo === r.revisionNo + 1)?.id ?? null,
+            reason: r.note ? `${r.reason} — ${r.note}` : r.reason,
+            changes: Array.isArray(r.changes) ? (r.changes as string[]) : [],
+            by: r.createdBy.fullName,
+            approvedBy: r.approvedBy.fullName,
+          })),
+        ]
+      : [];
     const payments = [
       ...i.allocations.map((a) => ({ p: a.payment, applied: a.amount.toFixed(2) })),
       ...pending.map((p) => ({ p, applied: null })),
@@ -460,6 +504,9 @@ export class InvoicesService {
       id: i.id,
       number: i.number,
       issuedAt: i.issuedAt.toISOString(),
+      revisionNo: i.revisionNo,
+      revisedAt: i.revisedAt?.toISOString() ?? null,
+      revisions,
       paymentDueDate: columnDay(i.paymentDueDate),
       status: i.status,
       servedBy: i.createdBy.fullName,
@@ -605,7 +652,7 @@ export class InvoicesService {
       const i = await tx.invoice.findUniqueOrThrow({
         where: { id },
         include: {
-          lines: { include: { components: true } },
+          lines: { where: LIVE, include: { components: { where: LIVE } } },
           creditNotes: true,
           customer: true,
           allocations: { include: { payment: { select: { method: true, status: true } } } },

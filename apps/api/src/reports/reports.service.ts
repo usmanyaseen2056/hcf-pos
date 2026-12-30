@@ -9,6 +9,7 @@
  * and monthly reports of their own invoices, payments and refunds, never profit; profit figures also
  * need "See purchase cost and profit"; GST, customer balances and net profit need "All reports".
  */
+import type { InvoiceVersion } from '../sales/invoice-version.js';
 import { Injectable } from '@nestjs/common';
 import {
   changePct,
@@ -47,8 +48,7 @@ import {
   byMethod,
   loadSales,
   METHODS,
-  returnedItems,
-  soldItems,
+  profitRows,
   total,
   type CreditRow,
   type InvoiceRow,
@@ -98,7 +98,8 @@ function summarise(data: SalesData) {
   const payments = byMethod(data.payments);
   const refunds = byMethod(data.refunds);
   return {
-    invoices: data.invoices.length,
+    // §25: a revision's adjustment row is not an invoice of its own.
+    invoices: data.invoices.filter((i) => !i.adjustment).length,
     invoiced,
     returnsCount: data.creditNotes.length,
     returnsSubtotal,
@@ -143,8 +144,7 @@ function summaryOut(s: Summary) {
 /** Gross profit of invoices + credit notes (§14, without expenses). */
 function gross(data: Pick<SalesData, 'invoices' | 'creditNotes'>) {
   const r = profitReport({
-    invoices: data.invoices.map((i) => ({ subtotal: i.subtotal, items: soldItems(i) })),
-    creditNotes: data.creditNotes.map((n) => ({ subtotal: n.subtotal, items: returnedItems(n) })),
+    ...profitRows(data),
     expenses: [],
   });
   return {
@@ -185,7 +185,7 @@ function byEmployee(data: SalesData) {
     .map(([userId, p]) => ({
       userId,
       name: p.name,
-      invoices: p.invoices.length,
+      invoices: p.invoices.filter((i) => !i.adjustment).length,
       sales: s2(
         total(p.invoices.map((i) => i.subtotal)).minus(total(p.returns.map((n) => n.subtotal))),
       ),
@@ -319,6 +319,7 @@ export class ReportsService {
     const products = new Map<string, { units: number; sales: Decimal }>();
     for (const i of data.invoices)
       for (const l of i.lines) {
+        // §25 adjustments: a line taken off counts negative, so a product can net to nothing.
         if (l.lineType === 'DELIVERY_CHARGE' || l.lineType === 'SERVICE') continue;
         const p = products.get(l.product) ?? { units: 0, sales: money('0') };
         p.units += l.quantity;
@@ -331,11 +332,7 @@ export class ReportsService {
     const profit = viewer.seeProfit
       ? (() => {
           const r = profitReport({
-            invoices: data.invoices.map((i) => ({ subtotal: i.subtotal, items: soldItems(i) })),
-            creditNotes: data.creditNotes.map((n) => ({
-              subtotal: n.subtotal,
-              items: returnedItems(n),
-            })),
+            ...profitRows(data),
             expenses: expenses.map((e) => ({
               amountTotal: e.amountTotal.toFixed(2),
               gstAmount: e.gstAmount.toFixed(2),
@@ -372,6 +369,7 @@ export class ReportsService {
         .map(([category, v]) => ({ category, sales: s2(round2(v)) }))
         .sort((a, b) => money(b.sales).comparedTo(a.sales)),
       topProducts: [...products.entries()]
+        .filter(([, p]) => p.units !== 0 || !p.sales.isZero())
         .map(([product, p]) => ({ product, units: p.units, sales: s2(round2(p.sales)) }))
         .sort((a, b) => money(b.sales).comparedTo(a.sales) || a.product.localeCompare(b.product))
         .slice(0, 10),
@@ -402,8 +400,7 @@ export class ReportsService {
       this.expenses(period),
     ]);
     const r = profitReport({
-      invoices: data.invoices.map((i) => ({ subtotal: i.subtotal, items: soldItems(i) })),
-      creditNotes: data.creditNotes.map((n) => ({ subtotal: n.subtotal, items: returnedItems(n) })),
+      ...profitRows(data),
       expenses: expenses.map((e) => ({
         amountTotal: e.amountTotal.toFixed(2),
         gstAmount: e.gstAmount.toFixed(2),
@@ -424,11 +421,7 @@ export class ReportsService {
     const one = async (p: Period) => {
       const [data, expenses] = await Promise.all([loadSales(this.prisma, p, tz), this.expenses(p)]);
       const r = profitReport({
-        invoices: data.invoices.map((i) => ({ subtotal: i.subtotal, items: soldItems(i) })),
-        creditNotes: data.creditNotes.map((n) => ({
-          subtotal: n.subtotal,
-          items: returnedItems(n),
-        })),
+        ...profitRows(data),
         expenses: expenses.map((e) => ({
           amountTotal: e.amountTotal.toFixed(2),
           gstAmount: e.gstAmount.toFixed(2),
@@ -484,10 +477,14 @@ export class ReportsService {
   async gst(period: Period) {
     const tz = await this.timeZone();
     const range = utcRange(period, tz);
-    const [invoices, notes, bills, credits, expenses] = await Promise.all([
+    const [issued, revisions, notes, bills, credits, expenses] = await Promise.all([
       this.prisma.invoice.findMany({
         where: { issuedAt: range },
-        select: { subtotal: true, taxTotal: true },
+        select: { id: true, revisionNo: true, subtotal: true, taxTotal: true },
+      }),
+      this.prisma.invoiceRevision.findMany({
+        where: { at: range },
+        select: { subtotalDelta: true, taxDelta: true },
       }),
       this.prisma.creditNote.findMany({
         where: { issuedAt: range },
@@ -511,8 +508,29 @@ export class ReportsService {
     const base = (rows: { subtotal: { toFixed(n: number): string } }[]) =>
       s2(total(rows.map((r) => r.subtotal.toFixed(2))));
     const withGst = expenses.filter((e) => e.gstAmount.greaterThan(0));
+    // §25: a revised invoice counts as first issued on its own day; each revision books the
+    // difference in GST on the revision day ("Invoice revisions" line).
+    const firsts = new Map(
+      (
+        await this.prisma.invoiceRevision.findMany({
+          where: {
+            invoiceId: { in: issued.filter((i) => i.revisionNo > 0).map((i) => i.id) },
+            revisionNo: 1,
+          },
+          select: { invoiceId: true, previous: true },
+        })
+      ).map((x) => [x.invoiceId, x.previous as unknown as InvoiceVersion]),
+    );
+    const invoices = issued.map((i) => {
+      const v = firsts.get(i.id);
+      return v ? { subtotal: money(v.subtotal), taxTotal: money(v.taxTotal) } : i;
+    });
+    const revisionRows = revisions.map((r) => ({
+      subtotal: r.subtotalDelta,
+      taxTotal: r.taxDelta,
+    }));
     const r = gstReport({
-      invoices: tax(invoices),
+      invoices: [...tax(invoices), ...tax(revisionRows)],
       creditNotes: tax(notes),
       supplierBills: tax(bills),
       supplierCredits: tax(credits),
@@ -527,7 +545,12 @@ export class ReportsService {
       paid: s2(r.paid),
       net: s2(r.net),
       lines: {
-        invoices: { count: invoices.length, base: base(invoices), gst: s2(r.collected) },
+        invoices: { count: invoices.length, base: base(invoices), gst: s2(total(tax(invoices))) },
+        revisions: {
+          count: revisionRows.length,
+          base: base(revisionRows),
+          gst: s2(total(tax(revisionRows))),
+        },
         creditNotes: { count: notes.length, base: base(notes), gst: s2(r.refunded) },
         supplierBills: {
           count: bills.length,

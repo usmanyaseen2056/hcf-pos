@@ -1,21 +1,33 @@
 /**
- * "Edit order" (client 2026-12-29, calculations §23). It feels like editing, but the issued invoices
- * never change (rule 6). In ONE transaction:
- *  1. the pieces taken off (or changed) go on a credit note per invoice they were on — the §22 rules
- *     of "Cancel some pieces" (allocated share + GST, off scheduled deliveries, reservations freed);
- *  2. the new and changed items go on ONE new invoice (next number), same customer; extra units of a
- *     line already sold keep its price and discount (Q4); new items go on a delivery with the same
- *     day, time, address and driver as the order's scheduled delivery;
- *  3. money (§23): each credit first lowers its own invoice's balance (Q3), the rest pays the new
- *     invoice (store credit used at once), and what is still left goes back as in §22;
- *  4. OrderEdit links it all for the order history; Activity log ORDER_EDITED.
- * The ORDER is the first invoice + every invoice an edit made (order-chain.ts): an edit started
- * from any of them sees the not-yet-delivered pieces of all of them.
- * Who: "Edit order" or selling permission to start; a PIN of someone with "Edit order" to save; a
- * Finance sale (also one paid with a Finance sale's value, Q5): the Owner's PIN, store credit only.
+ * "Edit order" revises the invoice IN PLACE (client decision 2026-12-30, calculations §25): the
+ * invoice keeps its number; lines not delivered or picked up yet change, new items are added, and
+ * the totals are worked out again with GST once on the invoice. In ONE transaction:
+ *  1. an `InvoiceRevision` row stores the version it replaces and the version it makes (never changed,
+ *     never deleted) — the reports book the difference on the revision day;
+ *  2. the lines change: a line or set piece taken off is kept and marked removed (hidden), changed
+ *     lines are updated, new lines are added; the database allows this only inside the revision;
+ *  3. stock: units taken off come off scheduled deliveries and are no longer reserved; new units are
+ *     reserved and join the invoice's scheduled delivery (or pickup);
+ *  4. money: more than before → balance due; less than paid → back the way it was paid (§22 order;
+ *     the Owner may keep it as store credit; a Finance sale: store credit only), taken off the newest
+ *     payments on the invoice (owner Q2); Activity log ORDER_EDITED.
+ * Orders edited the old way (§23: credit note + new invoice) stay as they are; Edit order on one of
+ * their invoices revises only that invoice (Q4). Who: as before — "Edit order" or selling permission
+ * to start; a PIN of someone with "Edit order" to save; a Finance sale: the Owner's PIN.
  */
+import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { formatMoney, money, orderEditMoney, round2 } from '@hcf/core';
+import {
+  documentTotals,
+  formatMoney,
+  money,
+  partialCancelRefund,
+  revisedItemLine,
+  revisedSetLine,
+  revisionMoney,
+  revisionUnallocate,
+  round2,
+} from '@hcf/core';
 import { z } from 'zod';
 import { ActivityService } from '../activity/activity.service.js';
 import { ApprovalsService } from '../approvals/approvals.service.js';
@@ -25,19 +37,29 @@ import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
 import { runInTransaction, type Tx } from '../db/transaction.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { Prisma } from '../generated/prisma/client.js';
+
+/** A stored version as a JSON column value. */
+const asJson = (v: unknown) => v as Prisma.InputJsonValue;
 import {
   CancelPiecesService,
   cancellable,
   deliveryName,
-  label,
   type Loaded,
 } from './cancel-pieces.service.js';
-import { customerName, invoiceOwing, methodLabel } from './customers.service.js';
+import { customerName, methodLabel } from './customers.service.js';
 import { DeliveriesService } from './deliveries.service.js';
 import { longDate } from './documents/documents.service.js';
 import { isFinanceLocked } from './finance-lock.js';
-import { orderChain, orderHistory } from './order-chain.js';
-import { PaymentsService } from './payments.service.js';
+import {
+  delta,
+  VERSION_INCLUDE,
+  versionCost,
+  versionOf,
+  type InvoiceVersion,
+  type VersionLine,
+} from './invoice-version.js';
+import { orderHistory } from './order-chain.js';
 import {
   CartLineSchema,
   CartSchema,
@@ -45,8 +67,8 @@ import {
   type CartLine,
   type FixedPrice,
   type PricedCart,
+  type PricedLine,
 } from './pricing.js';
-import { SalesService, type ConfirmInput } from './sales.service.js';
 
 export const EDIT_ORDER_REASONS = [
   'Customer changed the order',
@@ -61,14 +83,14 @@ export const EditOrderPreviewSchema = z.object({
     .array(z.object({ componentId: z.uuid(), keep: z.number().int().min(0).max(1000) }))
     .max(300)
     .default([]),
-  /** Single-item lines re-sold with a new discount (their units still to come). */
+  /** Single-item lines with a new discount (their units still to come). */
   discounts: z
     .array(z.object({ lineId: z.uuid(), discount: CartSchema.shape.billDiscount }))
     .max(100)
     .default([]),
   /** New items (the POS cart). */
   lines: z.array(CartLineSchema).max(100).default([]),
-  /** Q6: none unless the staff add one. */
+  /** Q7: the delivery charge stays as it is; anything but 0 is refused. */
   deliveryCharge: CartSchema.shape.deliveryCharge,
   /** The Owner's choice: what goes back stays as store credit. */
   allToStoreCredit: z.boolean().default(false),
@@ -94,18 +116,19 @@ export type EditOrderInput = z.output<typeof EditOrderSchema>;
 const refuse = (code: string, message: string) => new AppError(code, message, HttpStatus.CONFLICT);
 const forbid = (code: string, message: string) => new AppError(code, message, HttpStatus.FORBIDDEN);
 
-/** A discount as the cart sends it. */
 type Discount = { type: 'PERCENT' | 'AMOUNT'; value: string };
-
 type Line = Loaded['lines'][number];
 type Component = Line['components'][number];
 
-const discountOf = (l: Line): Discount | null =>
+const discountOf = (l: {
+  discountType: Discount['type'] | null;
+  discountValue: { toString(): string } | null;
+}): Discount | null =>
   l.discountType && l.discountValue && money(l.discountValue.toString()).greaterThan(0)
-    ? { type: l.discountType, value: l.discountValue.toFixed(2) }
+    ? { type: l.discountType, value: money(l.discountValue.toString()).toFixed(2) }
     : null;
 
-/** Q4: the line's own discount for `units` more units (a $ discount shared per unit). */
+/** Q4: the line's own discount for `units` units (a $ discount shared per unit). */
 function carriedDiscount(l: Line, units: number): Discount | null {
   const d = discountOf(l);
   if (!d || d.type === 'PERCENT') return d;
@@ -126,14 +149,27 @@ const discountText = (d: Discount | null) =>
 const lineName = (l: Line, c: Component) =>
   `${l.lineType === 'SET' ? `${l.description} — ${c.pieceName}` : l.description} — ${c.sku.variant.name}`;
 
-interface Plan {
-  /** Per invoice: units taken off. */
-  cancels: Map<string, { componentId: string; quantity: number }[]>;
-  /** Lines of the new invoice made from lines already sold, and their fixed price. */
-  carried: { line: CartLine; fixed: FixedPrice }[];
-  changes: string[];
-  alsoFree: Map<string, number>;
+/** What happens to a line already on the invoice. */
+interface LineWork {
+  line: Line;
+  removed: boolean;
+  /** New values of the line (when it changes and stays). */
+  update: {
+    quantity: number;
+    unitPrice: string;
+    discountType: Discount['type'] | null;
+    discountValue: string | null;
+    discountAmount: string;
+    lineTotal: string;
+  } | null;
+  pieces: Map<string, { quantity: number; allocatedAmount: string; removed: boolean }>;
 }
+
+/** The role of each line of the cart priced for the revision. */
+type CartRole =
+  { kind: 'extra' } | { kind: 'inplace'; lineId: string } | { kind: 'new'; added: boolean };
+
+type SkuInfo = Map<string, { colour: string; product: string; category: string }>;
 
 @Injectable()
 export class EditOrderService {
@@ -143,30 +179,24 @@ export class EditOrderService {
     private readonly approvals: ApprovalsService,
     private readonly permissions: PermissionsService,
     private readonly cancelPieces: CancelPiecesService,
-    private readonly sales: SalesService,
-    private readonly payments: PaymentsService,
     private readonly deliveries: DeliveriesService,
     private readonly clock: Clock,
   ) {}
 
-  /** Every invoice of the order (oldest first), cancelled ones left out. */
-  private async loadOrder(db: Tx | PrismaService, invoiceId: string) {
-    const start = await db.invoice.findUnique({ where: { id: invoiceId } });
-    if (!start) throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
-    const chain = await orderChain(db, invoiceId);
-    const invoices: Loaded[] = [];
-    for (const id of chain.ids) {
-      const i = await this.cancelPieces.load(db, id);
-      if (i.status !== 'CANCELLED') invoices.push(i);
-    }
-    invoices.sort((a, b) => a.number - b.number);
-    return { start, chain, invoices };
+  /** The invoice with what a revision needs: live lines, pieces, deliveries, payments, notes. */
+  private async loadInvoice(db: Tx | PrismaService, invoiceId: string) {
+    const i = await this.cancelPieces.load(db, invoiceId);
+    if (i.status === 'CANCELLED') throw refuse('INVOICE_CANCELLED', 'This invoice is cancelled.');
+    return i;
   }
 
-  /** The order's scheduled delivery (and pickup) that new items join: same day, time, driver. */
-  private async scheduledOf(db: Tx | PrismaService, ids: string[]) {
+  /** The scheduled delivery (and pickup) new units join: of this invoice, or carrying its pieces. */
+  private async scheduledOf(db: Tx | PrismaService, invoiceId: string) {
     const open = await db.delivery.findMany({
-      where: { invoiceId: { in: ids }, status: 'SCHEDULED' },
+      where: {
+        status: 'SCHEDULED',
+        OR: [{ invoiceId }, { items: { some: { component: { line: { invoiceId } } } } }],
+      },
       orderBy: [{ scheduledDate: { sort: 'desc', nulls: 'last' } }, { number: 'desc' }],
     });
     return {
@@ -175,77 +205,72 @@ export class EditOrderService {
     };
   }
 
-  /** The Edit order screen: the order's pieces (locked when delivered or on the truck). */
+  /** The Edit order screen: the invoice's pieces (locked when delivered or on the truck). */
   async options(invoiceId: string) {
-    const { start, chain, invoices } = await this.loadOrder(this.prisma, invoiceId);
-    const customer = await this.prisma.customer.findUniqueOrThrow({
-      where: { id: start.customerId },
-    });
-    const lines = invoices.flatMap((i) =>
-      i.lines
-        .filter(
-          (l) =>
-            l.components.some((c) => c.quantity - c.cancelledQty > 0) || l.lineType === 'SERVICE',
-        )
-        .map((l) => {
-          const pieces = l.components.map((c) => {
-            const { open, outForDelivery, scheduled } = cancellable(c);
-            return {
-              componentId: c.id,
-              pieceName: c.pieceName,
-              code: c.sku.code,
-              colour: c.sku.variant.name,
-              quantity: c.quantity,
-              deliveredQty: c.deliveredQty,
-              cancelledQty: c.cancelledQty,
-              returnedQty: c.returnedQty,
-              /** Units that can still change. */
-              open,
-              outForDelivery,
-              onDelivery: scheduled.map((d) => `On ${deliveryName(d.delivery)}`),
-            };
-          });
-          const editable = l.lineType !== 'SERVICE' && pieces.some((p) => p.open > 0);
+    const i = await this.loadInvoice(this.prisma, invoiceId);
+    const lines = i.lines
+      .filter(
+        (l) =>
+          l.components.some((c) => c.quantity - c.cancelledQty > 0) || l.lineType === 'SERVICE',
+      )
+      .map((l) => {
+        const pieces = l.components.map((c) => {
+          const { open, outForDelivery, scheduled } = cancellable(c);
           return {
-            invoiceId: i.id,
-            invoiceNumber: i.number,
-            lineId: l.id,
-            kind: l.lineType,
-            description: l.description,
-            colour: l.components[0]?.sku.variant.name ?? null,
-            code: l.lineType === 'ITEM' ? (l.components[0]?.sku.code ?? null) : null,
-            quantity: l.quantity,
-            unitPrice: l.unitPrice.toFixed(2),
-            discount: discountOf(l),
-            lineTotal: l.lineTotal.toFixed(2),
-            fulfilment: l.fulfilment,
-            note: l.note,
-            pieces,
-            editable,
-            locked: editable
-              ? null
-              : l.lineType === 'SERVICE'
-                ? 'Services stay on their invoice'
-                : pieces.some((p) => p.outForDelivery > 0)
-                  ? 'Out for delivery — finish or fail the delivery first'
-                  : 'Delivered or picked up — use Return / Exchange',
+            componentId: c.id,
+            pieceName: c.pieceName,
+            code: c.sku.code,
+            colour: c.sku.variant.name,
+            quantity: c.quantity,
+            deliveredQty: c.deliveredQty,
+            cancelledQty: c.cancelledQty,
+            returnedQty: c.returnedQty,
+            /** Units that can still change. */
+            open,
+            outForDelivery,
+            onDelivery: scheduled.map((d) => `On ${deliveryName(d.delivery)}`),
           };
-        }),
-    );
-    const planned = await this.scheduledOf(this.prisma, chain.ids);
-    const finance = (
-      await Promise.all(invoices.map((i) => isFinanceLocked(this.prisma, i.id)))
-    ).some(Boolean);
+        });
+        const editable = l.lineType !== 'SERVICE' && pieces.some((p) => p.open > 0);
+        return {
+          invoiceId: i.id,
+          invoiceNumber: i.number,
+          lineId: l.id,
+          kind: l.lineType,
+          description: l.description,
+          colour: l.components[0]?.sku.variant.name ?? null,
+          code: l.lineType === 'ITEM' ? (l.components[0]?.sku.code ?? null) : null,
+          quantity: l.quantity,
+          unitPrice: l.unitPrice.toFixed(2),
+          discount: discountOf(l),
+          lineTotal: l.lineTotal.toFixed(2),
+          fulfilment: l.fulfilment,
+          note: l.note,
+          pieces,
+          editable,
+          locked: editable
+            ? null
+            : l.lineType === 'SERVICE'
+              ? 'Services stay as they are'
+              : pieces.some((p) => p.outForDelivery > 0)
+                ? 'Out for delivery — finish or fail the delivery first'
+                : 'Delivered or picked up — use Return / Exchange',
+        };
+      });
+    const planned = await this.scheduledOf(this.prisma, i.id);
     return {
-      startedFrom: { id: start.id, number: start.number },
-      orderInvoiceId: chain.orderInvoiceId,
-      customer: { id: customer.id, name: customerName(customer) },
-      invoices: invoices.map((i) => ({ id: i.id, number: i.number })),
+      startedFrom: { id: i.id, number: i.number },
+      orderInvoiceId: i.id,
+      customer: { id: i.customerId, name: customerName(i.customer) },
+      invoices: [{ id: i.id, number: i.number }],
+      revisionNo: i.revisionNo,
+      total: i.total.toFixed(2),
+      paid: money(i.amountPaid.toString()).plus(i.amountCredited.toString()).toFixed(2),
       lines,
       fulfilment: lines.some((l) => l.fulfilment === 'DELIVERY') ? 'DELIVERY' : 'PICKUP',
       newItemsDelivery: planned.DELIVERY ? this.plannedText(planned.DELIVERY) : null,
-      financeSale: finance,
-      canEdit: lines.some((l) => l.editable) || invoices.length > 0,
+      financeSale: await isFinanceLocked(this.prisma, i.id),
+      canEdit: true,
       history: await orderHistory(this.prisma, invoiceId),
     };
   }
@@ -262,37 +287,74 @@ export class EditOrderService {
     return `New items join ${d.type === 'PICKUP' ? 'pickup' : 'delivery'} DN-${d.number} (${when}${window}).`;
   }
 
-  /** What changes: units off per invoice, and the lines carried to the new invoice. */
-  private plan(invoices: Loaded[], input: EditOrderPreviewInput): Plan {
-    const all = invoices.flatMap((i) =>
-      i.lines.flatMap((l) => l.components.map((c) => ({ i, l, c }))),
-    );
+  /** Everything worked out, nothing written: the new version, the stock moves and the money. */
+  private async compute(
+    db: Tx | PrismaService,
+    i: Loaded,
+    input: EditOrderPreviewInput,
+    viewer: AuthContext,
+  ) {
+    if (money(input.deliveryCharge).greaterThan(0))
+      throw refuse(
+        'DELIVERY_CHARGE_STAYS',
+        'The delivery charge stays as it is on a revised invoice.',
+      );
+    const all = i.lines.flatMap((l) => l.components.map((c) => ({ l, c })));
     if (new Set(input.pieces.map((p) => p.componentId)).size !== input.pieces.length)
       throw refuse('DUPLICATE_LINE', 'Each piece once, please.');
     if (new Set(input.discounts.map((d) => d.lineId)).size !== input.discounts.length)
       throw refuse('DUPLICATE_LINE', 'Each line once, please.');
     const wanted = new Map(input.pieces.map((p) => [p.componentId, p.keep]));
     for (const d of input.discounts) {
-      const found = all.find((x) => x.l.id === d.lineId);
-      if (!found) throw refuse('BAD_ITEM', 'A line is not on this order.');
-      if (found.l.lineType !== 'ITEM')
+      const l = i.lines.find((x) => x.id === d.lineId);
+      if (!l) throw refuse('BAD_ITEM', 'A line is not on this invoice.');
+      if (l.lineType !== 'ITEM')
         throw refuse('ITEM_DISCOUNT_ONLY', 'Only a single item’s discount can be changed.');
-      const c = found.l.components[0]!;
+      const c = l.components[0]!;
       if (!wanted.has(c.id)) wanted.set(c.id, cancellable(c).open);
     }
-    const plan: Plan = { cancels: new Map(), carried: [], changes: [], alsoFree: new Map() };
-    const cancel = (i: Loaded, c: Component, quantity: number) => {
-      if (quantity <= 0) return;
-      plan.cancels.set(i.id, [...(plan.cancels.get(i.id) ?? []), { componentId: c.id, quantity }]);
-      plan.alsoFree.set(c.skuId, (plan.alsoFree.get(c.skuId) ?? 0) + quantity);
+
+    const work = new Map<string, LineWork>();
+    const workOf = (l: Line) => {
+      let w = work.get(l.id);
+      if (!w) {
+        w = { line: l, removed: false, update: null, pieces: new Map() };
+        work.set(l.id, w);
+      }
+      return w;
     };
+    const changes: string[] = [];
+    /** Units taken off a piece (they leave scheduled deliveries and reservations). */
+    const off: { componentId: string; skuId: string; quantity: number }[] = [];
+    /** Extra units on a piece already sold (reserved, they join the delivery). */
+    const extra: { componentId: string; skuId: string; quantity: number; fulfilment: string }[] =
+      [];
+    const alsoFree = new Map<string, number>();
+    const takeOff = (c: Component, n: number, priceOnly = false) => {
+      if (n <= 0) return;
+      if (!priceOnly) off.push({ componentId: c.id, skuId: c.skuId, quantity: n });
+      alsoFree.set(c.skuId, (alsoFree.get(c.skuId) ?? 0) + n);
+    };
+    const cartLines: CartLine[] = [];
+    const fixed: (FixedPrice | undefined)[] = [];
+    const roles: CartRole[] = [];
+    const setRemoves = new Map<string, Map<string, number>>();
+    const itemLine = (c: Component, l: Line, quantity: number, discount: Discount | null) => ({
+      kind: 'ITEM' as const,
+      skuId: c.skuId,
+      quantity,
+      discount,
+      fulfilment: l.fulfilment ?? ('PICKUP' as const),
+      note: l.note,
+    });
+
     for (const [componentId, keep] of wanted) {
       const found = all.find((x) => x.c.id === componentId);
-      if (!found) throw refuse('BAD_ITEM', 'A piece is not on this order.');
-      const { i, l, c } = found;
+      if (!found) throw refuse('BAD_ITEM', 'A piece is not on this invoice.');
+      const { l, c } = found;
       const name = lineName(l, c);
       if (l.lineType === 'SERVICE')
-        throw refuse('SERVICES_STAY', `${l.description}: services stay on their invoice.`);
+        throw refuse('SERVICES_STAY', `${l.description}: services stay as they are.`);
       const { open, outForDelivery } = cancellable(c);
       const newDiscount = input.discounts.find((d) => d.lineId === l.id);
       const rediscount = !!newDiscount && !sameDiscount(newDiscount.discount, discountOf(l));
@@ -301,195 +363,417 @@ export class EditOrderService {
           'SET_NO_ADD',
           `${name}: a sold set’s pieces can only be taken off. Add more as separate items.`,
         );
-      if (keep < open || rediscount || (open === 0 && keep === 0)) {
-        if (open === 0)
-          throw refuse(
-            'NOT_CHANGEABLE',
-            `${name}: nothing left to change${outForDelivery ? ' (out for delivery: finish or fail the delivery first)' : ' (delivered: use Return)'}.`,
-          );
-      }
-      if (rediscount) {
-        cancel(i, c, open);
-        if (keep > 0) {
-          const discount = newDiscount.discount ?? null;
-          plan.carried.push({
-            line: {
-              kind: 'ITEM',
-              skuId: c.skuId,
-              quantity: keep,
-              discount,
-              fulfilment: l.fulfilment ?? 'PICKUP',
-              note: l.note,
-            },
-            fixed: { unitPrice: l.unitPrice.toFixed(2), discount, approved: false },
-          });
+      if (open === 0 && (keep < open || rediscount || keep === 0))
+        throw refuse(
+          'NOT_CHANGEABLE',
+          `${name}: nothing left to change${outForDelivery ? ' (out for delivery: finish or fail the delivery first)' : ' (delivered: use Return)'}.`,
+        );
+      if (l.lineType === 'SET') {
+        if (keep < open) {
+          const m = setRemoves.get(l.id) ?? new Map<string, number>();
+          m.set(c.id, open - keep);
+          setRemoves.set(l.id, m);
+          takeOff(c, open - keep);
+          changes.push(`Removed ${open - keep} × ${name}`);
         }
-        plan.changes.push(
-          `${open} × ${name} (invoice #${i.number}) re-sold as ${keep} with ${discountText(newDiscount.discount ?? null)}`,
+        continue;
+      }
+      // A single item: its units change in place. Units delivered, cancelled or on the truck stay.
+      const history = c.quantity - open;
+      if (rediscount) {
+        const discount = newDiscount.discount ?? null;
+        if (history === 0 && keep > 0) {
+          // Nothing else on the line: re-priced in place with the new discount (approval as usual).
+          cartLines.push(itemLine(c, l, keep, discount));
+          fixed.push({ unitPrice: l.unitPrice.toFixed(2), discount, approved: false });
+          roles.push({ kind: 'inplace', lineId: l.id });
+          takeOff(c, open, true);
+          if (keep < open) off.push({ componentId: c.id, skuId: c.skuId, quantity: open - keep });
+          if (keep > open)
+            extra.push({
+              componentId: c.id,
+              skuId: c.skuId,
+              quantity: keep - open,
+              fulfilment: l.fulfilment ?? 'PICKUP',
+            });
+        } else {
+          // Units already delivered keep their price: the open units become a new line.
+          this.itemUnits(workOf(l), c, l.quantity - open);
+          takeOff(c, open);
+          if (keep > 0) {
+            cartLines.push(itemLine(c, l, keep, discount));
+            fixed.push({ unitPrice: l.unitPrice.toFixed(2), discount, approved: false });
+            roles.push({ kind: 'new', added: false });
+          }
+        }
+        changes.push(
+          keep === 0
+            ? `Removed ${open} × ${name}`
+            : `${name}: ${discountText(discountOf(l))} → ${discountText(discount)}${keep !== open ? ` (${open} → ${keep})` : ''}`,
         );
       } else if (keep < open) {
-        cancel(i, c, open - keep);
-        plan.changes.push(`Removed ${open - keep} × ${name} (invoice #${i.number})`);
+        this.itemUnits(workOf(l), c, l.quantity - (open - keep));
+        takeOff(c, open - keep);
+        changes.push(
+          keep === 0 && history === 0
+            ? `Removed ${open} × ${name}`
+            : `${name}: ${l.quantity} → ${l.quantity - (open - keep)}`,
+        );
       } else if (keep > open) {
-        const extra = keep - open;
-        const discount = carriedDiscount(l, extra);
-        plan.carried.push({
-          line: {
-            kind: 'ITEM',
-            skuId: c.skuId,
-            quantity: extra,
-            discount,
-            fulfilment: l.fulfilment ?? 'PICKUP',
-            note: l.note,
-          },
-          fixed: { unitPrice: l.unitPrice.toFixed(2), discount, approved: true },
+        const units = keep - open;
+        this.itemUnits(workOf(l), c, l.quantity + units);
+        extra.push({
+          componentId: c.id,
+          skuId: c.skuId,
+          quantity: units,
+          fulfilment: l.fulfilment ?? 'PICKUP',
         });
-        plan.changes.push(`Added ${extra} × ${name} (same price as invoice #${i.number})`);
+        // Priced only to check the stock (Q4: same price and discount, no new approval).
+        const discount = carriedDiscount(l, units);
+        cartLines.push(itemLine(c, l, units, discount));
+        fixed.push({ unitPrice: l.unitPrice.toFixed(2), discount, approved: true });
+        roles.push({ kind: 'extra' });
+        changes.push(`${name}: ${l.quantity} → ${l.quantity + units} (same price)`);
       }
     }
-    return plan;
-  }
 
-  /** Everything worked out, nothing written: the credit notes, the new invoice and the money. */
-  private async compute(
-    db: Tx | PrismaService,
-    invoices: Loaded[],
-    customerId: string,
-    input: EditOrderPreviewInput,
-    viewer: AuthContext,
-  ) {
-    const plan = this.plan(invoices, input);
-    const lines = [...plan.carried.map((x) => x.line), ...input.lines];
-    const fixed = plan.carried.map((x) => x.fixed);
-    if (!lines.length && money(input.deliveryCharge).greaterThan(0))
-      throw refuse(
-        'NOTHING_TO_INVOICE',
-        'A delivery charge needs at least one item on the new invoice.',
-      );
-    if (!lines.length && plan.cancels.size === 0)
+    // Pieces off a set: its price drops by their share (§25, like §22).
+    for (const [lineId, removes] of setRemoves) {
+      const l = i.lines.find((x) => x.id === lineId)!;
+      const r = revisedSetLine({
+        quantity: l.quantity,
+        unitPrice: l.unitPrice.toFixed(2),
+        discountAmount: l.discountAmount.toFixed(2),
+        lineTotal: l.lineTotal.toFixed(2),
+        components: l.components.map((c) => ({
+          quantity: c.quantity,
+          allocatedAmount: c.allocatedAmount.toFixed(2),
+          remove: removes.get(c.id) ?? 0,
+        })),
+      });
+      const w = workOf(l);
+      if (r.removedAll) {
+        w.removed = true;
+        continue;
+      }
+      w.update = {
+        quantity: l.quantity,
+        unitPrice: r.unitPrice.toFixed(2),
+        discountType: l.discountType,
+        discountValue: l.discountValue?.toFixed(2) ?? null,
+        discountAmount: r.discountAmount.toFixed(2),
+        lineTotal: r.lineTotal.toFixed(2),
+      };
+      l.components.forEach((c, k) => {
+        const p = r.components[k]!;
+        if (p.removed)
+          w.pieces.set(c.id, { quantity: c.quantity, allocatedAmount: '0', removed: true });
+        else if (
+          p.quantity !== c.quantity ||
+          !p.allocatedAmount.equals(c.allocatedAmount.toString())
+        )
+          w.pieces.set(c.id, {
+            quantity: p.quantity,
+            allocatedAmount: p.allocatedAmount.toFixed(2),
+            removed: false,
+          });
+      });
+    }
+
+    for (const l of input.lines) {
+      cartLines.push(l);
+      fixed.push(undefined);
+      roles.push({ kind: 'new', added: true });
+    }
+    if (!cartLines.length && work.size === 0)
       throw refuse(
         'NOTHING_CHANGED',
         'Nothing changed: take pieces off, change them or add items.',
       );
-    for (const l of input.lines)
-      plan.changes.push(`Added ${l.quantity} × new ${l.kind === 'SERVICE' ? 'service' : 'item'}`);
-    const cart = { customerId, lines, billDiscount: null, deliveryCharge: input.deliveryCharge };
-    const priced: PricedCart | null = lines.length
-      ? await priceCart(db, cart, viewer, this.clock.now(), { fixed, alsoFree: plan.alsoFree })
+    const priced: PricedCart | null = cartLines.length
+      ? await priceCart(
+          db,
+          { customerId: i.customerId, lines: cartLines, billDiscount: null, deliveryCharge: '0' },
+          viewer,
+          this.clock.now(),
+          { fixed, alsoFree },
+        )
       : null;
-    if (priced)
-      // Name the new items in the history by what was priced.
-      plan.changes.splice(
-        plan.changes.length - input.lines.length,
-        input.lines.length,
-        ...priced.lines
-          .slice(plan.carried.length)
-          .map(
-            (l) =>
-              `Added ${l.quantity} × ${l.description}${l.detail ? ` — ${l.detail.split(' · ')[0]}` : ''}`,
-          ),
-      );
+    const newLines: PricedLine[] = [];
+    priced?.lines.forEach((p, k) => {
+      const role = roles[k]!;
+      if (role.kind === 'new') {
+        newLines.push(p);
+        if (role.added)
+          changes.push(
+            `Added ${p.quantity} × ${p.description}${p.detail ? ` — ${p.detail.split(' · ')[0]}` : ''}`,
+          );
+      } else if (role.kind === 'inplace') {
+        const w = workOf(i.lines.find((x) => x.id === role.lineId)!);
+        w.update = {
+          quantity: p.quantity,
+          unitPrice: p.unitPrice,
+          discountType: p.discount?.type ?? null,
+          discountValue: p.discount ? money(p.discount.value).toFixed(2) : null,
+          discountAmount: p.discountAmount,
+          lineTotal: p.lineTotal,
+        };
+        w.pieces.set(w.line.components[0]!.id, {
+          quantity: p.quantity,
+          allocatedAmount: p.components[0]!.allocatedAmount,
+          removed: false,
+        });
+      }
+    });
 
-    const sources: {
-      i: Loaded;
-      items: { componentId: string; quantity: number }[];
-      r: Awaited<ReturnType<CancelPiecesService['compute']>>;
-      available: Awaited<ReturnType<CancelPiecesService['available']>>;
-    }[] = [];
-    for (const i of invoices) {
-      const items = plan.cancels.get(i.id);
-      if (!items) continue;
-      const r = await this.cancelPieces.compute(
-        db,
-        i,
-        { items, refundDelivery: false, allToStoreCredit: false },
-        { orderEdit: true },
+    // The new version, its totals (GST once on the invoice) and the money.
+    const before = versionOf(
+      await db.invoice.findUniqueOrThrow({ where: { id: i.id }, include: VERSION_INCLUDE }),
+    );
+    const maxLineNo =
+      (await db.invoiceLine.aggregate({ where: { invoiceId: i.id }, _max: { lineNo: true } }))._max
+        .lineNo ?? 0;
+    const next = EditOrderService.nextVersion(
+      before,
+      work,
+      newLines,
+      maxLineNo,
+      await this.skuInfo(db, newLines),
+    );
+    if (!next.lines.length)
+      throw refuse(
+        'NOTHING_LEFT',
+        'Nothing would be left on the invoice: use “Cancel order” instead.',
       );
-      sources.push({ i, items, r, available: await this.cancelPieces.available(db, i) });
-    }
-    const moneyOf = (allToStoreCredit: boolean) =>
-      orderEditMoney({
-        sources: sources.map((s) => ({
-          credit: s.r.note.total,
-          owing: invoiceOwing(s.i),
-          available: s.available,
-          allToStoreCredit: s.r.finance,
+    const totals = documentTotals({
+      lines: next.lines
+        .filter((l) => l.lineType !== 'SERVICE')
+        .map((l) => ({
+          lineGross: round2(money(l.unitPrice).times(l.quantity)),
+          discountAmount: l.discountAmount,
         })),
-        newTotal: priced?.totals.total ?? '0',
-        allToStoreCredit,
+      services: next.lines
+        .filter((l) => l.lineType === 'SERVICE')
+        .map((l) => ({ amount: l.lineTotal, taxable: l.isTaxable })),
+      deliveryCharge: i.deliveryCharge.toFixed(2),
+      taxRatePct: i.taxRatePct.toString(),
+    });
+    next.itemsTotal = totals.itemsTotal.toFixed(2);
+    next.discountTotal = totals.discountTotal.toFixed(2);
+    next.subtotal = totals.subtotal.toFixed(2);
+    next.taxTotal = totals.taxTotal.toFixed(2);
+    next.total = totals.total.toFixed(2);
+    next.revisionNo = i.revisionNo + 1;
+    next.at = this.clock.now().toISOString();
+
+    const m = revisionMoney({
+      newTotal: totals.total,
+      amountPaid: i.amountPaid.toString(),
+      amountCredited: i.amountCredited.toString(),
+    });
+    // Also an invoice paid with a Finance sale's value (Q5): store credit only.
+    const finance = await isFinanceLocked(db, i.id);
+    const available = await this.cancelPieces.available(db, i);
+    const split = (allToStoreCredit: boolean) =>
+      partialCancelRefund({
+        amount: m.back,
+        available,
+        allToStoreCredit: allToStoreCredit || finance,
       });
-    const m = moneyOf(input.allToStoreCredit);
-    const normal = moneyOf(false);
+    const normal = split(false);
+    const chosen = split(input.allToStoreCredit);
+    const unallocated = m.back.greaterThan(0)
+      ? revisionUnallocate({
+          allocations: i.allocations
+            .filter((a) => a.payment.status === 'CONFIRMED')
+            .map((a) => ({
+              key: a.paymentId,
+              method: a.payment.method,
+              number: a.payment.number,
+              amount: a.amount.toString(),
+            })),
+          refunds: chosen.refunds.map((r) => ({ method: r.method, paid: r.paid })),
+          storeCredit: chosen.storeCredit,
+        })
+      : [];
+    next.amountPaid = round2(money(i.amountPaid.toString()).minus(m.back)).toFixed(2);
+    next.payments = before.payments
+      .map((p) => {
+        const low = unallocated.find((u) => u.key === p.paymentId);
+        return low ? { ...p, amount: money(p.amount).minus(low.amount).toFixed(2) } : p;
+      })
+      .filter((p) => money(p.amount).greaterThan(0));
+
     return {
-      plan,
-      cart,
-      fixed,
+      before,
+      next,
+      work,
+      newLines,
+      off,
+      extra,
       priced,
-      sources,
       m,
-      finance: sources.some((s) => s.r.finance),
-      ownerChoiceMatters: normal.sources.some((s) => s.refund.refunds.length > 0),
+      finance,
+      split: chosen,
+      unallocated,
+      changes,
+      ownerChoiceMatters: !finance && normal.refunds.length > 0,
+      costDelta: versionCost(next).minus(versionCost(before)),
     };
   }
 
+  /** A single item's line for `quantity` units (fewer: taken off; more: Q4 same price). */
+  private itemUnits(w: LineWork, c: Component, quantity: number) {
+    const l = w.line;
+    if (quantity === 0) {
+      w.removed = true;
+      return;
+    }
+    const r = revisedItemLine({
+      quantity: l.quantity,
+      newQuantity: quantity,
+      unitPrice: l.unitPrice.toFixed(2),
+      discount: discountOf(l),
+      discountAmount: l.discountAmount.toFixed(2),
+      lineTotal: l.lineTotal.toFixed(2),
+      allocatedAmount: c.allocatedAmount.toFixed(2),
+    });
+    w.update = {
+      quantity,
+      unitPrice: l.unitPrice.toFixed(2),
+      discountType: r.discount?.type ?? null,
+      discountValue: r.discount ? money(r.discount.value).toFixed(2) : null,
+      discountAmount: r.discountAmount.toFixed(2),
+      lineTotal: r.lineTotal.toFixed(2),
+    };
+    w.pieces.set(c.id, { quantity, allocatedAmount: r.allocatedAmount.toFixed(2), removed: false });
+  }
+
+  /** Colour, product and category of the SKUs on new lines (kept in the stored version). */
+  private async skuInfo(db: Tx | PrismaService, lines: PricedLine[]): Promise<SkuInfo> {
+    const ids = [...new Set(lines.flatMap((l) => l.components.map((c) => c.skuId)))];
+    if (!ids.length) return new Map();
+    const skus = await db.sku.findMany({
+      where: { id: { in: ids } },
+      include: { variant: true, product: { include: { category: true } } },
+    });
+    return new Map(
+      skus.map((s) => [
+        s.id,
+        { colour: s.variant.name, product: s.product.name, category: s.product.category.name },
+      ]),
+    );
+  }
+
+  /** The version after the changes (totals filled in by the caller); new lines get their ids now. */
+  private static nextVersion(
+    before: InvoiceVersion,
+    work: Map<string, LineWork>,
+    newLines: PricedLine[],
+    maxLineNo: number,
+    info: SkuInfo,
+  ): InvoiceVersion {
+    const lines: VersionLine[] = before.lines.flatMap((v) => {
+      const w = work.get(v.id);
+      if (!w) return [v];
+      if (w.removed) return [];
+      return [
+        {
+          ...v,
+          ...(w.update ?? {}),
+          components: v.components.flatMap((c) => {
+            const p = w.pieces.get(c.id);
+            if (!p) return [c];
+            if (p.removed) return [];
+            return [{ ...c, quantity: p.quantity, allocatedAmount: p.allocatedAmount }];
+          }),
+        },
+      ];
+    });
+    newLines.forEach((p, k) => {
+      lines.push({
+        id: randomUUID(),
+        lineNo: maxLineNo + k + 1,
+        lineType: p.kind,
+        description: p.description,
+        quantity: p.quantity,
+        unitPrice: p.unitPrice,
+        discountType: p.discount?.type ?? null,
+        discountValue: p.discount ? money(p.discount.value).toFixed(2) : null,
+        discountAmount: p.discountAmount,
+        lineTotal: p.lineTotal,
+        fulfilment: p.service ? null : p.fulfilment,
+        isTaxable: p.service?.taxable ?? true,
+        note: p.note,
+        components: p.components.map((c) => ({
+          id: randomUUID(),
+          skuId: c.skuId,
+          code: c.code,
+          pieceName: c.pieceName,
+          colour: info.get(c.skuId)?.colour ?? '',
+          product: info.get(c.skuId)?.product ?? p.description,
+          category: info.get(c.skuId)?.category ?? '',
+          quantity: c.quantity,
+          individualPrice: c.individualPrice,
+          allocatedAmount: c.allocatedAmount,
+          unitCost: c.unitCost ?? '0.0000',
+        })),
+      });
+    });
+    return { ...before, lines };
+  }
+
   private static out(c: Awaited<ReturnType<EditOrderService['compute']>>) {
+    const priced = c.priced;
     return {
-      creditNotes: c.sources.map((s, k) => {
-        const money = c.m.sources[k]!;
-        return {
-          invoiceId: s.i.id,
-          invoiceNumber: s.i.number,
-          lines: s.items.map((it) => ({
-            description: label(s.i, it.componentId),
-            quantity: it.quantity,
-            amount:
-              s.r.note.componentAmounts[
-                s.r.components.findIndex((x) => x.id === it.componentId)
-              ]!.toFixed(2),
-          })),
-          subtotal: s.r.note.subtotal.toFixed(2),
-          taxTotal: s.r.note.taxTotal.toFixed(2),
-          total: s.r.note.total.toFixed(2),
-          toBalance: money.toBalance.toFixed(2),
-          used: money.used.toFixed(2),
-          ...CancelPiecesService.splitOut(money.refund),
-        };
-      }),
-      newInvoice: c.priced
-        ? {
-            lines: c.priced.lines.map((l, k) => ({
-              description: l.description,
-              detail: l.detail,
-              quantity: l.quantity,
-              unitPrice: l.unitPrice,
-              discountAmount: l.discountAmount,
-              lineTotal: l.lineTotal,
-              carried: k < c.plan.carried.length,
-              check: l.check.result,
-            })),
-            totals: c.priced.totals,
-            needsApproval: c.priced.needsApproval,
-            ownerApprovalOnly: c.priced.ownerApprovalOnly,
-            problems: c.priced.problems,
-          }
-        : null,
-      changes: c.plan.changes,
-      creditTotal: round2(c.sources.reduce((t, s) => t.plus(s.r.note.total), money('0'))).toFixed(
-        2,
-      ),
-      creditUsed: c.m.creditUsed.toFixed(2),
+      revisionNo: c.next.revisionNo,
+      changes: c.changes,
+      before: { subtotal: c.before.subtotal, taxTotal: c.before.taxTotal, total: c.before.total },
+      after: {
+        itemsTotal: c.next.itemsTotal,
+        discountTotal: c.next.discountTotal,
+        deliveryCharge: c.next.deliveryCharge,
+        subtotal: c.next.subtotal,
+        taxTotal: c.next.taxTotal,
+        total: c.next.total,
+      },
+      difference: delta(c.before.total, c.next.total).toFixed(2),
+      lines: c.next.lines.map((l) => ({
+        description: l.description,
+        detail:
+          l.lineType === 'SET'
+            ? `${l.components[0]?.colour ?? ''} · ${l.components.map((x) => `${x.quantity} × ${x.pieceName}`).join(', ')}`
+            : l.lineType === 'ITEM'
+              ? `${l.components[0]?.colour ?? ''} · ${l.components[0]?.code ?? ''}`
+              : (l.note ?? ''),
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
+        discountAmount: l.discountAmount,
+        lineTotal: l.lineTotal,
+        status: !c.before.lines.some((b) => b.id === l.id)
+          ? 'new'
+          : c.work.has(l.id)
+            ? 'changed'
+            : 'same',
+      })),
+      removed: c.before.lines
+        .filter((b) => !c.next.lines.some((l) => l.id === b.id))
+        .map((b) => ({ description: b.description, quantity: b.quantity, lineTotal: b.lineTotal })),
+      problems: priced?.problems ?? [],
+      needsApproval: priced?.needsApproval ?? false,
+      ownerApprovalOnly: priced?.ownerApprovalOnly ?? false,
+      paid: money(c.before.amountPaid).plus(c.before.amountCredited).toFixed(2),
       toPay: c.m.toPay.toFixed(2),
-      back: c.m.backTotal.toFixed(2),
+      back: c.m.back.toFixed(2),
+      ...CancelPiecesService.splitOut(c.split),
       financeSale: c.finance,
       ownerChoiceMatters: c.ownerChoiceMatters,
     };
   }
 
   async preview(invoiceId: string, input: EditOrderPreviewInput, by: AuthContext) {
-    const { start, invoices } = await this.loadOrder(this.prisma, invoiceId);
-    return EditOrderService.out(
-      await this.compute(this.prisma, invoices, start.customerId, input, by),
-    );
+    const i = await this.loadInvoice(this.prisma, invoiceId);
+    return EditOrderService.out(await this.compute(this.prisma, i, input, by));
   }
 
   async save(invoiceId: string, input: EditOrderInput, by: AuthContext) {
@@ -509,30 +793,23 @@ export class EditOrderService {
     );
 
     return runInTransaction(this.prisma, async (tx) => {
-      const before = await orderChain(tx, invoiceId);
-      // Lock every invoice of the order (fixed order: two PCs wait for each other).
-      await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ANY(${before.ids}::uuid[]) ORDER BY id FOR UPDATE`;
-      const { chain, invoices } = await this.loadOrder(tx, invoiceId);
-      if (chain.ids.length !== before.ids.length)
-        throw refuse('CHANGED', 'The order was just edited on another PC. Open Edit order again.');
+      await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId}::uuid FOR UPDATE`;
+      const i = await this.loadInvoice(tx, invoiceId);
       const pending = await tx.payment.count({
-        where: { forInvoiceId: { in: chain.ids }, status: 'PENDING_VERIFICATION' },
+        where: { forInvoiceId: i.id, status: 'PENDING_VERIFICATION' },
       });
       if (pending)
         throw refuse(
           'PENDING_PAYMENT',
-          'An e-Transfer for this order is still pending: confirm it or mark it not received first.',
+          'An e-Transfer for this invoice is still pending: confirm it or mark it not received first.',
         );
-      const planned = await this.scheduledOf(tx, chain.ids);
-      const c = await this.compute(tx, invoices, first.customerId, input, by);
+      const planned = await this.scheduledOf(tx, i.id);
+      const c = await this.compute(tx, i, input, by);
       const { m, priced } = c;
-      if (
-        input.shown &&
-        (!m.toPay.equals(input.shown.toPay) || !m.backTotal.equals(input.shown.back))
-      )
+      if (input.shown && (!m.toPay.equals(input.shown.toPay) || !m.back.equals(input.shown.back)))
         throw refuse(
           'CHANGED',
-          `The order changed: to pay ${formatMoney(m.toPay)}, back ${formatMoney(m.backTotal)} now. Check it again.`,
+          `The order changed: to pay ${formatMoney(m.toPay)}, back ${formatMoney(m.back)} now. Check it again.`,
         );
       if (c.finance && !isOwner)
         throw forbid(
@@ -555,181 +832,216 @@ export class EditOrderService {
           'OWNER_APPROVAL_NEEDED',
           'Only the Owner can approve a price below the minimum profit (Settings → Discounts & profit).',
         );
+      await this.checkStock(tx, c);
 
-      const edit = await tx.orderEdit.create({
+      // 1. The revision first: the database allows the changes below only inside it.
+      const revision = await tx.invoiceRevision.create({
         data: {
-          orderInvoiceId: chain.orderInvoiceId,
-          startedFromId: first.id,
+          invoiceId: i.id,
+          revisionNo: c.next.revisionNo,
+          at: new Date(c.next.at),
           reason: input.reason,
           note: input.note,
-          changes: { items: c.plan.changes, creditUsed: {} },
+          changes: c.changes,
+          previous: asJson(c.before),
+          next: asJson(c.next),
+          previousTotal: c.before.total,
+          newTotal: c.next.total,
+          subtotalDelta: delta(c.before.subtotal, c.next.subtotal).toFixed(2),
+          taxDelta: delta(c.before.taxTotal, c.next.taxTotal).toFixed(2),
+          costDelta: c.costDelta.toFixed(4),
+          toPay: m.toPay.toFixed(2),
+          back: m.back.toFixed(2),
+          unallocated: c.unallocated.map((u) => ({
+            paymentId: u.key,
+            amount: u.amount.toFixed(2),
+          })),
           createdById: by.userId,
           approvedById: approvedBy,
         },
       });
+      await tx.$queryRaw`SELECT set_config('hcf.revision', ${revision.id}, true)`;
 
-      // The order's scheduled delivery / pickup that new items join stays open even if the pieces
-      // on it come off now (owner 2026-12-29: one delivery for the order, not a new one per edit).
-      const newTypes = new Set(c.cart.lines.map((l) => l.fulfilment));
+      // 2. Units off come off scheduled deliveries and are no longer reserved.
+      const added = c.next.lines.filter((l) => !c.before.lines.some((b) => b.id === l.id));
+      const newTypes = new Set<string>([
+        ...added.flatMap((l) => (l.fulfilment && l.components.length ? [l.fulfilment] : [])),
+        ...c.extra.map((x) => x.fulfilment),
+      ]);
       const keepOpen = new Set(
         (['DELIVERY', 'PICKUP'] as const)
           .filter((t) => newTypes.has(t) && planned[t])
           .map((t) => planned[t]!.id),
       );
+      const note = `Invoice #${i.number} revised (revision ${c.next.revisionNo})`;
+      const taken = await this.cancelPieces.takeOffDeliveriesInTx(tx, i, c.off, {
+        note,
+        by,
+        keepOpen,
+      });
+      for (const o of c.off) await this.cancelPieces.releaseInTx(tx, o.componentId, o.quantity);
 
-      // 1. A credit note per invoice pieces came off (§22 writes).
-      const notes: { id: string; label: string; invoiceNumber: number; used: string }[] = [];
-      const removedFromDeliveries: string[] = [];
-      const deliveriesCancelled: string[] = [];
-      for (const [k, s] of c.sources.entries()) {
-        const sm = m.sources[k]!;
-        const applied = await this.cancelPieces.applyInTx(tx, s.i, s.items, s.r, {
-          reason: 'ORDER_EDITED',
-          note: [input.reason, input.note].filter(Boolean).join(' — '),
-          storeCreditNote: (cn) => `${cn} for invoice #${s.i.number} (order changed)`,
-          historyNote: 'Order changed',
-          // The part used on the new invoice goes through store credit, used at once below.
-          split: { refunds: sm.refund.refunds, storeCredit: sm.refund.storeCredit.plus(sm.used) },
-          approvedBy,
-          by,
-          orderEditId: edit.id,
-          keepOpen,
-        });
-        removedFromDeliveries.push(...applied.removed);
-        deliveriesCancelled.push(...applied.deliveriesCancelled);
-        if (applied.creditNoteLabel)
-          notes.push({
-            id: applied.creditNoteId!,
-            label: applied.creditNoteLabel,
-            invoiceNumber: s.i.number,
-            used: sm.used.toFixed(2),
+      // 3. The lines: removed ones are kept and hidden; changed ones updated; new ones added.
+      for (const w of c.work.values()) {
+        if (w.removed) {
+          await tx.invoiceLine.update({
+            where: { id: w.line.id },
+            data: { removedInRevisionId: revision.id },
+          });
+          for (const comp of w.line.components)
+            await tx.invoiceLineComponent.update({
+              where: { id: comp.id },
+              data: { removedInRevisionId: revision.id },
+            });
+          continue;
+        }
+        if (w.update) await tx.invoiceLine.update({ where: { id: w.line.id }, data: w.update });
+        for (const [componentId, p] of w.pieces)
+          await tx.invoiceLineComponent.update({
+            where: { id: componentId },
+            data: p.removed
+              ? { removedInRevisionId: revision.id }
+              : { quantity: p.quantity, allocatedAmount: p.allocatedAmount },
           });
       }
-
-      // 2. The new invoice for the new and changed items.
-      let sale: { id: string; number: number } | null = null;
-      let creditPaymentId: string | null = null;
-      const newDeliveries: string[] = [];
-      if (priced) {
-        const from = notes.length
-          ? notes.map((n) => `#${n.invoiceNumber}`).join(', ')
-          : `#${first.number}`;
-        const confirm: ConfirmInput = {
-          ...c.cart,
-          customerId: first.customerId,
-          approvalToken: null,
-          notes: `Order change for invoice ${from}`,
-          invoiceNote: null,
-          estimateId: null,
-          paymentDueDate: null,
-          delivery: null,
-        };
-        sale = await this.sales.createInvoice(
-          tx,
-          confirm,
-          priced.priceKey,
-          priced.needsApproval ? approvedBy : null,
-          by,
-          { fixed: c.fixed, checkLimits: true },
-        );
-        // 3. The credit pays the new invoice (store credit used at once).
-        if (m.creditUsed.greaterThan(0)) {
-          const p = await this.payments.takeInTx(
-            tx,
-            sale.id,
-            {
-              method: 'STORE_CREDIT',
-              amount: m.creditUsed.toFixed(2),
-              tendered: null,
-              reference: notes
-                .filter((n) => money(n.used).greaterThan(0))
-                .map((n) => n.label)
-                .join(', ')
-                .slice(0, 60),
-              pending: false,
-              financeCompanyId: null,
-            },
-            by,
-          );
-          creditPaymentId = p.id;
-        }
-        // New items join the order's scheduled delivery / pickup (owner 2026-12-29): the same
-        // DN-…, so the order keeps one delivery however many times it is edited. With none open,
-        // the new invoice is scheduled as usual from its page.
-        const components = await tx.invoiceLineComponent.findMany({
-          where: { line: { invoiceId: sale.id } },
-          include: { line: true },
+      for (const x of c.extra)
+        await tx.stockReservation.create({
+          data: { componentId: x.componentId, skuId: x.skuId, quantity: x.quantity },
         });
-        for (const type of ['DELIVERY', 'PICKUP'] as const) {
-          const d = planned[type];
-          const items = components.filter((x) => x.line.fulfilment === type);
-          if (!d || !items.length) continue;
-          const joined = await this.deliveries.addItemsInTx(
-            tx,
-            d.id,
-            items.map((x) => ({ componentId: x.id, quantity: x.quantity })),
-            `Order changed: ${items.reduce((t, x) => t + x.quantity, 0)} piece(s) of invoice #${sale.number} added`,
-            by,
-          );
-          newDeliveries.push(`${joined.label} (invoice #${sale.number} added)`);
-        }
-      }
-      // A kept delivery that got nothing new after all is cancelled, as Cancel some pieces would.
-      for (const deliveryId of keepOpen) {
-        const left = await tx.deliveryItem.count({ where: { deliveryId } });
-        if (left > 0) continue;
-        const d = await tx.delivery.update({
-          where: { id: deliveryId },
-          data: { status: 'CANCELLED' },
-        });
-        await tx.deliveryStatusHistory.create({
+      const addedUnits: { componentId: string; quantity: number; fulfilment: string | null }[] = [];
+      for (const [k, v] of added.entries()) {
+        const p = c.newLines[k]!;
+        await tx.invoiceLine.create({
           data: {
-            deliveryId,
-            status: 'CANCELLED',
-            userId: by.userId,
-            note: 'Order changed: nothing left to deliver',
+            id: v.id,
+            invoiceId: i.id,
+            lineNo: v.lineNo,
+            lineType: v.lineType,
+            description: v.description,
+            variantId: p.variantId,
+            priceRule: p.priceRule,
+            quantity: v.quantity,
+            unitPrice: v.unitPrice,
+            discountType: v.discountType,
+            discountValue: v.discountValue,
+            discountAmount: v.discountAmount,
+            lineTotal: v.lineTotal,
+            fulfilment: v.fulfilment,
+            serviceId: p.service?.id ?? null,
+            isTaxable: v.isTaxable,
+            note: v.note,
+            approvedById: p.check.result === 'needsPin' ? approvedBy : null,
+            addedInRevisionId: revision.id,
           },
         });
-        deliveriesCancelled.push(`DN-${d.number}`);
+        for (const comp of v.components) {
+          await tx.invoiceLineComponent.create({
+            data: {
+              id: comp.id,
+              lineId: v.id,
+              skuId: comp.skuId,
+              pieceName: comp.pieceName,
+              quantity: comp.quantity,
+              individualPrice: comp.individualPrice,
+              allocatedAmount: comp.allocatedAmount,
+              unitCost: comp.unitCost,
+            },
+          });
+          await tx.stockReservation.create({
+            data: { componentId: comp.id, skuId: comp.skuId, quantity: comp.quantity },
+          });
+          addedUnits.push({
+            componentId: comp.id,
+            quantity: comp.quantity,
+            fulfilment: v.fulfilment,
+          });
+        }
       }
 
-      await tx.orderEdit.update({
-        where: { id: edit.id },
+      // New units join the invoice's scheduled delivery / pickup (one delivery for the order).
+      const joined: string[] = [];
+      for (const type of ['DELIVERY', 'PICKUP'] as const) {
+        const d = planned[type];
+        const items = [
+          ...addedUnits.filter((x) => x.fulfilment === type),
+          ...c.extra.filter((x) => x.fulfilment === type),
+        ].map((x) => ({ componentId: x.componentId, quantity: x.quantity }));
+        if (!d || !items.length) continue;
+        const j = await this.deliveries.addItemsInTx(
+          tx,
+          d.id,
+          items,
+          `Invoice #${i.number} revised: ${items.reduce((t, x) => t + x.quantity, 0)} piece(s) added`,
+          by,
+        );
+        joined.push(j.label);
+      }
+
+      // 4. The invoice: new totals, revision number, status; the money back.
+      const status = await this.statusAfter(tx, i.id, i.status);
+      await tx.invoice.update({
+        where: { id: i.id },
         data: {
-          newInvoiceId: sale?.id ?? null,
-          creditPaymentId,
-          changes: {
-            items: c.plan.changes,
-            creditUsed: Object.fromEntries(notes.map((n) => [n.label, n.used])),
-          },
+          itemsTotal: c.next.itemsTotal,
+          discountTotal: c.next.discountTotal,
+          subtotal: c.next.subtotal,
+          taxTotal: c.next.taxTotal,
+          total: c.next.total,
+          revisionNo: c.next.revisionNo,
+          revisedAt: new Date(c.next.at),
+          status,
+          ...(m.back.greaterThan(0) ? { amountPaid: c.next.amountPaid } : {}),
         },
       });
+      for (const u of c.unallocated)
+        await tx.paymentAllocation.update({
+          where: { paymentId_invoiceId: { paymentId: u.key, invoiceId: i.id } },
+          data: { amount: { decrement: u.amount.toFixed(2) } },
+        });
+      for (const f of c.split.refunds)
+        await tx.refund.create({
+          data: {
+            customerId: i.customerId,
+            invoiceRevisionId: revision.id,
+            method: f.method,
+            amount: f.refund.toFixed(2),
+            cashRounding: f.cashRounding.toFixed(2),
+            processedById: by.userId,
+          },
+        });
+      if (c.split.storeCredit.greaterThan(0))
+        await tx.storeCreditTransaction.create({
+          data: {
+            customerId: i.customerId,
+            amount: c.split.storeCredit.toFixed(2),
+            source: 'INVOICE_REVISED',
+            sourceId: revision.id,
+            note,
+          },
+        });
 
-      const backText = m.sources
-        .flatMap((sm) => [
-          ...sm.refund.refunds.map(
-            (f) =>
-              `${methodLabel(f.method)} ${f.refund.toFixed(2)}${f.cashRounding.isZero() ? '' : ` (cash rounding ${f.cashRounding.toFixed(2)})`}`,
-          ),
-          ...(sm.refund.storeCredit.greaterThan(0)
-            ? [`Store credit ${sm.refund.storeCredit.toFixed(2)}`]
-            : []),
-        ])
-        .join(' · ');
+      const backText = [
+        ...c.split.refunds.map(
+          (f) =>
+            `${methodLabel(f.method)} ${f.refund.toFixed(2)}${f.cashRounding.isZero() ? '' : ` (cash rounding ${f.cashRounding.toFixed(2)})`}`,
+        ),
+        ...(c.split.storeCredit.greaterThan(0)
+          ? [`Store credit ${c.split.storeCredit.toFixed(2)}`]
+          : []),
+      ].join(' · ');
       await this.activity.log(
         {
           action: 'ORDER_EDITED',
           userId: by.userId,
           workstationId: by.workstationId,
           entityType: 'Invoice',
-          entityId: sale?.id ?? first.id,
+          entityId: i.id,
           details: {
-            order: `#${invoices[0]?.number ?? first.number}`,
-            startedFrom: `#${first.number}`,
-            changes: c.plan.changes,
-            creditNotes: notes.map((n) => `${n.label} (invoice #${n.invoiceNumber})`),
-            ...(sale ? { newInvoice: `#${sale.number}`, newTotal: priced!.totals.total } : {}),
-            ...(m.creditUsed.greaterThan(0) ? { creditUsed: m.creditUsed.toFixed(2) } : {}),
+            invoice: `#${i.number}`,
+            revision: c.next.revisionNo,
+            changes: c.changes,
+            totalBefore: c.before.total,
+            totalAfter: c.next.total,
             toPay: m.toPay.toFixed(2),
             ...(backText ? { back: backText } : {}),
             reason: input.reason,
@@ -739,28 +1051,68 @@ export class EditOrderService {
             ...(input.allToStoreCredit && c.ownerChoiceMatters
               ? { ownerChose: 'All to store credit' }
               : {}),
-            ...(removedFromDeliveries.length ? { removedFromDeliveries } : {}),
-            ...(deliveriesCancelled.length
-              ? { deliveriesCancelled: deliveriesCancelled.join(', ') }
+            ...(taken.removed.length ? { removedFromDeliveries: taken.removed } : {}),
+            ...(taken.deliveriesCancelled.length
+              ? { deliveriesCancelled: taken.deliveriesCancelled.join(', ') }
               : {}),
-            ...(newDeliveries.length ? { newDeliveries: newDeliveries.join(', ') } : {}),
+            ...(joined.length ? { addedToDeliveries: joined.join(', ') } : {}),
           },
         },
         tx,
       );
       return {
-        editId: edit.id,
-        newInvoice: sale ? { id: sale.id, number: sale.number } : null,
-        creditNotes: notes.map((n) => ({
-          id: n.id,
-          label: n.label,
-          invoiceNumber: n.invoiceNumber,
-        })),
-        creditUsed: m.creditUsed.toFixed(2),
+        revisionId: revision.id,
+        revisionNo: c.next.revisionNo,
+        invoice: { id: i.id, number: i.number },
+        total: c.next.total,
         toPay: m.toPay.toFixed(2),
-        back: m.backTotal.toFixed(2),
-        newDeliveries,
+        back: m.back.toFixed(2),
+        deliveries: joined,
       };
     });
+  }
+
+  /** Lock the stock of the SKUs that get more units and check what is free (like a sale). */
+  private async checkStock(tx: Tx, c: Awaited<ReturnType<EditOrderService['compute']>>) {
+    const need = new Map<string, number>();
+    const add = (skuId: string, n: number) => need.set(skuId, (need.get(skuId) ?? 0) + n);
+    for (const x of c.extra) add(x.skuId, x.quantity);
+    for (const l of c.next.lines.filter((v) => !c.before.lines.some((b) => b.id === v.id)))
+      for (const comp of l.components) add(comp.skuId, comp.quantity);
+    const skuIds = [...need.keys()].sort();
+    if (!skuIds.length) return;
+    const levels = await tx.$queryRaw<{ skuId: string; onHand: number }[]>`
+      SELECT "skuId", "onHand" FROM "StockLevel" WHERE "skuId" = ANY(${skuIds}::uuid[])
+      ORDER BY "skuId", "locationId" FOR UPDATE`;
+    const reserved = await tx.stockReservation.groupBy({
+      by: ['skuId'],
+      where: { skuId: { in: skuIds }, status: 'ACTIVE' },
+      _sum: { quantity: true },
+    });
+    for (const skuId of skuIds) {
+      const onHand = levels.filter((l) => l.skuId === skuId).reduce((t, l) => t + l.onHand, 0);
+      const freed = c.off.filter((o) => o.skuId === skuId).reduce((t, o) => t + o.quantity, 0);
+      const free = onHand - (reserved.find((r) => r.skuId === skuId)?._sum.quantity ?? 0) + freed;
+      if (free < need.get(skuId)!)
+        throw refuse(
+          'NOT_ENOUGH_STOCK',
+          `Not enough stock: only ${Math.max(0, free)} available, ${need.get(skuId)} needed.`,
+        );
+    }
+  }
+
+  /** Delivered / cancelled units against what is on the invoice now. */
+  private async statusAfter(tx: Tx, invoiceId: string, status: string) {
+    type Status = 'ISSUED' | 'PARTIALLY_FULFILLED' | 'COMPLETED';
+    const comps = await tx.invoiceLineComponent.findMany({
+      where: { removedInRevisionId: null, line: { invoiceId, removedInRevisionId: null } },
+    });
+    if (!comps.length) return status as Status;
+    const left = comps.reduce(
+      (t, x) => t + Math.max(0, x.quantity - x.deliveredQty - x.cancelledQty),
+      0,
+    );
+    if (left <= 0) return 'COMPLETED' as Status;
+    return (comps.some((x) => x.deliveredQty > 0) ? 'PARTIALLY_FULFILLED' : 'ISSUED') as Status;
   }
 }

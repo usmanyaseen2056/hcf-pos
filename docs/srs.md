@@ -482,6 +482,16 @@ service and no live remote dashboard.
   and the delivery charge stay. Finance sales (and invoices paid with their value): Owner only,
   store credit only. The original invoice and its edit invoices are one order: each shows an
   "Order history" box; the sales list shows "edited ×N".
+- **Edit order revises the same invoice** *(client decision 2026-12-30; calculations §25; replaces
+  the credit note + new invoice above for new edits)*: the invoice keeps its number; its lines and
+  totals are revised in place (GST once on the whole invoice) and it shows "Revised December 30,
+  2026 (revision 2)". Every revision keeps the version it replaced (`InvoiceRevision`), so earlier
+  versions open and print as "SUPERSEDED — replaced by revision 2 on …". More to pay → balance due;
+  less than paid → money back as §22 off the newest payments (Owner may choose store credit;
+  Finance → store credit only). Stock reservations and the scheduled delivery follow the current
+  version; one activity row per revision; same permission and PIN. Reports: the invoice counts as
+  first issued on its day, each revision adds the difference (sales, GST, cost) on its day. The
+  delivery charge cannot change. Orders already edited the old way stay as they are.
 
 ## 5.5 Deliveries
 

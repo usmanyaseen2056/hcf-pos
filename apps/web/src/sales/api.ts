@@ -305,6 +305,23 @@ export interface InvoiceDetail {
   canEditOrder: boolean;
   /** The order's invoices and edits, when it was edited (owner 2026-12-29). */
   orderHistory: OrderHistory | null;
+  /** §25: revised N times by Edit order (0 = as issued), when, and every version. */
+  revisionNo: number;
+  revisedAt: string | null;
+  revisions: InvoiceRevisionRow[];
+}
+
+export interface InvoiceRevisionRow {
+  revisionNo: number;
+  at: string;
+  total: string;
+  superseded: boolean;
+  /** The revision that replaced this version: print at /documents/invoice-version/<id>.pdf. */
+  documentId: string | null;
+  reason: string | null;
+  changes: string[];
+  by: string | null;
+  approvedBy: string | null;
 }
 
 export interface OrderHistory {
@@ -330,6 +347,10 @@ export interface EditOrderOptions {
   orderInvoiceId: string;
   customer: { id: string; name: string };
   invoices: { id: string; number: number }[];
+  /** §25: times revised so far, the total now and what was paid (and credited). */
+  revisionNo: number;
+  total: string;
+  paid: string;
   lines: {
     invoiceId: string;
     invoiceNumber: number;
@@ -369,47 +390,55 @@ export interface EditOrderOptions {
 
 /** POST /invoices/:id/edit-order/preview. */
 export interface EditOrderPreview {
-  creditNotes: {
-    invoiceId: string;
-    invoiceNumber: number;
-    lines: { description: string; quantity: number; amount: string }[];
+  /** §25: the revision this makes; the invoice keeps its number. */
+  revisionNo: number;
+  changes: string[];
+  before: { subtotal: string; taxTotal: string; total: string };
+  after: {
+    itemsTotal: string;
+    discountTotal: string;
+    deliveryCharge: string;
     subtotal: string;
     taxTotal: string;
     total: string;
-    toBalance: string;
-    used: string;
-    refunds: {
-      method: string;
-      label: string;
-      amount: string;
-      cashRounding: string;
-      refund: string;
-    }[];
-    storeCredit: string;
+  };
+  difference: string;
+  lines: {
+    description: string;
+    detail: string;
+    quantity: number;
+    unitPrice: string;
+    discountAmount: string;
+    lineTotal: string;
+    status: 'new' | 'changed' | 'same';
   }[];
-  newInvoice: {
-    lines: {
-      description: string;
-      detail: string;
-      quantity: number;
-      unitPrice: string;
-      discountAmount: string;
-      lineTotal: string;
-      carried: boolean;
-      check: 'ok' | 'needsPin' | 'blocked';
-    }[];
-    totals: { subtotal: string; taxTotal: string; total: string; deliveryCharge: string };
-    needsApproval: boolean;
-    ownerApprovalOnly: boolean;
-    problems: string[];
-  } | null;
-  changes: string[];
-  creditTotal: string;
-  creditUsed: string;
+  removed: { description: string; quantity: number; lineTotal: string }[];
+  problems: string[];
+  needsApproval: boolean;
+  ownerApprovalOnly: boolean;
+  paid: string;
   toPay: string;
   back: string;
+  refunds: {
+    method: string;
+    label: string;
+    amount: string;
+    cashRounding: string;
+    refund: string;
+  }[];
+  storeCredit: string;
   financeSale: boolean;
   ownerChoiceMatters: boolean;
+}
+
+/** POST /invoices/:id/edit-order: the invoice revised in place (§25). */
+export interface EditOrderSaved {
+  revisionId: string;
+  revisionNo: number;
+  invoice: { id: string; number: number };
+  total: string;
+  toPay: string;
+  back: string;
 }
 
 /** GET /invoices/:id/cancel-pieces: the pieces that can be cancelled (client 2026-12-28). */
@@ -672,7 +701,14 @@ export const useEmails = (documentId: string) =>
 /** Open a printable PDF in a new tab (the browser's Print prints it on Letter). */
 export function openPdf(
   kind:
-    'invoice' | 'receipt' | 'thermal' | 'estimate' | 'quotation' | 'delivery-note' | 'credit-note',
+    | 'invoice'
+    | 'invoice-version'
+    | 'receipt'
+    | 'thermal'
+    | 'estimate'
+    | 'quotation'
+    | 'delivery-note'
+    | 'credit-note',
   id: string,
 ) {
   window.open(`/api/documents/${kind}/${id}.pdf`, '_blank', 'noopener');

@@ -366,7 +366,12 @@ stopped database does.
   pieces not delivered yet — fewer, more, a new discount or new items. A credit note per invoice
   pieces come off and one new invoice with only what is new or changed; the credit lowers the old
   balance first, then pays the new invoice. Every invoice of an edited order shows "Order history";
-  the sales list shows "edited ×N".
+  the sales list shows "edited ×N". **Since 2026-12-30 (calculations §25)** Edit order revises the
+  SAME invoice — same number, "Revised <date> (revision N)", GST worked out once on the whole
+  invoice. More to pay is a balance due; money back goes off the payments (store credit / e-Transfer
+  / card / cash last; Finance → store credit). The invoice page lists every version under
+  "Revisions" (earlier ones print as SUPERSEDED); the sales list shows "revised ×N"; reports book
+  the difference on the revision day. Orders edited the old way keep their chain.
 - **Email** (optional): set `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM` in `.env` (see
   `.env.example`). Emails wait in a queue and go out by themselves when the internet works; without
   the settings they stay "Queued — email is not set up". Never blocks a sale.

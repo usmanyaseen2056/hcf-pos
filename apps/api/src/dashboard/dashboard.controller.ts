@@ -11,6 +11,7 @@ import { DeliveriesService } from '../sales/deliveries.service.js';
 import { FinanceService } from '../sales/finance.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { BackupStatusService } from '../backup/backup-status.service.js';
+import { LIVE } from '../sales/invoice-version.js';
 
 const STATUS: Record<string, string> = {
   ISSUED: 'Issued',
@@ -152,6 +153,7 @@ export class DashboardController {
         auth.permissions.has('STOCK_MANAGE') ? this.restock.list(auth) : null,
         this.prisma.invoiceLine.findMany({
           where: {
+            ...LIVE,
             approvedById: { not: null },
             invoice: { issuedAt: utcRange({ from: today, to: today }, tz) },
           },

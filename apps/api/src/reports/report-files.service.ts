@@ -329,6 +329,16 @@ export class ReportFilesService {
           ],
           rows: [
             [`Sales invoices (${l.invoices.count})`, m(l.invoices.base), m(l.invoices.gst)],
+            // §25: shown only when an invoice was revised in the period.
+            ...(l.revisions.count > 0
+              ? [
+                  [
+                    `Invoice revisions (${l.revisions.count})`,
+                    m(l.revisions.base),
+                    m(l.revisions.gst),
+                  ],
+                ]
+              : []),
             [
               `Credit notes / returns (${l.creditNotes.count})`,
               neg(l.creditNotes.base),

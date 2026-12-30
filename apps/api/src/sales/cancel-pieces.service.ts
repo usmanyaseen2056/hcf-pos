@@ -38,6 +38,7 @@ import { customerName, invoiceOwing, methodLabel } from './customers.service.js'
 import { longDate } from './documents/documents.service.js';
 import { isFinanceLocked } from './finance-lock.js';
 import { invoiceServices } from './services.service.js';
+import { LIVE } from './invoice-version.js';
 
 export const CANCEL_PIECES_REASONS = [
   'Customer changed mind',
@@ -130,9 +131,11 @@ export class CancelPiecesService {
       include: {
         customer: true,
         lines: {
+          where: LIVE,
           orderBy: { lineNo: 'asc' },
           include: {
             components: {
+              where: LIVE,
               include: {
                 sku: { include: { variant: true } },
                 creditLines: true,
@@ -565,8 +568,43 @@ export class CancelPiecesService {
         });
     }
 
-    // Owner 2026-12-28: units on a delivery that is only scheduled come off it (units not on any
-    // delivery first); a delivery left with nothing on it is cancelled.
+    const { removed, deliveriesCancelled } = await this.takeOffDeliveriesInTx(tx, i, items, {
+      note: `${o.historyNote}${creditNoteLabel ? ` (${creditNoteLabel})` : ''}`,
+      by: o.by,
+      keepOpen: o.keepOpen,
+    });
+
+    // The cancelled units: counted on the sold piece, and no longer reserved (oldest first).
+    for (const it of items) {
+      await tx.invoiceLineComponent.update({
+        where: { id: it.componentId },
+        data: { cancelledQty: { increment: it.quantity } },
+      });
+      await this.releaseInTx(tx, it.componentId, it.quantity);
+    }
+    // Nothing left to deliver and something was delivered: the order is complete.
+    const after = components.map((c) => ({
+      c,
+      left: c.quantity - c.deliveredQty - c.cancelledQty - r.qtyOf(c.id),
+    }));
+    if (after.every((x) => x.left <= 0) && components.some((c) => c.deliveredQty > 0))
+      await tx.invoice.update({ where: { id: i.id }, data: { status: 'COMPLETED' } });
+
+    return { creditNoteId, creditNoteLabel, removed, deliveriesCancelled };
+  }
+
+  /**
+   * Owner 2026-12-28: units on a delivery that is only scheduled come off it (units not on any
+   * delivery first); a delivery left with nothing on it is cancelled — unless kept open for new
+   * items. Also used by an invoice revision (§25).
+   */
+  async takeOffDeliveriesInTx(
+    tx: Tx,
+    i: Loaded,
+    items: readonly { componentId: string; quantity: number }[],
+    o: { note: string; by: AuthContext; keepOpen?: ReadonlySet<string> | undefined },
+  ) {
+    const components = i.lines.flatMap((l) => l.components);
     const removed: string[] = [];
     const touched = new Map<string, { number: number; type: string; scheduledDate: Date | null }>();
     for (const it of items) {
@@ -597,7 +635,7 @@ export class CancelPiecesService {
     const deliveriesCancelled: string[] = [];
     for (const [deliveryId, d] of touched) {
       const left = await tx.deliveryItem.count({ where: { deliveryId } });
-      const note = `${o.historyNote}${creditNoteLabel ? ` (${creditNoteLabel})` : ''}`;
+      const note = o.note;
       if (left === 0 && o.keepOpen?.has(deliveryId)) {
         await tx.deliveryStatusHistory.create({
           data: {
@@ -622,52 +660,40 @@ export class CancelPiecesService {
         },
       });
     }
+    return { removed, deliveriesCancelled };
+  }
 
-    // The cancelled units: counted on the sold piece, and no longer reserved (oldest first).
-    for (const it of items) {
-      await tx.invoiceLineComponent.update({
-        where: { id: it.componentId },
-        data: { cancelledQty: { increment: it.quantity } },
-      });
-      let left = it.quantity;
-      const active = await tx.stockReservation.findMany({
-        where: { componentId: it.componentId, status: 'ACTIVE' },
-        orderBy: { createdAt: 'asc' },
-      });
-      for (const res of active) {
-        if (left === 0) break;
-        if (res.quantity <= left) {
-          await tx.stockReservation.update({
-            where: { id: res.id },
-            data: { status: 'RELEASED', closedAt: this.clock.now() },
-          });
-          left -= res.quantity;
-        } else {
-          await tx.stockReservation.update({
-            where: { id: res.id },
-            data: { quantity: res.quantity - left },
-          });
-          await tx.stockReservation.create({
-            data: {
-              componentId: res.componentId,
-              skuId: res.skuId,
-              quantity: left,
-              status: 'RELEASED',
-              closedAt: this.clock.now(),
-            },
-          });
-          left = 0;
-        }
+  /** `quantity` units of a sold piece no longer reserved (oldest reservation first). */
+  async releaseInTx(tx: Tx, componentId: string, quantity: number) {
+    let left = quantity;
+    const active = await tx.stockReservation.findMany({
+      where: { componentId, status: 'ACTIVE' },
+      orderBy: { createdAt: 'asc' },
+    });
+    for (const res of active) {
+      if (left === 0) break;
+      if (res.quantity <= left) {
+        await tx.stockReservation.update({
+          where: { id: res.id },
+          data: { status: 'RELEASED', closedAt: this.clock.now() },
+        });
+        left -= res.quantity;
+      } else {
+        await tx.stockReservation.update({
+          where: { id: res.id },
+          data: { quantity: res.quantity - left },
+        });
+        await tx.stockReservation.create({
+          data: {
+            componentId: res.componentId,
+            skuId: res.skuId,
+            quantity: left,
+            status: 'RELEASED',
+            closedAt: this.clock.now(),
+          },
+        });
+        left = 0;
       }
     }
-    // Nothing left to deliver and something was delivered: the order is complete.
-    const after = components.map((c) => ({
-      c,
-      left: c.quantity - c.deliveredQty - c.cancelledQty - r.qtyOf(c.id),
-    }));
-    if (after.every((x) => x.left <= 0) && components.some((c) => c.deliveredQty > 0))
-      await tx.invoice.update({ where: { id: i.id }, data: { status: 'COMPLETED' } });
-
-    return { creditNoteId, creditNoteLabel, removed, deliveriesCancelled };
   }
 }

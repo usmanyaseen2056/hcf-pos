@@ -208,6 +208,10 @@ export interface InvoiceDoc {
   refunded: string;
   amountDue: string;
   cancelled: boolean;
+  /** §25 (client 2026-12-30): "December 30, 2026 (revision 2)" under the number; null = as issued. */
+  revised?: string | null;
+  /** An old version printed again: "replaced by revision 2 on December 30, 2026". */
+  superseded?: string | null;
 }
 
 const SHEET_STYLE = `
@@ -368,6 +372,7 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
     note: d.note ?? null,
     meta: [
       ['Invoice Number', String(d.number)],
+      ...(d.revised ? ([['Revised', d.revised]] as [string, string][]) : []),
       ...(d.fromEstimate ? ([['From Estimate', d.fromEstimate]] as [string, string][]) : []),
       ...(d.orderChange ? ([['Order Change For', d.orderChange]] as [string, string][]) : []),
       ['Invoice Date', d.date],
@@ -391,11 +396,13 @@ export function invoiceHtml(b: Business, d: InvoiceDoc): string {
         : []),
       { label: 'Amount Due (CAD)', value: $(d.amountDue), cls: 'rule due' },
     ],
-    notice: d.cancelled
-      ? '<strong>CANCELLED</strong> — this invoice was cancelled by a credit note.'
-      : d.changed?.length
-        ? d.changed.map((c) => esc(c)).join('<br>')
-        : null,
+    notice: d.superseded
+      ? `<strong>SUPERSEDED</strong> — ${esc(d.superseded)}. This is an earlier version of the invoice.`
+      : d.cancelled
+        ? '<strong>CANCELLED</strong> — this invoice was cancelled by a credit note.'
+        : d.changed?.length
+          ? d.changed.map((c) => esc(c)).join('<br>')
+          : null,
   });
 }
 

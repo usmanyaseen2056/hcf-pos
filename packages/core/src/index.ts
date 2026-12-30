@@ -9,6 +9,7 @@ export * from './cash.js';
 export * from './cancelRefund.js';
 export * from './orderEdit.js';
 export * from './orderPayment.js';
+export * from './invoiceRevision.js';
 export * from './sets.js';
 export * from './returns.js';
 export * from './profit.js';
