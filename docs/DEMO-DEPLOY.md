@@ -4,7 +4,8 @@ An online copy of the POS with **sample data only**, so the client can try it fr
 It lives on the branch **`demo`** and never changes the shop's Windows install.
 
 - The demo runs in Docker **on your Mac**: the app plus **its own PostgreSQL** (container
-  `hcf-pos-demo-db`, data in the Docker volume `hcf-pos-demo-db-data`). It is never your
+  `hcf-pos-demo-db`, data in the Docker volume `hcf-pos-demo-db-data`). The app's data folder
+  (uploaded logo, product photos, receipts) is in its own volume `hcf-pos-demo-app-data`. It is never your
   development database; your `owner123` sample data stays on localhost only. The demo database opens
   no port on the Mac: only the demo app can reach it.
 - **Tailscale Funnel** (free Personal plan) gives it a public address that **never changes**:
@@ -105,12 +106,14 @@ edit `apps/demo.env`, stop the demo and start it again. Nothing else changes.
 ## Limits
 
 - Online only while the Mac is on, awake, signed in and connected to the internet.
-- Uploaded photos survive a restart, but are lost when the demo is stopped (Ctrl+C or `--stop`
-  removes the app container). The sample logo comes back by itself; the data in the demo database
-  stays.
+- Uploaded logos and photos are kept when the demo is stopped or rebuilt (`--stop`, `--build`):
+  they are in the volume `hcf-pos-demo-app-data` (since 2026-12-31; before, they were lost and the
+  logo answered with an error). If a logo file is ever missing, the sample logo takes its place by
+  itself on the next start.
 - **Reset demo data** takes a few seconds.
 - To throw the demo database away completely: `pnpm demo:share --stop`, then
-  `docker rm hcf-pos-demo-db`, `docker volume rm hcf-pos-demo-db-data` and delete
+  `docker rm hcf-pos-demo hcf-pos-demo-db`,
+  `docker volume rm hcf-pos-demo-db-data hcf-pos-demo-app-data` and delete
   `apps/demo-db.password`. The next start makes a new one with fresh sample data.
 - The Owner dashboard may show a "backup missed" alert: backups are off in the demo.
 - The Funnel address shows your Mac's name and tailnet name (rename them as in step 5 above).

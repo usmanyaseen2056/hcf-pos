@@ -33,6 +33,8 @@ const IMAGE = 'hcf-demo';
 const CONTAINER = 'hcf-pos-demo';
 const DB_CONTAINER = 'hcf-pos-demo-db';
 const DB_VOLUME = 'hcf-pos-demo-db-data';
+/** The app's data folder (logos, product photos, receipts): kept when the app is rebuilt. */
+const DATA_VOLUME = 'hcf-pos-demo-app-data';
 const DB_IMAGE = 'postgres:16';
 const NETWORK = 'hcf-pos-demo-net';
 const DB_USER = 'hcf_demo';
@@ -129,7 +131,7 @@ function databasePassword() {
   if (existsSync(DB_PASSWORD_FILE)) return readFileSync(DB_PASSWORD_FILE, 'utf8').trim();
   if (exists('volume', DB_VOLUME))
     fail(
-      `apps/demo-db.password is missing but the demo database exists. To start the demo database again from empty: docker rm -f ${DB_CONTAINER} && docker volume rm ${DB_VOLUME}`,
+      `apps/demo-db.password is missing but the demo database exists. To start the demo database again from empty: docker rm -f ${CONTAINER} ${DB_CONTAINER} && docker volume rm ${DB_VOLUME} ${DATA_VOLUME}`,
     );
   const password = randomBytes(24).toString('hex');
   writeFileSync(DB_PASSWORD_FILE, `${password}\n`, { mode: 0o600 });
@@ -462,6 +464,10 @@ async function main() {
       `PORT=${PORT}`,
       '-p',
       `127.0.0.1:${PORT}:${PORT}`,
+      // Uploaded logos and photos live in DATA_DIR (/app/data): without their own volume they
+      // were lost on every --build while the database still pointed at them (logo 500).
+      '-v',
+      `${DATA_VOLUME}:/app/data`,
       '-m',
       '512m',
       IMAGE,

@@ -169,6 +169,31 @@ describe('the online demo', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('a logo uploaded in Settings whose file is gone: 404 (no 500), then the sample logo again', async () => {
+    const gone = await prisma.asset.create({
+      data: {
+        fileName: 'logo-gone.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 10,
+        sha256: 'f'.repeat(64),
+        storagePath: 'assets/logo-gone.jpg',
+      },
+    });
+    await prisma.businessSettings.update({ where: { id: 1 }, data: { logoAssetId: gone.id } });
+    expect((await t.browser().get('/api/assets/logo')).status).toBe(404);
+
+    await restoreDemoLogos(prisma, dataDir);
+    const settings = await prisma.businessSettings.findUniqueOrThrow({
+      where: { id: 1 },
+      include: { logo: true },
+    });
+    expect(settings.logo!.id).not.toBe(gone.id);
+    expect(settings.logo!.mimeType).toBe('image/svg+xml');
+    const logo = await t.browser().get('/api/assets/logo');
+    expect(logo.status).toBe(200);
+    expect(logo.headers['content-type']).toMatch(/^image\/svg\+xml/);
+  });
+
   it('far-away database: every seed transaction gets 10 minutes (the shop keeps its limits)', async () => {
     const $transaction = vi.fn().mockResolvedValue('done');
     const slow = withSlowNetworkTransactions({ $transaction } as unknown as PrismaClient);
