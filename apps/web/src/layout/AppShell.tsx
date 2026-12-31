@@ -15,10 +15,10 @@ export function AppShell({ me }: { me: Me }) {
       : pathname === '/owner'
         ? 'Owner dashboard'
         : (menuItemFor(pathname)?.label ?? 'Page not found');
-  // New Sale and Edit invoice: cart left, products middle, menu right (client 2026-12-31).
-  const saleScreen = pathname === '/pos' || /^\/sales\/invoices\/[^/]+\/edit$/.test(pathname);
+  // The main menu is on the RIGHT on every screen (client 2026-12-31), set in CSS (.shell) so the
+  // page never renders on one side and then moves.
   return (
-    <div className={`shell${saleScreen ? ' shell--menu-right' : ''}`}>
+    <div className="shell">
       <Sidebar me={me} />
       <div className="content">
         <TopBar title={title} me={me} />

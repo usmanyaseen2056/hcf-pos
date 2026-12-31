@@ -294,8 +294,8 @@ stopped database does.
   One row of small buttons: Pickup · **Delivery…** (a pop-up: charge, date, delivered by, time window;
   then a summary bar in the cart) · Bill discount · **Due** · **Invoice note**. Buttons: Clear ·
   Estimate · Confirm & take payment. The sale screen uses the whole window width, with the cart on
-  the left, the products in the middle and the main menu on the right (also on Edit invoice; other
-  screens keep the menu on the left; client 2026-12-31); the lines keep at
+  the left, the products in the middle and the main menu on the right (also on Edit invoice; the
+  menu is on the right on every screen; client 2026-12-31); the lines keep at
   least ~45% of the cart's height and scroll, and the totals and buttons always stay in view
   (checked at 1366 × 720 and 1920 × 1080).
 - **Owner view**: cost, profit and the lowest allowed price on the selected line, profit on the sale
