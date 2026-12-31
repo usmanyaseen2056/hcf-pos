@@ -1,5 +1,13 @@
 # Changelog
 
+## POS and Edit invoice: cart left, menu right (client 2026-12-31)
+
+UI only. On **POS (New Sale)** and **Edit invoice** the cart ("Current sale" / "Edit invoice #…")
+is on the LEFT, the product grid stays in the MIDDLE and the main menu moves to the RIGHT. Inside
+each panel nothing changes (rows, buttons, totals, auto-scroll). Fits 1366 × 768 and 1920 × 1080
+without horizontal scroll (browser test `e2e/pos-layout.spec.ts` and the Edit invoice test). Every
+other screen keeps the menu on the left.
+
 ## Edit invoice, discount dialog and SKU "Generate" (client 2026-12-31)
 
 UI only: nothing about money, GST, stock, revisions or reports changes.

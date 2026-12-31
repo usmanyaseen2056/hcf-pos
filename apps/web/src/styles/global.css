@@ -742,6 +742,10 @@ a.btn--main {
   }
 }
 /* Long lists (components/ListTable.tsx): the rows scroll inside the box, the headings stay. */
+/* New Sale and Edit invoice: the main menu on the RIGHT (client 2026-12-31). */
+.shell--menu-right {
+  flex-direction: row-reverse;
+}
 @media (min-width: 900px) {
   .shell {
     height: 100vh;
@@ -1146,6 +1150,21 @@ input[type='radio'] {
 @media (max-width: 1100px) {
   .pos {
     grid-template-columns: 1fr;
+  }
+}
+/* Client 2026-12-31: the cart on the LEFT, the products in the middle (the menu is on the right,
+   .shell--menu-right). Only the places swap; the cart keeps its width. */
+@media (min-width: 1101px) {
+  .pos {
+    grid-template-columns: clamp(440px, 31vw, 620px) minmax(0, 1fr);
+  }
+  .pos > .cart {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .pos > .pos__products {
+    grid-column: 2;
+    grid-row: 1;
   }
 }
 .tiles {
