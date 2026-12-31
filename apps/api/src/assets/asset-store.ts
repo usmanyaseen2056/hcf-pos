@@ -40,3 +40,19 @@ export async function saveAsset(
 export async function readAsset(dataDir: string, storagePath: string): Promise<Buffer> {
   return readFile(join(dataDir, ...storagePath.split(/[\\/]/)));
 }
+
+/**
+ * The file, or null when it is not in DATA_DIR any more (e.g. a data folder that was not kept):
+ * a logo or photo then shows as "none" instead of an error.
+ */
+export async function readAssetIfPresent(
+  dataDir: string,
+  storagePath: string,
+): Promise<Buffer | null> {
+  try {
+    return await readAsset(dataDir, storagePath);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+}

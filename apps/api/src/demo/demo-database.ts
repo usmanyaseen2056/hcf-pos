@@ -12,12 +12,14 @@ import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
+import { readAssetIfPresent, saveAsset } from '../assets/asset-store.js';
 import { hashSecret } from '../auth/passwords.js';
 import type { AppConfig } from '../config.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { seedSample } from '../seed/sample.js';
 import { fillBusinessPlaceholders } from '../seed/business-placeholders.js';
 import { DEMO_LOGO } from '../seed/demo-data.js';
+import { checkLogo } from '../settings/logo.js';
 import { DEMO_SIGN_INS } from './demo-config.js';
 
 const MIGRATIONS_DIR = new URL('../../prisma/migrations/', import.meta.url);
@@ -240,6 +242,27 @@ export async function restoreDemoLogos(prisma: PrismaClient, dataDir: string): P
       await mkdir(join(path, '..'), { recursive: true });
       await writeFile(path, bytes);
     }
+  }
+  // A logo uploaded in Settings whose file is gone (the demo app was rebuilt without its data
+  // folder) would answer 500: the sample logo takes its place again (client 2026-12-31).
+  const settings = await prisma.businessSettings.findUnique({
+    where: { id: 1 },
+    include: { logo: true, printLogo: true },
+  });
+  if (!settings) return;
+  const lost = async (asset: { storagePath: string } | null) =>
+    !!asset && !(await readAssetIfPresent(dataDir, asset.storagePath));
+  for (const [kind, file, field, prefix] of [
+    [settings.logo, DEMO_LOGO.screen, 'logoAssetId', 'logo'],
+    [settings.printLogo, DEMO_LOGO.print, 'printLogoAssetId', 'print-logo'],
+  ] as const) {
+    if (!(await lost(kind))) continue;
+    const bytes = await readFile(new URL(file, BRAND_DIR));
+    await prisma.$transaction(async (tx) => {
+      const asset = await saveAsset(tx, dataDir, bytes, checkLogo(bytes), prefix);
+      await tx.businessSettings.update({ where: { id: 1 }, data: { [field]: asset.id } });
+    });
+    log(`The ${prefix} file was missing: the sample logo is back.`);
   }
 }
 

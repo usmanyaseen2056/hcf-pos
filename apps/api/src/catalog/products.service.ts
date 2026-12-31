@@ -10,7 +10,7 @@ import {
   titleCase,
 } from '@hcf/core';
 import { ActivityService } from '../activity/activity.service.js';
-import { readAsset, saveAsset } from '../assets/asset-store.js';
+import { readAssetIfPresent, saveAsset } from '../assets/asset-store.js';
 import type { AuthContext } from '../auth/auth-context.js';
 import { AppError } from '../common/app-error.js';
 import { AppConfigService } from '../config.service.js';
@@ -567,10 +567,8 @@ export class ProductsService {
   async photo(id: string) {
     const p = await this.prisma.product.findUnique({ where: { id }, include: { mainImage: true } });
     if (!p?.mainImage) return null;
-    return {
-      bytes: await readAsset(this.config.values.DATA_DIR, p.mainImage.storagePath),
-      mimeType: p.mainImage.mimeType,
-    };
+    const bytes = await readAssetIfPresent(this.config.values.DATA_DIR, p.mainImage.storagePath);
+    return bytes ? { bytes, mimeType: p.mainImage.mimeType } : null;
   }
 }
 

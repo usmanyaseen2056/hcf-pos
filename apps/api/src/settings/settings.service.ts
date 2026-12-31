@@ -2,7 +2,7 @@ import { DEFAULT_TIME_ZONE, columnDay, dayColumn, shopDate, addDays } from '@hcf
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ActivityService, changedFields } from '../activity/activity.service.js';
 import type { AuthContext } from '../auth/auth-context.js';
-import { readAsset, saveAsset } from '../assets/asset-store.js';
+import { readAssetIfPresent, saveAsset } from '../assets/asset-store.js';
 import { AppError } from '../common/app-error.js';
 import { Clock } from '../common/clock.js';
 import { AppConfigService } from '../config.service.js';
@@ -178,8 +178,9 @@ export class SettingsService {
     });
     const asset = kind === 'print' ? (s?.printLogo ?? s?.logo) : s?.logo;
     if (!asset) return null;
-    const bytes = await readAsset(this.config.values.DATA_DIR, asset.storagePath);
-    return { bytes, mimeType: asset.mimeType };
+    // A logo whose file is missing counts as no logo (404, the lettering shows), never a 500.
+    const bytes = await readAssetIfPresent(this.config.values.DATA_DIR, asset.storagePath);
+    return bytes ? { bytes, mimeType: asset.mimeType } : null;
   }
 
   // ── Tax ────────────────────────────────────────────────────────────────

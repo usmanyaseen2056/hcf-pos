@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { usePublicSettings } from '../api/session';
 
 /**
@@ -6,8 +7,17 @@ import { usePublicSettings } from '../api/session';
  */
 export function Logo({ className, fallback }: { className: string; fallback: string }) {
   const settings = usePublicSettings();
-  if (settings.data?.hasLogo) {
-    return <img className={className} src="/api/assets/logo" alt={settings.data.businessName} />;
+  // The image cannot be loaded (e.g. its file is missing): the lettering, never a broken image.
+  const [broken, setBroken] = useState(false);
+  if (settings.data?.hasLogo && !broken) {
+    return (
+      <img
+        className={className}
+        src="/api/assets/logo"
+        alt={settings.data.businessName}
+        onError={() => setBroken(true)}
+      />
+    );
   }
   return <span className={`${className} ${className}--text`}>{fallback}</span>;
 }

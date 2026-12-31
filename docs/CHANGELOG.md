@@ -1,5 +1,16 @@
 # Changelog
 
+## Fix: demo logo error (/api/assets/logo returned 500) (client 2026-12-31)
+
+- Cause: the demo app's data folder (uploaded logo, photos) was inside the app container, which
+  `pnpm demo:share --build` / `--stop` throws away, while the demo database (its own volume) still
+  pointed at the uploaded logo file. Reading the missing file gave a 500.
+- `demo:share` now keeps the data folder in its own Docker volume (`hcf-pos-demo-app-data`), so
+  uploads survive a rebuild.
+- A logo or product photo whose file is missing now answers "not found" (the "HCF" lettering
+  shows), never a 500; the screen logo also falls back to the lettering if the image cannot load.
+- Demo start: a logo in Settings whose file is gone is replaced by the sample logo again.
+
 ## Fix: the main menu is on the right on every screen (client 2026-12-31)
 
 The menu no longer jumps between sides: it is on the RIGHT on every screen (the sign-in screen is
