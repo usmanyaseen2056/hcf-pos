@@ -102,7 +102,9 @@ test('25.1 swap Walnut → Oak: the same invoice is revised, 68.14 to pay, the o
   await page.goto(`/sales/invoices/${invoice.id}`);
   await page.getByTestId('edit-order').click();
   await expect(page).toHaveURL(new RegExp(`/sales/invoices/${invoice.id}/edit$`));
-  await expect(page.getByRole('heading', { name: `Edit order #${invoice.number}` })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: `Edit invoice #${invoice.number}` }),
+  ).toBeVisible();
   await expect(page.getByTestId('sale-customer')).toHaveText('Sarah Thompson');
   const pieces = page.getByTestId('order-pieces');
   await expect(pieces.getByTestId('order-line')).toHaveCount(1);

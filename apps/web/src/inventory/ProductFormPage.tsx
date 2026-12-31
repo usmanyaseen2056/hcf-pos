@@ -5,7 +5,6 @@ import {
   money,
   parseDimensions,
   restockLevelProblem,
-  suggestSkuCode,
   titleCase,
 } from '@hcf/core';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -342,35 +341,40 @@ function ProductForm({
     }));
 
   /**
-   * The SKU of every row as it will be saved: typed codes as typed; new rows not typed by hand
-   * follow the product, piece and finish names while they are typed (e.g. "grey" → SOF-GRY), kept
-   * unique within the form. Empty while the finish has no name.
+   * The SKU of every row as it will be saved, upper-case. Staff type it or press "Generate"
+   * (client 2026-12-31); a new row stays empty until then and cannot be saved empty.
    */
   const codes = useMemo(() => {
     const out = new Map<string, string>();
-    const taken = new Set<string>();
-    const rows = f.variants.flatMap((v) => activePieces.map((p) => ({ v, p })));
-    for (const { v, p } of rows) {
-      const s = f.skus[skuKey(v.key, p.key)];
-      if (s && (s.id || s.codeTouched)) taken.add(s.code.trim().toUpperCase());
-    }
-    for (const { v, p } of rows) {
-      const k = skuKey(v.key, p.key);
-      const s = f.skus[k];
-      if (s && (s.id || s.codeTouched)) {
-        out.set(k, s.code.trim().toUpperCase());
-        continue;
+    for (const v of f.variants)
+      for (const p of activePieces) {
+        const k = skuKey(v.key, p.key);
+        out.set(k, (f.skus[k]?.code ?? '').trim().toUpperCase());
       }
-      if (!v.name.trim() || !f.name.trim()) {
-        out.set(k, '');
-        continue;
-      }
-      const code = suggestSkuCode({ product: f.name, piece: null, variant: v.name }, taken);
-      taken.add(code);
-      out.set(k, code);
-    }
     return out;
   }, [f, activePieces]);
+  const [generating, setGenerating] = useState<string | null>(null);
+  /** "Generate": the usual PRODUCT-COLOUR code, unique in the shop and in this form. */
+  const generateSku = async (v: Variant, p: Piece) => {
+    const k = skuKey(v.key, p.key);
+    setGenerating(k);
+    try {
+      const r = await api<{ code: string }>('/products/sku-suggestion', {
+        method: 'POST',
+        body: {
+          product: f.name.trim(),
+          variant: v.name.trim(),
+          ...(id ? { productId: id } : {}),
+          taken: [...codes].filter(([other, c]) => other !== k && c !== '').map(([, c]) => c),
+        },
+      });
+      setSku(v.key, p.key, { code: r.code, codeTouched: true });
+    } catch (e) {
+      setError(errorMessage(e), `sku-${k}`);
+    } finally {
+      setGenerating(null);
+    }
+  };
   const duplicateCodes = useMemo(() => {
     const seen = new Map<string, number>();
     for (const c of codes.values()) if (c) seen.set(c, (seen.get(c) ?? 0) + 1);
@@ -505,6 +509,9 @@ function ProductForm({
         twin ? `finish-${twin.key}` : undefined,
       );
     }
+    const noCode = [...codes].find(([, c]) => c === '');
+    if (noCode)
+      return setError('Type a SKU for every finish, or press Generate.', `sku-${noCode[0]}`);
     if (duplicateCodes.size) {
       const [k] = [...codes].filter(([, c]) => duplicateCodes.has(c))[1] ?? [];
       return setError(
@@ -880,20 +887,39 @@ function ProductForm({
     const s = f.skus[k] ?? emptySku();
     return (
       <>
-        <input
-          aria-label={`SKU ${label}`}
-          className="input sku-input"
-          {...at(`sku-${k}`)}
-          placeholder="Auto"
-          value={codes.get(k) ?? ''}
-          readOnly={!!s.id}
-          aria-invalid={
-            duplicateCodes.has(codes.get(k) ?? '') || badField === `sku-${k}` || undefined
-          }
-          onChange={(e) =>
-            setSku(v.key, p.key, { code: e.target.value.toUpperCase(), codeTouched: true })
-          }
-        />
+        <span className="sku-field">
+          <input
+            aria-label={`SKU ${label}`}
+            className="input sku-input"
+            {...at(`sku-${k}`)}
+            placeholder="Type SKU"
+            required
+            value={s.code}
+            readOnly={!!s.id}
+            aria-invalid={
+              duplicateCodes.has(codes.get(k) ?? '') || badField === `sku-${k}` || undefined
+            }
+            onChange={(e) =>
+              setSku(v.key, p.key, { code: e.target.value.toUpperCase(), codeTouched: true })
+            }
+          />
+          {!s.id && (
+            <button
+              type="button"
+              className="btn btn--small"
+              aria-label={`Generate a SKU for ${label}`}
+              title={
+                f.name.trim() && v.name.trim()
+                  ? 'Fill in a unique SKU from the product and finish names'
+                  : 'Type the product name and the finish first'
+              }
+              disabled={!f.name.trim() || !v.name.trim() || generating === k}
+              onClick={() => void generateSku(v, p)}
+            >
+              {generating === k ? '…' : 'Generate'}
+            </button>
+          )}
+        </span>
         {duplicateCodes.has(codes.get(k) ?? '') && (
           <span className="field__error small block">Used twice</span>
         )}

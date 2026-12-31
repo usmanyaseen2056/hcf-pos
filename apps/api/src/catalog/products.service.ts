@@ -44,6 +44,30 @@ export class ProductsService {
     private readonly config: AppConfigService,
   ) {}
 
+  /**
+   * The product form's "Generate" button (client 2026-12-31): the usual PRODUCT-COLOUR code, not
+   * used by any other product in the shop nor by another row of the form (`taken`).
+   */
+  async suggestCode(input: {
+    product: string;
+    variant: string;
+    productId?: string | undefined;
+    taken: string[];
+  }): Promise<{ code: string }> {
+    const used = new Set(
+      (
+        await this.prisma.sku.findMany({
+          where: input.productId ? { productId: { not: input.productId } } : {},
+          select: { code: true },
+        })
+      ).map((s) => s.code),
+    );
+    input.taken.forEach((c) => used.add(normalizeSkuCode(c)));
+    return {
+      code: suggestSkuCode({ product: input.product, piece: null, variant: input.variant }, used),
+    };
+  }
+
   /** Everything the form needs. Purchase cost and profit only with SEE_COST_PROFIT. */
   async get(id: string, viewer: AuthContext) {
     const seeCost = viewer.permissions.has('SEE_COST_PROFIT');

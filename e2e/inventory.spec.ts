@@ -52,6 +52,9 @@ test('1. add the Gold Pedestal Side Table: 2 finishes, stock in Showroom and War
   await page.getByRole('button', { name: 'Add finish / colour' }).click();
   await page.getByLabel('Finish 2', { exact: true }).fill('Black marble / Gold');
   await page.getByLabel('Opening stock Warehouse Black marble / Gold').fill('2');
+  // Client 2026-12-31: staff type the SKU or press Generate (the usual pattern, editable).
+  await page.getByRole('button', { name: 'Generate a SKU for Black marble / Gold' }).click();
+  await expect(page.getByLabel('SKU Black marble / Gold')).toHaveValue(/^GLD-BLC/);
   await page.getByRole('button', { name: 'Save product' }).click();
 
   await expect(page.getByRole('table', { name: 'Products' })).toBeVisible();
@@ -61,7 +64,7 @@ test('1. add the Gold Pedestal Side Table: 2 finishes, stock in Showroom and War
     (await cells(page, 'Gold Pedestal Side Table', 'White marble / Gold')).slice(2, 9),
   ).toEqual(['SIDE-WHT-GLD', '$95.00', '$249.00', '1', '3', '—', '4']);
   const black = await cells(page, 'Gold Pedestal Side Table', 'Black marble / Gold');
-  expect(black[2]).toMatch(/^GLD-BLC/); // made up automatically
+  expect(black[2]).toMatch(/^GLD-BLC/); // from Generate
   expect(black.slice(5, 9)).toEqual(['0', '2', '—', '2']);
 });
 
@@ -329,8 +332,17 @@ test('10. add product: SKU follows the finish, defaults only for new finishes, n
   await page.getByLabel('Depth (in)').fill('35');
   await page.getByLabel('Height (in)').fill('31');
 
-  // B1: the SKU is made from the finish while it is typed ("grey" → SOF-GRY), never "CLR".
+  // Client 2026-12-31: the SKU is typed by staff; "Generate" fills the usual code from the
+  // product and finish names ("grey" → SOF-GRY), which can still be edited.
+  const generate = (finish: string) =>
+    page.getByRole('button', { name: `Generate a SKU for ${finish}` });
+  await expect(page.getByLabel('SKU Colour 1', { exact: true })).toHaveAttribute(
+    'placeholder',
+    'Type SKU',
+  );
   await page.getByLabel('Finish 1', { exact: true }).fill('grey');
+  await expect(page.getByLabel('SKU grey')).toHaveValue('');
+  await generate('grey').click();
   await expect(page.getByLabel('SKU grey')).toHaveValue('SOF-GRY');
   await page.getByLabel('Finish 1', { exact: true }).blur();
   await expect(page.getByLabel('Finish 1', { exact: true })).toHaveValue('Grey'); // B6
@@ -339,7 +351,8 @@ test('10. add product: SKU follows the finish, defaults only for new finishes, n
   // B2: a new finish starts empty except the defaults; a blank one is refused.
   await page.getByRole('button', { name: 'Add finish / colour' }).click();
   await expect(page.getByLabel('Finish 2', { exact: true })).toHaveValue('');
-  await expect(page.getByLabel('SKU Colour 2')).toHaveValue('');
+  await expect(page.getByLabel('SKU Colour 2', { exact: true })).toHaveValue('');
+  await expect(generate('Colour 2')).toBeDisabled(); // no finish name yet
   await expect(page.getByLabel('Price Colour 2')).toHaveValue('999');
   await page.getByRole('button', { name: 'Save product' }).click();
   // The message sits under that finish (red border) and at the bottom.
@@ -362,6 +375,24 @@ test('10. add product: SKU follows the finish, defaults only for new finishes, n
   await page.getByLabel('Re-stock to Grey').fill('08');
   await expect(page.getByLabel('Re-stock to Grey')).toHaveValue('8');
   await snap(page, 'add-product');
+  // The SKU is required: Charcoal has none yet.
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await expect(page.getByRole('alert').first()).toHaveText(
+    'Type a SKU for every finish, or press Generate.',
+  );
+  await expect(page.getByLabel('SKU Charcoal', { exact: true })).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  // A SKU another product has is refused with a clear message.
+  await page.getByLabel('SKU Charcoal', { exact: true }).fill('mil-3-gry');
+  await expect(page.getByLabel('SKU Charcoal', { exact: true })).toHaveValue('MIL-3-GRY');
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await expect(page.getByRole('alert').first()).toHaveText(
+    'SKU MIL-3-GRY is already used by another product.',
+  );
+  await generate('Charcoal').click();
+  await expect(page.getByLabel('SKU Charcoal', { exact: true })).toHaveValue('SOF-CHR');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByRole('table', { name: 'Products' })).toBeVisible();
 

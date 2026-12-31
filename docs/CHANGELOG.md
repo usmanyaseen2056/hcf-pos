@@ -1,5 +1,26 @@
 # Changelog
 
+## Edit invoice, discount dialog and SKU "Generate" (client 2026-12-31)
+
+UI only: nothing about money, GST, stock, revisions or reports changes.
+
+- "Edit order" is now **Edit invoice** everywhere staff see it: the invoice-page button, the screen
+  title ("Edit invoice #192"), the save dialog ("Save the invoice changes"), the activity log
+  ("Invoice edited") and the help text (which now says the invoice keeps its number and becomes a
+  new revision). The permission description says the same.
+- Invoice page: **Edit invoice** and **Cancel order** sit side by side in one "Change this invoice"
+  group. The **Cancel some pieces** button is gone (Edit invoice takes pieces off); its API and
+  dialog code stay, and pieces cancelled earlier still show with their credit notes.
+- Discount dialog (line and bill discount, also in Edit invoice): **Amount ($)** first and chosen
+  when the dialog opens, **Percent (%)** second. No "No discount" button: only when a discount is
+  set, a small **Remove discount** link. Cancel changes nothing.
+- Product form: staff type the SKU. A small **Generate** button next to each new SKU box fills the
+  usual code (e.g. SOF-GRY) that no other product and no other row of the form uses; it can still
+  be edited. The SKU is required ("Type a SKU for every finish, or press Generate.") and unique (a
+  code another product has is refused: "SKU MIL-3-GRY is already used by another product.").
+  New API: `POST /api/products/sku-suggestion` (permission "Add and edit products"). The Excel
+  import still makes codes up when the SKU column is empty; the set form is unchanged.
+
 ## Edit order: POS-style cart and a Give refund screen (client 2026-12-30)
 
 - The Edit order screen looks and works like the POS cart: every line (on the order or new) is one

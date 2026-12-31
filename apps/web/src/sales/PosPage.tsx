@@ -668,7 +668,7 @@ export function PosPage({ me, editOrder }: { me: Me; editOrder?: string }) {
         <div className="sale-cart__head">
           <div className="sale-cart__title">
             <h2 className="card__title" style={{ margin: 0 }}>
-              {editOrder ? `Edit order #${eo?.startedFrom.number ?? ''}` : 'Current sale'}
+              {editOrder ? `Edit invoice #${eo?.startedFrom.number ?? ''}` : 'Current sale'}
             </h2>
             {(eo ? orderItemCount(eo, order, units) : units) > 0 && (
               <span className="sale-cart__count" data-testid="cart-count">
@@ -1810,7 +1810,7 @@ function DiscountDialog({
   /** `each`: the amount off one unit ("$ off each"), or null. */
   onSave: (d: Discount, each: string | null) => void;
 }) {
-  const [type, setType] = useState<'PERCENT' | 'AMOUNT'>(value?.type ?? 'PERCENT');
+  const [type, setType] = useState<'PERCENT' | 'AMOUNT'>(value?.type ?? 'AMOUNT');
   const [amount, setAmount] = useState(each ?? value?.value ?? '');
   // "$ off each" is the default for a new Amount discount; a line already "$ off this line" keeps it.
   const [perUnit, setPerUnit] = useState(each !== null || value?.type !== 'AMOUNT');
@@ -1831,18 +1831,18 @@ function DiscountDialog({
         <button
           type="button"
           className="choice"
-          aria-pressed={type === 'PERCENT'}
-          onClick={() => setType('PERCENT')}
-        >
-          Percent (%)
-        </button>
-        <button
-          type="button"
-          className="choice"
           aria-pressed={type === 'AMOUNT'}
           onClick={() => setType('AMOUNT')}
         >
           Amount ($)
+        </button>
+        <button
+          type="button"
+          className="choice"
+          aria-pressed={type === 'PERCENT'}
+          onClick={() => setType('PERCENT')}
+        >
+          Percent (%)
         </button>
       </div>
       <div className="field">
@@ -1897,10 +1897,18 @@ function DiscountDialog({
       <p className="muted small" style={{ margin: 0 }}>
         Above your own limit or below the minimum profit, a Manager or the Owner enters their PIN.
       </p>
-      <div className="dialog__actions">
-        <button type="button" className="btn" onClick={() => onSave(null, null)}>
-          No discount
+      {/* Client 2026-12-31: no "No discount" button; only a set discount can be removed. */}
+      {value && (
+        <button
+          type="button"
+          className="discount-remove"
+          data-testid="discount-remove"
+          onClick={() => onSave(null, null)}
+        >
+          Remove discount
         </button>
+      )}
+      <div className="dialog__actions">
         <button type="button" className="btn" onClick={onClose}>
           Cancel
         </button>

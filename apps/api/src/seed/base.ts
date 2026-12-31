@@ -18,7 +18,8 @@ export const PERMISSIONS = {
   DISCOUNT_WITHIN_LIMIT: "Give discounts within the person's own limit",
   APPROVE_DISCOUNT: 'Approve discounts above a limit or below the profit floor (PIN)',
   RETURNS: 'Returns, refunds, exchanges and cancellations',
-  EDIT_ORDER: 'Edit an order before delivery (credit note + new invoice); approve edits with a PIN',
+  EDIT_ORDER:
+    'Edit an invoice before delivery (same number, new revision); approve edits with a PIN',
   PAYMENT_CONFIRM: 'Confirm that an e-Transfer arrived (or mark it not received)',
   SEE_COST_PROFIT: 'See purchase cost and profit',
   EXPENSE_ADD: 'Add expenses',
@@ -167,7 +168,11 @@ export async function seedBase(prisma: PrismaClient, options: BaseSeedOptions = 
 export async function seedBaseInTx(tx: Tx, options: BaseSeedOptions = {}): Promise<void> {
   // Permissions and role templates.
   for (const [code, description] of Object.entries(PERMISSIONS)) {
-    await tx.permission.upsert({ where: { code }, update: {}, create: { code, description } });
+    await tx.permission.upsert({
+      where: { code },
+      update: { description },
+      create: { code, description },
+    });
   }
   for (const [name, codes] of Object.entries(ROLE_TEMPLATES)) {
     const role = await tx.role.upsert({ where: { name }, update: {}, create: { name } });
