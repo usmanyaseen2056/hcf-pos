@@ -95,3 +95,24 @@ export function lanAddress(): string | undefined {
 function escape(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+/**
+ * New Sale and Edit invoice (client 2026-12-31): cart LEFT, products MIDDLE, main menu RIGHT,
+ * nothing wider than the window.
+ */
+export async function expectSaleLayout(page: Page) {
+  const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
+  const cart = await box('.pos > .cart');
+  const products = await box('.pos > .pos__products');
+  const menu = await box('nav.sidebar');
+  expect(cart.x + cart.width).toBeLessThanOrEqual(products.x);
+  expect(products.x + products.width).toBeLessThanOrEqual(menu.x);
+  expect(Math.round(menu.x + menu.width)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  // No horizontal scroll: not the window, not the page area beside the menu.
+  const wide = await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll('.content, .main, .pos')].map(
+      (el) => el.scrollWidth - el.clientWidth,
+    ),
+  );
+  expect(Math.max(...wide)).toBeLessThanOrEqual(0);
+}

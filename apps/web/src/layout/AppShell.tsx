@@ -15,8 +15,10 @@ export function AppShell({ me }: { me: Me }) {
       : pathname === '/owner'
         ? 'Owner dashboard'
         : (menuItemFor(pathname)?.label ?? 'Page not found');
+  // New Sale and Edit invoice: cart left, products middle, menu right (client 2026-12-31).
+  const saleScreen = pathname === '/pos' || /^\/sales\/invoices\/[^/]+\/edit$/.test(pathname);
   return (
-    <div className="shell">
+    <div className={`shell${saleScreen ? ' shell--menu-right' : ''}`}>
       <Sidebar me={me} />
       <div className="content">
         <TopBar title={title} me={me} />

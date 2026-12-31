@@ -1,5 +1,5 @@
 import { expect, request, test, type APIRequestContext } from '@playwright/test';
-import { MARIA, OWNER, signIn } from './helpers.js';
+import { expectSaleLayout, MARIA, OWNER, signIn } from './helpers.js';
 
 /**
  * "Edit order" (client decision 2026-12-30, calculations §25), in the browser: Oslo Walnut 349.00 at
@@ -106,6 +106,14 @@ test('25.1 swap Walnut → Oak: the same invoice is revised, 68.14 to pay, the o
     page.getByRole('heading', { name: `Edit invoice #${invoice.number}` }),
   ).toBeVisible();
   await expect(page.getByTestId('sale-customer')).toHaveText('Sarah Thompson');
+  // Client 2026-12-31: cart left, products middle, menu right, at both shop screen sizes.
+  for (const [width, height] of [
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expectSaleLayout(page);
+  }
   const pieces = page.getByTestId('order-pieces');
   await expect(pieces.getByTestId('order-line')).toHaveCount(1);
   await expect(page.getByTestId('edit-order-review')).toBeDisabled();
