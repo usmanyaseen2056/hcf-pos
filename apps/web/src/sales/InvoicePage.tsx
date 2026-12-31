@@ -42,7 +42,7 @@ const ACTION: Record<string, string> = {
   PICKED_UP: 'Picked up',
   ORDER_CANCELLED: 'Order cancelled',
   PIECES_CANCELLED: 'Some pieces cancelled',
-  ORDER_EDITED: 'Order edited',
+  ORDER_EDITED: 'Invoice edited',
   REFUND_GIVEN: 'Refund',
   RETURN_RECORDED: 'Return',
   EMAIL_QUEUED: 'Email queued',
@@ -179,6 +179,8 @@ export function InvoicePage({ me }: { me: Me }) {
       </section>
     );
   const can = (p: Me['permissions'][number]) => me.permissions.includes(p);
+  const canEdit = i.canEditOrder && (can('EDIT_ORDER') || can('SALE_CREATE'));
+  const canCancelOrder = i.canCancel && can('RETURNS');
   const balance = money(i.totals.balance);
   const lastReceipt = [...i.payments].reverse().find((p) => p.status !== 'VOID');
   const open = i.status !== 'CANCELLED';
@@ -558,22 +560,6 @@ export function InvoicePage({ me }: { me: Me }) {
           {i.orderHistory && <OrderHistoryBox history={i.orderHistory} />}
           {i.revisions.length > 0 && <RevisionsBox revisions={i.revisions} timeZone={timeZone} />}
 
-          {i.canEditOrder && (can('EDIT_ORDER') || can('SALE_CREATE')) && (
-            <section className="card stack">
-              <h3 className="card__title" style={{ margin: 0 }}>
-                Edit order
-              </h3>
-              <p className="muted small" style={{ margin: 0 }}>
-                Change, remove or add items not delivered yet
-                {i.orderHistory ? ' (from every invoice of this order)' : ''}. A credit note and a
-                new invoice are made; a Manager or Owner PIN is needed.
-              </p>
-              <Link className="btn" data-testid="edit-order" to={`/sales/invoices/${i.id}/edit`}>
-                Edit order
-              </Link>
-            </section>
-          )}
-
           {i.creditNotes.length > 0 && (
             <section className="card">
               <h3 className="card__title">Credit notes</h3>
@@ -606,25 +592,40 @@ export function InvoicePage({ me }: { me: Me }) {
               </section>
             )}
 
-          {(i.canCancel || i.canCancelPieces) && can('RETURNS') && (
-            <section className="card stack">
+          {/* Client 2026-12-31: Edit invoice and Cancel order side by side; "Cancel some pieces"
+              is no longer offered here (Edit invoice removes pieces). Its dialog and API stay. */}
+          {(canEdit || canCancelOrder) && (
+            <section className="card stack" data-testid="invoice-actions">
               <h3 className="card__title" style={{ margin: 0 }}>
-                Other actions
+                Change this invoice
               </h3>
-              {i.canCancelPieces && (
-                <button type="button" className="btn" onClick={() => setDialog('cancel-pieces')}>
-                  Cancel some pieces
-                </button>
+              {canEdit && (
+                <p className="muted small" style={{ margin: 0 }}>
+                  Edit invoice: change, remove or add items not delivered yet
+                  {i.orderHistory ? ' (from every invoice of this order)' : ''}. The invoice keeps
+                  its number and becomes a new revision; a Manager or Owner PIN is needed.
+                </p>
               )}
-              {i.canCancel && (
-                <button
-                  type="button"
-                  className="btn btn--danger"
-                  onClick={() => setDialog('cancel')}
-                >
-                  Cancel order
-                </button>
-              )}
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                {canEdit && (
+                  <Link
+                    className="btn"
+                    data-testid="edit-order"
+                    to={`/sales/invoices/${i.id}/edit`}
+                  >
+                    Edit invoice
+                  </Link>
+                )}
+                {canCancelOrder && (
+                  <button
+                    type="button"
+                    className="btn btn--danger"
+                    onClick={() => setDialog('cancel')}
+                  >
+                    Cancel order
+                  </button>
+                )}
+              </div>
             </section>
           )}
         </div>

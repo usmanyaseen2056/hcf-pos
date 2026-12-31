@@ -466,7 +466,8 @@ service and no live remote dashboard.
   cash), the rest as store credit; on a Finance sale all of it becomes store credit. The Owner (PIN) may choose
   all to store credit. The split is shown before confirming *(owner
   2026-12-14; calculations §21)*.
-- **Cancel some pieces** *(client 2026-12-28; calculations §22)*: on the invoice page, pieces not
+- **Cancel some pieces** *(client 2026-12-28; calculations §22; **since 2026-12-31 not offered on
+  the invoice page** — Edit invoice takes pieces off; the API, records and credit notes stay)*: pieces not
   delivered or picked up yet can be cancelled (quantity per line; per piece for a set), with a
   reason and a Manager/Owner PIN. A credit note credits just those pieces; the rest of the order
   stays, with the same invoice number. The credit first lowers the balance; only money paid above
@@ -482,6 +483,10 @@ service and no live remote dashboard.
   and the delivery charge stay. Finance sales (and invoices paid with their value): Owner only,
   store credit only. The original invoice and its edit invoices are one order: each shows an
   "Order history" box; the sales list shows "edited ×N".
+- **Edit invoice** *(client 2026-12-31)*: "Edit order" is called **Edit invoice** everywhere staff see
+  it (button, screen title "Edit invoice #192", dialogs, activity "Invoice edited"); on the invoice
+  page it sits next to **Cancel order** in one action group. Nothing about revisions, GST, stock or
+  reports changes.
 - **Edit order revises the same invoice** *(client decision 2026-12-30; calculations §25; replaces
   the credit note + new invoice above for new edits)*: the invoice keeps its number; its lines and
   totals are revised in place (GST once on the whole invoice) and it shows "Revised December 30,

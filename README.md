@@ -230,8 +230,9 @@ stopped database does.
 - **Add / edit products** (permission "Add and edit products, and import them from Excel": Owner;
   a Manager if granted): single item or set, supplier (or a new one), photo (PNG/JPG ≤ 5 MB, kept in
   the data folder), tax, the category's own details, colours, "allow piece removal" and its price
-  rule, low-stock alert, SKU codes (made up automatically when left empty, e.g. `MDR-SOF-GRY`; you
-  may type your own; they must be unique), opening stock per location. A set's pieces are products
+  rule, low-stock alert, SKU codes (staff type their own, or press **Generate** next to the box for
+  the usual code, e.g. `MDR-SOF-GRY`, which can still be edited; required and unique — a code
+  another product has is refused; client 2026-12-31), opening stock per location. A set's pieces are products
   the shop already sells (same stock) or new ones made with the set; each colour of a set has its own
   set price; the whole set is saved in one go. On Edit set, a piece's name, price and cost are only
   shown ("Edit item" changes them). The Owner sees set cost, profit and "customer saves".
@@ -356,12 +357,15 @@ stopped database does.
   a credit note cancels the invoice, the reserved stock goes back to Available, and the advance
   goes back the way it was paid (card to card, cash to cash …; a Finance sale all to store credit). The split is
   shown first; the Owner may choose all to store credit. Nothing is deleted.
-- **Cancel some pieces** (same permission and PIN, reason; client 2026-12-28, calculations §22):
+- **Cancel some pieces** (since 2026-12-31 no longer a button on the invoice page — use **Edit
+  invoice** to take pieces off; earlier cancellations still show; same permission and PIN, reason;
+  client 2026-12-28, calculations §22):
   pieces not delivered or picked up yet are cancelled on a credit note; the rest of the order stays
   with the same invoice number. The credit lowers the balance first; the rest goes back (store
   credit, e-Transfer, card, cash last) or all to store credit (Owner). Delivery stays unless no piece
   is left to deliver and the Owner credits it.
-- **Edit order** (permission "Edit order", default Owner + Manager; a Cashier can start it and a
+- **Edit invoice** (called "Edit order" until 2026-12-31; on the invoice page next to **Cancel
+  order**; permission "Edit order", default Owner + Manager; a Cashier can start it and a
   Manager/Owner PIN saves it; client 2026-12-29, calculations §23): the sale screen with the order's
   pieces not delivered yet — fewer, more, a new discount or new items. A credit note per invoice
   pieces come off and one new invoice with only what is new or changed; the credit lowers the old
@@ -385,7 +389,7 @@ stopped database does.
 
 - **Returns** (menu Returns, or "Return or exchange items" on an invoice): a Cashier starts it, a
   Manager or the Owner approves it with a PIN. Only **delivered or picked-up** pieces can be
-  returned; pieces not handed over yet go through **Cancel order** or **Cancel some pieces**.
+  returned; pieces not handed over yet go through **Cancel order** or **Edit invoice**.
 - **Money** (calculations §7): each piece gives back its own share of the sale + GST; the last
   return takes exactly what is left. The delivery charge is refunded only when "Refund the delivery
   charge too" is ticked. The credit first lowers what the customer still owes on the invoice; the

@@ -193,6 +193,36 @@ describe('checklist 1: a single item in 2 finishes with stock in both locations'
       'SKU MIL-3-GRY is already used by another product.',
     );
   });
+
+  it('"Generate" SKU (client 2026-12-31): the usual code, unique in the shop and in the form', async () => {
+    const suggest = (body: object, who = owner) =>
+      who.post('/api/products/sku-suggestion').set(APP_HEADER).send(body);
+    const code = async (body: object) => {
+      const r = await suggest(body);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return (r.body as { code: string }).code;
+    };
+    // Product "Zq <tag>" + finish "Black": ZQ… letters from the name, then BLC.
+    const product = `Zq ${tag()}`;
+    const base = await code({ product, variant: 'Black', taken: [] });
+    expect(base).toMatch(/^ZQ[0-9]-BLC$/);
+    // Another row of this form has it → -2.
+    expect(await code({ product, variant: 'Black', taken: [base.toLowerCase()] })).toBe(
+      `${base}-2`,
+    );
+    // Another product has it → -2; on that product itself, its own codes do not count.
+    const made = await owner
+      .post('/api/products')
+      .set(APP_HEADER)
+      .send(sideTable(`Gen Table ${tag()}`, [base, '']));
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect(await code({ product, variant: 'Black', taken: [] })).toBe(`${base}-2`);
+    const productId = (made.body as { id: string }).id;
+    expect(await code({ product, variant: 'Black', productId, taken: [] })).toBe(base);
+    // Only staff who manage products may ask; both names are needed.
+    expect((await suggest({ product, variant: 'Black', taken: [] }, cashier)).status).toBe(403);
+    expect((await suggest({ product: '', variant: 'Black', taken: [] })).status).toBe(400);
+  });
 });
 
 describe('checklist 2: a 3-piece sofa set; sets available = the lowest piece stock', () => {

@@ -474,7 +474,7 @@ export function EditOrderReview({
     );
 
   return (
-    <Dialog title="Save the order changes" onClose={onClose} wide>
+    <Dialog title="Save the invoice changes" onClose={onClose} wide>
       {preview.isLoading && <p className="muted">Working it out…</p>}
       {preview.error && (
         <p className="alert alert--danger" role="alert">

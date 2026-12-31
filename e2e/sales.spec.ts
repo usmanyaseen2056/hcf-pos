@@ -63,6 +63,12 @@ async function discount(page: Page, item: string, pct: string) {
   await select(page, item);
   await line(page, item).getByRole('button', { name: 'Discount', exact: true }).click();
   const dialog = page.getByRole('dialog');
+  // Client 2026-12-31: Amount ($) first and chosen; no "No discount" button.
+  const types = dialog.getByRole('group', { name: 'Discount type' }).getByRole('button');
+  await expect(types).toHaveText(['Amount ($)', 'Percent (%)']);
+  await expect(types.first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByRole('button', { name: 'No discount' })).toHaveCount(0);
+  await types.nth(1).click();
   await dialog.getByLabel('Discount', { exact: true }).fill(pct);
   await dialog.getByRole('button', { name: 'Apply discount' }).click();
 }
@@ -93,6 +99,19 @@ test('05-1/2. Milano + Oslo 10% + $79 delivery → 1,776.71; $500 by card → ba
   await tile(page, 'Milano Sofa 3-Seater Grey').click();
   await tile(page, 'Oslo Coffee Table Walnut').click();
   await discount(page, 'Oslo Coffee Table', '10');
+  // A set discount: "Remove discount" is offered; Cancel changes nothing.
+  await line(page, 'Oslo Coffee Table')
+    .getByRole('button', { name: 'Discount', exact: true })
+    .click();
+  const again = page.getByRole('dialog');
+  await expect(again.getByRole('button', { name: 'Percent (%)' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(again.getByLabel('Discount', { exact: true })).toHaveValue('10');
+  await expect(again.getByRole('button', { name: 'Remove discount' })).toBeVisible();
+  await again.getByRole('button', { name: 'Cancel' }).click();
+  await expect(again).toHaveCount(0);
   // One delivery per sale (client request 2): one Fulfilment choice for the whole sale.
   await expect(page.getByRole('group', { name: 'Fulfilment' })).toHaveCount(1);
   await delivery(page, '79');

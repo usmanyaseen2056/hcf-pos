@@ -633,3 +633,15 @@
   font-weight: 800;
   font-size: 17px;
 }
+
+/* Discount dialog (client 2026-12-31): a small "Remove discount" link, only when one is set. */
+.discount-remove {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--danger, #b42318);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  cursor: pointer;
+}

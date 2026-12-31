@@ -32,6 +32,14 @@ import { SetsService } from './sets.service.js';
 
 class ProductDto extends zodDto(ProductInputSchema) {}
 class SetDto extends zodDto(SetInputSchema) {}
+class SkuSuggestionDto extends zodDto(
+  z.object({
+    product: z.string().trim().min(1).max(120),
+    variant: z.string().trim().min(1).max(80),
+    productId: z.uuid().optional(),
+    taken: z.array(z.string().max(40)).max(500).default([]),
+  }),
+) {}
 class CategoryDto extends zodDto(
   z.object({
     name: z.string().trim().min(1).max(60),
@@ -204,6 +212,13 @@ export class CatalogController {
   }
 
   // ── Products ─────────────────────────────────────────────────────────
+  /** The form's "Generate" SKU button (client 2026-12-31). */
+  @RequirePermission('PRODUCTS_MANAGE')
+  @Post('products/sku-suggestion')
+  skuSuggestion(@Body() body: SkuSuggestionDto) {
+    return this.products.suggestCode(body);
+  }
+
   @SignedIn()
   @Get('products/:id')
   product(@Param('id', ParseUUIDPipe) id: string, @Auth() auth: AuthContext) {
