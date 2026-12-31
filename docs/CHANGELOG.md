@@ -1,5 +1,13 @@
 # Changelog
 
+## Fix: the main menu is on the right on every screen (client 2026-12-31)
+
+The menu no longer jumps between sides: it is on the RIGHT on every screen (the sign-in screen is
+unchanged). POS and Edit invoice keep cart LEFT, products MIDDLE, menu RIGHT; other pages show
+their content on the left/middle. It is set in the page style itself, so nothing renders on one
+side and then moves. Printing is unchanged (the menu is not printed). Checked at 1366 × 768 and
+1920 × 1080 without horizontal scroll.
+
 ## POS and Edit invoice: cart left, menu right (client 2026-12-31)
 
 UI only. On **POS (New Sale)** and **Edit invoice** the cart ("Current sale" / "Edit invoice #…")
