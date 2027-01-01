@@ -32,7 +32,46 @@ type DemoConfig = Pick<
   | 'DEMO_OWNER_PASSWORD'
   | 'DEMO_MANAGER_PASSWORD'
   | 'DEMO_CASHIER_PASSWORD'
->;
+> &
+  Partial<Pick<AppConfig, 'DEMO_START'>>;
+
+/** What the demo shop holds: the sample shop, or an empty shop the client fills himself. */
+export type DemoShop = 'sample' | 'empty';
+
+/**
+ * "Empty shop" (client 2027-01-01) keeps these tables: business settings + logo, users, roles,
+ * permissions, PINs, categories, tax, locations, delivery companies / drivers, services, finance
+ * companies, expense categories, backup settings, document counters (restarted). Every other
+ * table — products, SKUs, sets, stock, customers, suppliers, sales, payments, purchases,
+ * deliveries, expenses, tasks, the activity log and sign-in sessions — is emptied.
+ */
+export const EMPTY_SHOP_KEEPS = [
+  'Asset', // only the business logos are kept (the rest is deleted)
+  'BackupJob',
+  'BackupSettings',
+  'BusinessSettings',
+  'Category',
+  'CategoryAttribute',
+  'DeliveryPerson',
+  'DocumentCounter',
+  'DriveConnection',
+  'DriveFile',
+  'ExpenseCategory',
+  'FinanceCompany',
+  'Location',
+  'Permission',
+  'Role',
+  'RolePermission',
+  'Service',
+  'TaxCategory',
+  'TaxRate',
+  'User',
+  'UserPermission',
+  'Workstation',
+] as const;
+
+/** Empty shop: invoices go on from 786 (client 2027-01-01); every other document from 1. */
+export const EMPTY_SHOP_INVOICE_START = 786;
 
 async function migrationFolders(): Promise<string[]> {
   return (await readdir(MIGRATIONS_DIR, { withFileTypes: true }))
@@ -144,7 +183,80 @@ async function markSampleDataLoaded(url: string): Promise<void> {
     await db.query(
       'CREATE TABLE IF NOT EXISTS demo.sample_data (loaded_at timestamptz NOT NULL DEFAULT now())',
     );
+    await db.query(
+      "ALTER TABLE demo.sample_data ADD COLUMN IF NOT EXISTS shop text NOT NULL DEFAULT 'sample'",
+    );
     await db.query('INSERT INTO demo.sample_data DEFAULT VALUES');
+  } finally {
+    await db.end();
+  }
+}
+
+/** The demo shop as last set up: "sample" or "empty" (null before the first start). */
+export async function demoShop(url: string): Promise<DemoShop | null> {
+  const db = new pg.Client({ connectionString: url });
+  await db.connect();
+  try {
+    const r = await db.query<{ t: string | null }>("SELECT to_regclass('demo.sample_data') AS t");
+    if (!r.rows[0]?.t) return null;
+    const col = await db.query(
+      "SELECT 1 FROM information_schema.columns WHERE table_schema = 'demo' AND table_name = 'sample_data' AND column_name = 'shop'",
+    );
+    if (!col.rowCount) return 'sample';
+    const row = await db.query<{ shop: DemoShop }>(
+      'SELECT shop FROM demo.sample_data ORDER BY loaded_at DESC LIMIT 1',
+    );
+    return row.rows[0]?.shop ?? null;
+  } finally {
+    await db.end();
+  }
+}
+
+/**
+ * Empty shop (client 2027-01-01): every table not in EMPTY_SHOP_KEEPS is emptied in one
+ * transaction, logos excepted all files' rows go, invoices restart at 786 and the other documents
+ * at 1. Demo only: the no-delete rules are switched off for this transaction alone
+ * (session_replication_role), while PostgreSQL still refuses to empty a table that a kept table
+ * points at — so nothing kept can lose a link. Everyone is signed out (sessions go too).
+ */
+export async function emptyShop(url: string): Promise<{ emptied: string[] }> {
+  const db = new pg.Client({ connectionString: url });
+  await db.connect();
+  try {
+    const tables = (
+      await db.query<{ name: string }>(
+        "SELECT c.relname AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname <> '_prisma_migrations' ORDER BY 1",
+      )
+    ).rows.map((r) => r.name);
+    const keep = new Set<string>(EMPTY_SHOP_KEEPS);
+    const emptied = tables.filter((t) => !keep.has(t));
+    await db.query('BEGIN');
+    try {
+      await db.query('SET LOCAL session_replication_role = replica');
+      await db.query(`TRUNCATE ${emptied.map((t) => `"${t}"`).join(', ')} RESTART IDENTITY`);
+      await db.query(
+        'DELETE FROM "Asset" a WHERE NOT EXISTS (SELECT 1 FROM "BusinessSettings" s WHERE a.id IN (s."logoAssetId", s."printLogoAssetId"))',
+      );
+      await db.query(
+        `UPDATE "DocumentCounter" SET "nextNumber" = CASE WHEN key = 'INVOICE' THEN $1::int ELSE 1 END`,
+        [EMPTY_SHOP_INVOICE_START],
+      );
+      await db.query(
+        'CREATE TABLE IF NOT EXISTS demo.sample_data (loaded_at timestamptz NOT NULL DEFAULT now())',
+      );
+      await db.query(
+        "ALTER TABLE demo.sample_data ADD COLUMN IF NOT EXISTS shop text NOT NULL DEFAULT 'sample'",
+      );
+      await db.query("INSERT INTO demo.sample_data (shop) VALUES ('empty')");
+      await db.query('COMMIT');
+    } catch (error) {
+      await db.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    }
+    log(
+      `Empty shop: ${emptied.length} tables emptied; invoices start at ${EMPTY_SHOP_INVOICE_START}.`,
+    );
+    return { emptied };
   } finally {
     await db.end();
   }
@@ -267,19 +379,34 @@ export async function restoreDemoLogos(prisma: PrismaClient, dataDir: string): P
 }
 
 /**
- * Every start: migrate, seed when empty (else set the demo passwords again), swap old business
+ * Every start: migrate; only on the very first start (an empty database) load the sample shop —
+ * and empty it again when DEMO_START=empty; else set the demo passwords again. The client's data
+ * is never replaced on a restart or rebuild (client 2027-01-01). Then swap old business
  * placeholders for the confirmed details (never what was typed in Settings), put the logos back.
  */
-export async function prepareDemo(prisma: PrismaClient, config: DemoConfig): Promise<void> {
+export async function prepareDemo(
+  prisma: PrismaClient,
+  config: DemoConfig,
+  shop: DemoShop = config.DEMO_START ?? 'sample',
+): Promise<void> {
   await migrateDemo(config.DATABASE_URL);
-  if (!(await seedDemoIfEmpty(prisma, config))) await setDemoPasswords(prisma, config);
+  if (await seedDemoIfEmpty(prisma, config)) {
+    if (shop === 'empty') await emptyShop(config.DATABASE_URL);
+  } else await setDemoPasswords(prisma, config);
   const filled = await fillBusinessPlaceholders(prisma);
   if (filled.length > 0) log(`Business details filled in: ${filled.join(', ')}.`);
   await restoreDemoLogos(prisma, config.DATA_DIR);
 }
 
-/** "Reset demo data": everything back to the sample data. */
-export async function resetDemo(prisma: PrismaClient, config: DemoConfig): Promise<void> {
+/**
+ * "Reset demo data": everything the client added goes, then the sample shop or an empty shop
+ * (the client chooses, 2027-01-01). Settings go back to the sample settings.
+ */
+export async function resetDemo(
+  prisma: PrismaClient,
+  config: DemoConfig,
+  shop: DemoShop,
+): Promise<void> {
   await wipeDemo(config.DATABASE_URL);
-  await prepareDemo(prisma, config);
+  await prepareDemo(prisma, config, shop);
 }

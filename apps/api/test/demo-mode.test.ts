@@ -10,6 +10,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadConfig, type AppConfig } from '../src/config.js';
 import pg from 'pg';
 import {
+  demoShop,
+  EMPTY_SHOP_KEEPS,
+  emptyShop,
   migrateDemo,
   prepareDemo,
   restoreDemoLogos,
@@ -70,7 +73,7 @@ afterAll(async () => {
 describe('the online demo', () => {
   it('says it is the demo (for the banner), without signing in', async () => {
     const r = await t.browser().get('/api/demo');
-    expect(r.body).toEqual({ demo: true });
+    expect(r.body).toEqual({ demo: true, shop: 'sample' });
   });
 
   it('sign-in cookie: Secure through the tunnel (HTTPS), plain on http://localhost (this Mac only)', async () => {
@@ -231,7 +234,9 @@ describe('the online demo', () => {
     t.clock.advance(2 * MINUTE); // past the sign-in limit (10 a minute) of the tests above
     const cashier = t.browser();
     await signIn(cashier, 'ayesha', PASSWORDS.DEMO_CASHIER_PASSWORD);
-    expect((await cashier.post('/api/demo/reset').set(APP_HEADER)).status).toBe(403);
+    expect(
+      (await cashier.post('/api/demo/reset').set(APP_HEADER).send({ shop: 'sample' })).status,
+    ).toBe(403);
 
     // Something made in the demo …
     await prisma.customer.create({
@@ -240,13 +245,132 @@ describe('the online demo', () => {
     const owner = t.browser();
     const s = await signIn(owner, 'owner', PASSWORDS.DEMO_OWNER_PASSWORD);
     expect(s.status, JSON.stringify(s.body)).toBe(200);
-    const r = await owner.post('/api/demo/reset').set(APP_HEADER);
+    // Client 2027-01-01: the reset asks which shop; without a choice it is refused.
+    expect((await owner.post('/api/demo/reset').set(APP_HEADER).send({})).status).toBe(400);
+    const r = await owner.post('/api/demo/reset').set(APP_HEADER).send({ shop: 'sample' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     // … is gone; the sample data and the demo passwords are back; the old session is over.
     expect(await prisma.customer.findFirst({ where: { lastName: 'In demo' } })).toBeNull();
     expect(await prisma.product.findFirst({ where: { name: 'Modern Sofa Set' } })).not.toBeNull();
     expect((await owner.get('/api/me')).status).toBe(401);
     expect((await signIn(t.browser(), 'owner', PASSWORDS.DEMO_OWNER_PASSWORD)).status).toBe(200);
+  }, 120_000);
+});
+
+describe('empty shop (client 2027-01-01)', () => {
+  /** Rows per table, for what must stay. */
+  const count = async (table: string) =>
+    Number((await sql(`SELECT count(*)::int AS n FROM "${table}"`))[0]!.n);
+
+  it('keeps settings, logo, users, PINs, categories, tax, delivery people, services and terms; removes everything else; invoices from 786', async () => {
+    // Something the Owner typed in Settings, and his own PIN, must survive.
+    await prisma.businessSettings.update({ where: { id: 1 }, data: { phone: '403-555-0786' } });
+    const before = {
+      users: await count('User'),
+      categories: await count('Category'),
+      attributes: await count('CategoryAttribute'),
+      taxRates: await count('TaxRate'),
+      deliveryPeople: await count('DeliveryPerson'),
+      services: await count('Service'),
+      roles: await count('Role'),
+      ownerPin: (await prisma.user.findUniqueOrThrow({ where: { username: 'owner' } })).pinHash,
+      terms: (await prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } }))
+        .returnPolicyText,
+    };
+    expect(await count('Product')).toBeGreaterThan(0);
+    expect(await count('Invoice')).toBeGreaterThan(0);
+
+    const { emptied } = await emptyShop(url);
+    // Every table is either kept or emptied: a new table must be put on one side on purpose.
+    const all = (
+      await sql(
+        "SELECT c.relname AS n FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace WHERE ns.nspname = 'public' AND c.relkind = 'r'",
+      )
+    ).map((r) => String(r.n));
+    expect([...emptied, ...EMPTY_SHOP_KEEPS].sort()).toEqual(all.sort());
+    for (const t of [
+      'Product',
+      'Sku',
+      'SetItem',
+      'StockLevel',
+      'StockMovement',
+      'Customer',
+      'Supplier',
+      'Invoice',
+      'Payment',
+      'Estimate',
+      'Quotation',
+      'PurchaseOrder',
+      'Delivery',
+      'Expense',
+      'Task',
+      'CreditNote',
+      'StoreCreditTransaction',
+      'ActivityLog',
+      'Session',
+    ])
+      expect(await count(t), t).toBe(0);
+
+    const s = await prisma.businessSettings.findUniqueOrThrow({
+      where: { id: 1 },
+      include: { logo: true },
+    });
+    expect(s.phone).toBe('403-555-0786');
+    expect(s.returnPolicyText).toBe(before.terms);
+    expect(s.logo).not.toBeNull();
+    expect(await count('Asset')).toBe(new Set([s.logoAssetId, s.printLogoAssetId]).size);
+    expect(await count('User')).toBe(before.users);
+    expect((await prisma.user.findUniqueOrThrow({ where: { username: 'owner' } })).pinHash).toBe(
+      before.ownerPin,
+    );
+    expect(await count('Category')).toBe(before.categories);
+    expect(await count('CategoryAttribute')).toBe(before.attributes);
+    expect(await count('TaxRate')).toBe(before.taxRates);
+    expect(await count('DeliveryPerson')).toBe(before.deliveryPeople);
+    expect(await count('Service')).toBe(before.services);
+    expect(await count('Role')).toBe(before.roles);
+    const counters = await prisma.documentCounter.findMany();
+    for (const c of counters) expect(c.nextNumber, c.key).toBe(c.key === 'INVOICE' ? 786 : 1);
+    expect(await demoShop(url)).toBe('empty');
+    expect((await t.browser().get('/api/demo')).body).toEqual({ demo: true, shop: 'empty' });
+  });
+
+  it('a restart or rebuild keeps the empty shop and what the client added: no sample data comes back', async () => {
+    const mine = await prisma.customer.create({
+      data: { firstName: 'Client', lastName: 'Own', phone: '(403) 555-0001' },
+    });
+    await prepareDemo(prisma, config);
+    await prepareDemo(prisma, { ...config, DEMO_START: 'sample' });
+    expect(await count('Product')).toBe(0);
+    expect(await prisma.customer.findUnique({ where: { id: mine.id } })).not.toBeNull();
+    expect(await demoShop(url)).toBe('empty');
+    // The demo passwords still work.
+    t.clock.advance(2 * MINUTE);
+    expect((await signIn(t.browser(), 'owner', PASSWORDS.DEMO_OWNER_PASSWORD)).status).toBe(200);
+  }, 120_000);
+
+  it('"Reset demo data" → Empty shop: what the client added is removed, the settings come back, invoices from 786', async () => {
+    t.clock.advance(2 * MINUTE);
+    const owner = t.browser();
+    await signIn(owner, 'owner', PASSWORDS.DEMO_OWNER_PASSWORD);
+    const r = await owner.post('/api/demo/reset').set(APP_HEADER).send({ shop: 'empty' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(await count('Customer')).toBe(0);
+    expect(await count('Product')).toBe(0);
+    expect(await count('Category')).toBeGreaterThan(0);
+    expect(
+      (await prisma.documentCounter.findUniqueOrThrow({ where: { key: 'INVOICE' } })).nextNumber,
+    ).toBe(786);
+    expect(await demoShop(url)).toBe('empty');
+    expect((await owner.get('/api/me')).status).toBe(401);
+  }, 120_000);
+
+  it('first start with DEMO_START=empty: the empty shop straight away', async () => {
+    await wipeDemo(url);
+    await prepareDemo(prisma, { ...config, DEMO_START: 'empty' });
+    expect(await count('Product')).toBe(0);
+    expect(await count('User')).toBeGreaterThan(0);
+    expect(await demoShop(url)).toBe('empty');
   }, 120_000);
 });
 

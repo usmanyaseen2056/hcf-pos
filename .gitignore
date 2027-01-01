@@ -8,6 +8,8 @@ coverage/
 # Online demo secrets (pnpm demo:share)
 apps/demo.env
 apps/demo-db.password
+# Demo database backups made before switching the shop (client data)
+apps/demo-backups/
 apps/api/src/generated/
 test-results/
 playwright-report/

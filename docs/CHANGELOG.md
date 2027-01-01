@@ -1,5 +1,22 @@
 # Changelog
 
+## Demo: "empty shop" for the client to add his own products (client 2027-01-01)
+
+Demo only (branch "demo"); the shop's Windows install is not touched.
+
+- New **empty shop**: no products, sets, SKUs, stock, customers, suppliers, sales, invoices,
+  estimates, payments, purchases, deliveries, expenses, tasks or activity log. Kept: business
+  settings + logo, users / passwords / PINs, categories, tax, delivery companies / drivers,
+  services, finance companies, expense categories and terms. Invoices start at **786**, other
+  documents at 1.
+- `pnpm demo:share --empty-shop` / `--sample-data`: back up the demo database to
+  `apps/demo-backups/` first, then switch. `DEMO_START=empty` in `apps/demo.env` makes the very
+  first start an empty shop.
+- Restarts and `--build` keep the client's data (the sample data is only loaded on the first
+  start).
+- **Reset demo data** now asks "Empty shop or sample data?" with a warning that everything added
+  will be removed; the red bar says "· empty shop".
+
 ## Fix: demo logo error (/api/assets/logo returned 500) (client 2026-12-31)
 
 - Cause: the demo app's data folder (uploaded logo, photos) was inside the app container, which

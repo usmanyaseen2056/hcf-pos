@@ -46,6 +46,25 @@ in: `pnpm demo:share` makes the demo database itself, with a password it makes o
 `apps/demo-db.password` (git-ignored, readable only by you). Do not add Google, email (SMTP) or
 `SHOP_LAN_CIDRS` values: the demo turns those off anyway.
 
+Optional: `DEMO_START=empty` makes the **very first** start an empty shop instead of the sample
+shop (client 2027-01-01). It changes nothing once the demo has data.
+
+### Empty shop or sample data (client 2027-01-01)
+
+The demo keeps the client's data on every start, restart and `pnpm demo:share --build`: the sample
+data is loaded only on the very first start. To switch on purpose:
+
+| Command | What it does |
+|---|---|
+| `pnpm demo:share --empty-shop` | Backs the demo database up, then removes products, sets, SKUs, stock, customers, suppliers, sales, invoices, estimates, payments, purchases, deliveries, expenses, tasks and the activity log. Keeps business settings + logo, users, passwords, PINs, categories, tax, delivery companies / drivers, services, finance companies and terms. Invoices start at **786**; other documents at 1. |
+| `pnpm demo:share --sample-data` | Backs the demo database up, then loads the sample shop again (settings back to the sample ones). |
+
+Both keep the demo running; everyone signs in again. Backups are in `apps/demo-backups/`
+(git-ignored, never in the Docker image). To put a backup back:
+`docker exec -i hcf-pos-demo-db psql -U hcf_demo -d hcf_demo < apps/demo-backups/<file>.sql`.
+In the demo itself, **Reset demo data** asks "Empty shop or sample data?" and warns that
+everything added will be removed.
+
 ## Once: Mac settings so it stays online
 
 1. **Docker Desktop** → Settings (gear) → General → turn on **Start Docker Desktop when you sign in
@@ -93,8 +112,9 @@ edit `apps/demo.env`, stop the demo and start it again. Nothing else changes.
 ## What is different in the demo
 
 - A red bar on top: **DEMO — test data only**.
-- **Reset demo data** (in the red bar, the Owner only): throws away everything made in the demo and
-  loads the sample data again. Everyone is signed out.
+- **Reset demo data** (in the red bar, the Owner only): asks **Empty shop or sample data?**, warns
+  that everything added in the demo is removed, then starts again with the choice. Everyone is
+  signed out. The bar says "· empty shop" while the demo is an empty shop.
 - Turned off: Google Drive, backups (screens only), email, nightly jobs, keep-the-PC-awake, and the
   shop-LAN-only rule. Sign-in is still required and limited to 10 tries a minute; the sign-in
   cookie is HTTPS-only when the visit came over HTTPS (on http://localhost, this Mac only, it is a
