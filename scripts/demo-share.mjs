@@ -7,6 +7,13 @@
  *   pnpm demo:share --build   rebuild the image first (after "git merge main")
  *   pnpm demo:share --local   only on this computer: no Funnel, no start after a restart
  *   pnpm demo:share --stop    stop everything: app, demo database (data kept), Funnel, auto-start
+ *   pnpm demo:share --empty-shop   back up the demo database, then empty the shop: settings, logo,
+ *                                  users, categories, tax, delivery people and terms stay; invoices
+ *                                  start at 786 (client 2027-01-01)
+ *   pnpm demo:share --sample-data  back up the demo database, then load the sample shop again
+ *
+ * The client's data is kept on every start, restart and --build: the sample data is only loaded
+ * on the very first start (or an empty shop if apps/demo.env says DEMO_START=empty).
  *
  * Order: the demo's own PostgreSQL container (hcf-pos-demo-db, volume hcf-pos-demo-db-data, no port
  * opened on the computer), then the app on 127.0.0.1:10000, then Funnel. Both containers have the
@@ -19,7 +26,16 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -39,6 +55,8 @@ const DB_IMAGE = 'postgres:16';
 const NETWORK = 'hcf-pos-demo-net';
 const DB_USER = 'hcf_demo';
 const DB_NAME = 'hcf_demo';
+/** Backups made before switching the shop (git-ignored; owner-only files). */
+const BACKUP_DIR = path.join(ROOT, 'apps', 'demo-backups');
 const DB_PASSWORD_FILE =
   process.env.DEMO_DB_PASSWORD_FILE ?? path.join(ROOT, 'apps', 'demo-db.password');
 const REQUIRED = ['DEMO_OWNER_PASSWORD', 'DEMO_MANAGER_PASSWORD', 'DEMO_CASHIER_PASSWORD'];
@@ -427,10 +445,97 @@ function stopAll() {
   console.log('It will not start again after a restart. Start it again with: pnpm demo:share');
 }
 
+/** Back up the demo database to apps/demo-backups (a plain SQL file). Returns its path. */
+function backupDatabase() {
+  mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const file = path.join(BACKUP_DIR, `demo-${stamp}.sql`);
+  const fd = openSync(file, 'w', 0o600);
+  const r = spawnSync(
+    'docker',
+    ['exec', DB_CONTAINER, 'pg_dump', '-U', DB_USER, '-d', DB_NAME, '--clean', '--if-exists'],
+    { stdio: ['ignore', fd, 'pipe'], encoding: 'utf8' },
+  );
+  closeSync(fd);
+  const complete =
+    r.status === 0 && readFileSync(file, 'utf8').includes('PostgreSQL database dump complete');
+  if (!complete) fail(`The backup did not work, so nothing was changed.\n${r.stderr ?? ''}`);
+  return file;
+}
+
+/**
+ * --empty-shop / --sample-data (client 2027-01-01): back up first, then switch the shop with a
+ * one-off copy of the app (the running demo keeps running; everyone is signed out).
+ */
+async function switchShop(command) {
+  checkEnvFile();
+  checkDocker();
+  if (!exists('container', DB_CONTAINER))
+    fail('There is no demo database yet. Start the demo once with: pnpm demo:share');
+  if (!running(DB_CONTAINER) && run('docker', ['start', DB_CONTAINER]).status !== 0)
+    fail('The demo database did not start.');
+  buildImageIfNeeded();
+  const databaseUrl = await startDatabaseUrl();
+  const file = backupDatabase();
+  console.log(`Backup saved: ${path.relative(ROOT, file)}`);
+  console.log(
+    command === 'empty-shop'
+      ? 'Emptying the shop (settings, logo, users, categories, tax, delivery people and terms stay)…'
+      : 'Loading the sample shop again (a few minutes)…',
+  );
+  const r = spawnSync(
+    'docker',
+    [
+      'run',
+      '--rm',
+      '--network',
+      NETWORK,
+      '--env-file',
+      ENV_FILE,
+      '-e',
+      'DATABASE_URL',
+      '-v',
+      `${DATA_VOLUME}:/app/data`,
+      IMAGE,
+      'node',
+      'apps/api/dist/demo/demo-cli.js',
+      command,
+    ],
+    { stdio: 'inherit', env: { ...process.env, DATABASE_URL: databaseUrl } },
+  );
+  if (r.status !== 0)
+    fail(
+      `The switch did not finish. To put the demo back as it was:\n  docker exec -i ${DB_CONTAINER} psql -U ${DB_USER} -d ${DB_NAME} < ${path.relative(ROOT, file)}`,
+    );
+  console.log(
+    command === 'empty-shop'
+      ? '\n✔ The demo is now an empty shop. Invoices start at 786. Everyone must sign in again.'
+      : '\n✔ The demo has the sample data again. Everyone must sign in again.',
+  );
+  console.log(
+    `To undo: docker exec -i ${DB_CONTAINER} psql -U ${DB_USER} -d ${DB_NAME} < ${path.relative(ROOT, file)}`,
+  );
+}
+
+/** The demo database's address (its password from apps/demo-db.password, never printed). */
+async function startDatabaseUrl() {
+  if (!existsSync(DB_PASSWORD_FILE)) fail('apps/demo-db.password is missing.');
+  const password = readFileSync(DB_PASSWORD_FILE, 'utf8').trim();
+  for (let i = 0; i < 90; i++) {
+    const r = run('docker', ['exec', DB_CONTAINER, 'pg_isready', '-h', '127.0.0.1', '-U', DB_USER]);
+    if (r.status === 0)
+      return `postgresql://${DB_USER}:${password}@${DB_CONTAINER}:5432/${DB_NAME}`;
+    await sleep(1000);
+  }
+  return fail('The demo database did not answer within 90 seconds.');
+}
+
 async function main() {
   if (args.has('--print-agent')) return console.log(agentPlist()); // developer check
   if (args.has('--resume')) return resume();
   if (args.has('--stop')) return stopAll();
+  if (args.has('--empty-shop')) return switchShop('empty-shop');
+  if (args.has('--sample-data')) return switchShop('sample-data');
 
   const local = args.has('--local');
   checkEnvFile();

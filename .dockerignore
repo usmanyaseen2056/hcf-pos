@@ -5,6 +5,8 @@
 # Online demo secrets (pnpm demo:share)
 apps/demo.env
 apps/demo-db.password
+# Demo database backups (client data)
+apps/demo-backups
 **/node_modules
 **/dist
 **/coverage

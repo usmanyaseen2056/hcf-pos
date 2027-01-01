@@ -19,6 +19,12 @@ export const DEMO_FIELDS = {
   DEMO_OWNER_PASSWORD: demoPassword,
   DEMO_MANAGER_PASSWORD: demoPassword,
   DEMO_CASHIER_PASSWORD: demoPassword,
+  /**
+   * What the demo starts with on its FIRST start (an empty database): "sample" = the sample shop,
+   * "empty" = no products, sales or customers, only the settings (client 2027-01-01). Later starts
+   * always keep the client's data.
+   */
+  DEMO_START: z.enum(['sample', 'empty']).default('sample'),
   /** Render (and most hosts) give the port to listen on in PORT. */
   PORT: z.coerce.number().int().positive().optional(),
   /** Proxies in front of the demo (Render: 1), so the sign-in limit counts each visitor's own IP. */
